@@ -36,7 +36,7 @@ import { useLoginPrefillStore } from '@/stores/loginPrefillStore'
 import { useLoginPrefillDeepLink } from '@/hooks/useLoginPrefillDeepLink'
 import { useToastStore } from '@/stores/toastStore'
 import { isWebSocketAddress } from '@/utils/webSocketAddress'
-import { persistNativeLocalItems } from '@/utils/nativeLocalStorage'
+import { nativeLocalWritesSettled, persistNativeLocalItems } from '@/utils/nativeLocalStorage'
 
 const STORAGE_KEY_SERVER = 'xmpp-last-server'
 const STORAGE_KEY_REMEMBER = 'xmpp-remember-me'
@@ -148,6 +148,7 @@ export function LoginScreen({ claimConnection }: LoginScreenProps) {
   // The erase of the saved sign-in that the logout opening this form asked
   // for is not done (see deleteCredentials).
   const [eraseNotKept, setEraseNotKept] = useState(false)
+  const [choiceNotSaved, setChoiceNotSaved] = useState(false)
   const passwordKept = useSyncExternalStore(savedPasswordKept.subscribe, savedPasswordKept.getState)
   // The saved sign-in whose password fills the field, until the person types
   // their own. Another account or server must not be sent it.
@@ -489,6 +490,13 @@ export function LoginScreen({ claimConnection }: LoginScreenProps) {
     // Store the resolved server (not the raw input) so FAST token auto-reconnect
     // can use it even when the server field was left empty (hidden by default).
     const lastTarget = { [STORAGE_KEY_JID]: loginJid, [STORAGE_KEY_SERVER]: actualServer || server }
+    setChoiceNotSaved(false)
+    if (platform().nativeLocalStorage) {
+      // An earlier submission may still be storing its choice; what it leaves on
+      // disk, not the copy read before it lands, is what this one compares with.
+      await nativeLocalWritesSettled(localStorage)
+      if (!formStillCurrent()) return
+    }
     if (platform().nativeLocalStorage && Object.entries(lastTarget).some(([key, value]) => localStorage.getItem(key) !== value)) {
       // On iPhone a plain write reaches the disk later and its failure goes unseen:
       // startup would then still take the replaced account for the one chosen last
@@ -497,18 +505,22 @@ export function LoginScreen({ claimConnection }: LoginScreenProps) {
         await persistNativeLocalItems(localStorage, lastTarget)
       } catch (error) {
         console.error('Failed to save the chosen account:', error)
-        if (formStillCurrent()) connectionStore.getState().setError(t('login.accountChoiceNotSaved'), 'unknown')
+        if (formStillCurrent()) {
+          // No sign-in started: an earlier attempt's error and diagnosis no longer apply.
+          connectionStore.getState().setError(null)
+          setChoiceNotSaved(true)
+        }
         return
       }
-      if (!formStillCurrent()) return
     } else {
       for (const [key, value] of Object.entries(lastTarget)) localStorage.setItem(key, value)
     }
-    // A reload restores this tab's session before it reads the keychain: one
-    // another account or server left must not reopen it once the person chose
-    // this one, even if this sign-in fails.
+    // A reload restores this tab's session before it reads the keychain: once
+    // this choice is stored, one another account or server left must not reopen
+    // it, even if this sign-in fails or an edit made meanwhile stops it here.
     const heldSession = platform().nativeKeychain ? getSession() : null
     if (heldSession && !savedSignInFits(heldSession, loginJid, server)) clearSession()
+    if (!formStillCurrent()) return
 
     // Save remember me preference
     localStorage.setItem(STORAGE_KEY_REMEMBER, rememberMe ? 'true' : 'false')
@@ -821,6 +833,13 @@ export function LoginScreen({ claimConnection }: LoginScreenProps) {
             <div role="alert" className="p-3 bg-fluux-red/20 border border-fluux-red/50 rounded-lg text-fluux-error text-sm flex gap-2">
               <AlertTriangle className="size-4 shrink-0 mt-0.5" aria-hidden="true" />
               <p>{t('login.savedPasswordNotErased')}</p>
+            </div>
+          )}
+
+          {choiceNotSaved && (
+            <div role="alert" className="p-3 bg-fluux-red/20 border border-fluux-red/50 rounded-lg text-fluux-error text-sm flex gap-2">
+              <AlertTriangle className="size-4 shrink-0 mt-0.5" aria-hidden="true" />
+              <p>{t('login.accountChoiceNotSaved')}</p>
             </div>
           )}
 

@@ -1110,7 +1110,9 @@ describe('LoginScreen account choice on iPhone', () => {
         setTestPlatform('web')
         nativeStorageApply.mockImplementation(async () => {})
         connectionStore.getState().setError(null)
+        connectionStore.getState().setDiscoveryFailure(null)
         localStorage.clear()
+        sessionStorage.clear()
     })
 
     it('signs in to another account only once the phone has saved it', async () => {
@@ -1134,22 +1136,86 @@ describe('LoginScreen account choice on iPhone', () => {
         expect(localStorage.getItem(LAST_LOGIN_JID)).toBe('second@example.com')
     })
 
-    it('does not sign in, and says why, when the phone cannot save another account', async () => {
+    it('does not sign in, and says why on its own, when the phone cannot save another account', async () => {
         const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
         nativeStorageApply.mockImplementation(async (change) => {
             if (LAST_LOGIN_JID in change.set) throw new Error('No space left on device')
+        })
+        // The form shows the earlier account's failed sign-in, as the connection store holds it.
+        connectionStore.getState().setError('WebSocket ECONNERROR wss://example.com/ws', 'unknown')
+        connectionStore.getState().setDiscoveryFailure({ domain: 'example.com', target: 'wss://example.com/ws', transport: 'websocket' })
+        mockUseConnection.mockImplementation(() => ({ ...connectionStore.getState(), status: 'error', connect: mockConnect }))
+        const { container } = render(<LoginScreen />)
+        await waitFor(() => expect(field(container, 'jid')).toHaveValue('first@example.com'))
+        expect(screen.getByText('WebSocket ECONNERROR wss://example.com/ws')).toBeInTheDocument()
+
+        signIn(container, 'second@example.com', 'second-secret')
+
+        await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('login.accountChoiceNotSaved'))
+        expect(screen.queryByText('WebSocket ECONNERROR wss://example.com/ws')).toBeNull()
+        expect(screen.queryByText(/login\.errors\.discoveryFailed/)).toBeNull()
+        expect(mockConnect).not.toHaveBeenCalled()
+        expect(localStorage.getItem(LAST_LOGIN_JID)).toBe('first@example.com')
+        expect(localStorage.getItem('xmpp-last-server')).toBe('example.com')
+        consoleError.mockRestore()
+    })
+
+    it('compares a choice made while another is being saved with what that save leaves', async () => {
+        const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
+        let store!: () => void
+        nativeStorageApply.mockImplementation((change) => {
+            if (change.set[LAST_LOGIN_JID] === 'second@example.com') return new Promise<void>((resolve) => { store = resolve })
+            if (change.set[LAST_LOGIN_JID] === 'first@example.com') return Promise.reject(new Error('No space left on device'))
+            return Promise.resolve()
         })
         const { container } = render(<LoginScreen />)
         await waitFor(() => expect(field(container, 'jid')).toHaveValue('first@example.com'))
 
         signIn(container, 'second@example.com', 'second-secret')
+        await waitFor(() => expect(nativeStorageApply).toHaveBeenCalled())
+        // Back to the first account before the phone has saved the second one.
+        signIn(container, 'first@example.com', 'first-secret')
+        await act(async () => store())
 
-        await waitFor(() => expect(connectionStore.getState().error).toBe('login.accountChoiceNotSaved'))
-        expect(connectionStore.getState().errorKind).toBe('unknown')
+        await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('login.accountChoiceNotSaved'))
+        expect(nativeStorageApply).toHaveBeenCalledWith(
+            { clear: false, set: { [LAST_LOGIN_JID]: 'first@example.com', 'xmpp-last-server': 'example.com' }, remove: [] },
+        )
         expect(mockConnect).not.toHaveBeenCalled()
-        expect(localStorage.getItem(LAST_LOGIN_JID)).toBe('first@example.com')
-        expect(localStorage.getItem('xmpp-last-server')).toBe('example.com')
+        expect(localStorage.getItem(LAST_LOGIN_JID)).toBe('second@example.com')
         consoleError.mockRestore()
+    })
+
+    it('retires the replaced tab session once the choice is saved, even when an edit stops the sign-in', async () => {
+        const { saveSession, getSession } = await vi.importActual<typeof import('@/utils/sessionStorage')>('@/utils/sessionStorage')
+        saveSession('first@example.com', 'first-secret', 'example.com')
+        let store!: () => void
+        nativeStorageApply.mockImplementation((change) => LAST_LOGIN_JID in change.set
+            ? new Promise<void>((resolve) => { store = resolve })
+            : Promise.resolve())
+        const { container } = render(<LoginScreen />)
+        await waitFor(() => expect(field(container, 'jid')).toHaveValue('first@example.com'))
+
+        signIn(container, 'second@example.com', 'second-secret')
+        await waitFor(() => expect(nativeStorageApply).toHaveBeenCalled())
+        fireEvent.change(field(container, 'password'), { target: { value: 'second-secret-edited' } })
+        await act(async () => store())
+
+        await waitFor(() => expect(getSession()).toBeNull())
+        expect(localStorage.getItem(LAST_LOGIN_JID)).toBe('second@example.com')
+        expect(mockConnect).not.toHaveBeenCalled()
+    })
+
+    it('keeps the tab session when the person signs in to the same account again', async () => {
+        const { saveSession, getSession } = await vi.importActual<typeof import('@/utils/sessionStorage')>('@/utils/sessionStorage')
+        saveSession('first@example.com', 'first-secret', 'example.com')
+        const { container } = render(<LoginScreen />)
+        await waitFor(() => expect(field(container, 'jid')).toHaveValue('first@example.com'))
+
+        signIn(container, 'first@example.com', 'first-secret')
+
+        await waitFor(() => expect(mockConnect).toHaveBeenCalled())
+        expect(getSession()).toEqual({ jid: 'first@example.com', password: 'first-secret', server: 'example.com' })
     })
 
     it('signs in again to the same account without waiting for the phone to save anything', async () => {

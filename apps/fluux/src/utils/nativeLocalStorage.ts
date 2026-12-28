@@ -45,7 +45,7 @@ export function isWebviewOnlyKey(key: string): boolean {
   )
 }
 
-const installed = new WeakMap<Storage, { keys(): string[]; persist(items: Record<string, string>): Promise<void> }>()
+const installed = new WeakMap<Storage, { keys(): string[]; settled(): Promise<void>; persist(items: Record<string, string>): Promise<void> }>()
 const failedReads = new WeakSet<Storage>()
 
 export function nativeStorageReadFailed(storage: Storage): boolean {
@@ -58,6 +58,11 @@ export function storageKeys(storage: Storage): string[] {
 
 export function persistNativeLocalItem(storage: Storage, key: string, value: string): Promise<void> {
   return persistNativeLocalItems(storage, { [key]: value })
+}
+
+/** Resolves once every write made so far, confirmed ones included, has been stored or has failed. */
+export function nativeLocalWritesSettled(storage: Storage): Promise<void> {
+  return installed.get(storage)?.settled() ?? Promise.resolve()
 }
 
 /** Stores every item on disk in one write, or none of them; reads see them only once stored. */
@@ -184,6 +189,7 @@ export function installNativeLocalStorage(
 
   installed.set(target, {
     keys: allKeys,
+    settled: () => send().then(() => undefined),
     persist(items) {
       void send()
       // Policy readers must not see the new preference before the disk write succeeds.
