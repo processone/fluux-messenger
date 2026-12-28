@@ -5,7 +5,7 @@ import type { Message } from '../core/types'
 import * as cache from '../utils/messageCache'
 import { setStorageScopeJid } from '../utils/storageScope'
 import { chatStore } from './chatStore'
-import { connectionStore } from './connectionStore'
+import { rosterStore } from './rosterStore'
 import { _resetForTesting, cancel } from './shared/throttledStorage'
 
 const ACCOUNT = 'alice@example.com'
@@ -32,12 +32,15 @@ beforeEach(() => {
   cache._resetDBForTesting()
   setStorageScopeJid(ACCOUNT)
   chatStore.getState().switchAccount(ACCOUNT)
-  connectionStore.getState().setWindowVisible(false)
+  rosterStore.getState().setContacts([
+    { jid: PEER, name: 'Juliet', subscription: 'both', presence: 'offline' },
+    { jid: 'romeo@example.com', name: 'Romeo', subscription: 'both', presence: 'offline' },
+  ], ACCOUNT)
   _resetForTesting()
 })
 
 afterEach(() => {
-  connectionStore.getState().setWindowVisible(true)
+  rosterStore.getState().reset()
   _resetForTesting()
   setStorageScopeJid(null)
   chatStore.getState().switchAccount(null)
@@ -46,8 +49,8 @@ afterEach(() => {
   vi.useRealTimers()
 })
 
-// FLM-2304: Android can stop Fluux after caching the first notified message but before the chat snapshot timer runs.
-it('restores a first incoming chat when the pending snapshot is lost', async () => {
+// FLM-2304: Android can keep the first cached message even when the conversation snapshot never reaches disk.
+it('rebuilds the missing roster chat from the archive without inventing a chat for a contact with no messages', async () => {
   const chat = chatStore.getState()
   chat.addConversation({ id: 'benvolio@example.com', name: 'Benvolio', type: 'chat', unreadCount: 0 })
   chat.addConversation({ id: PEER, name: 'Juliet', type: 'chat', unreadCount: 0 })
@@ -58,12 +61,15 @@ it('restores a first incoming chat when the pending snapshot is lost', async () 
   // Process death drops trailing writes without a timer or pagehide; the new session can only read disk.
   cancel(CHAT_SNAPSHOT)
   chatStore.getState().switchAccount(ACCOUNT)
+  expect(chatStore.getState().hasConversation(PEER)).toBe(false)
 
-  expect(chatStore.getState().activeConversations()).toEqual(expect.arrayContaining([
-    expect.objectContaining({ id: PEER, name: 'Juliet', unreadCount: 1 }),
-  ]))
-  await vi.waitFor(() => expect(chatStore.getState().conversations.get(PEER)?.lastMessage?.body)
-    .toBe('I can meet at the station at six.'))
+  await chatStore.getState().restoreMissingRosterChats()
+
+  expect(chatStore.getState().activeConversations()).toEqual([
+    expect.objectContaining({ id: 'benvolio@example.com', name: 'Benvolio' }),
+    expect.objectContaining({ id: PEER, name: 'Juliet', unreadCount: 1,
+      lastMessage: expect.objectContaining({ body: 'I can meet at the station at six.' }) }),
+  ])
   expect(await chatStore.getState().loadMessagesFromCache(PEER, { peek: true })).toEqual([
     expect.objectContaining({ id: 'juliet-meeting-time', body: 'I can meet at the station at six.' }),
   ])

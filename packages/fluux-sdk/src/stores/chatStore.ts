@@ -68,6 +68,8 @@ import {
 import * as notifState from './shared/notificationState'
 import { isRenderableStoredMessage } from '../utils/messageRenderability'
 import { connectionStore } from './connectionStore'
+import { rosterStore } from './rosterStore'
+import { getLocalPart } from '../core/jid'
 import { buildScopedStorageKey, captureStorageScope, getStorageScopeJid } from '../utils/storageScope'
 import { logUnreadRaises } from './shared/unreadLog'
 import { resolveCoverageBottom } from './shared/mamCoverage'
@@ -1077,6 +1079,7 @@ interface ChatState {
   verifyConversationCoverageBottom: (conversationId: string) => Promise<boolean>
   pendingArchiveWrite: (conversationId: string) => Promise<boolean> | undefined
   hasConversation: (id: string) => boolean
+  restoreMissingRosterChats: () => Promise<void>
   archiveConversation: (id: string) => void
   unarchiveConversation: (id: string) => void
   beginReconnectArchiveCapture: () => { isCurrent: () => boolean; finish: () => void }
@@ -2853,7 +2856,6 @@ export const chatStore = createStore<ChatState>()(
             { increment: !countedBefore, diagnosticKey: badgeMessageKey(incoming) },
           )
           let acceptedMessage = false
-          let persistBackgroundFirstPreview = false
           let duplicate: StoredMessage | undefined
 
           set((state) => {
@@ -2927,10 +2929,9 @@ export const chatStore = createStore<ChatState>()(
             const meta = state.conversationMeta.get(msg.conversationId)
             if (conv && meta) {
               const isActive = isChatReadActive(state, msg.conversationId)
-              const { windowVisible } = connectionStore.getState()
               const read = chatReadTracker.arrivalCounts(arrivalNote, msg, {
                 isActive,
-                windowVisible,
+                windowVisible: connectionStore.getState().windowVisible,
               }, { increment: !countedBefore })
               if (!read) return state
               const { unreadCount } = read
@@ -2956,8 +2957,6 @@ export const chatStore = createStore<ChatState>()(
                 isPreviewableMessage(msg) && shouldReplaceLastMessage(previewSource(meta.lastMessage), msg, 'replace')
                   ? reconcileChatPreviewCandidate(meta.lastMessage, msg)
                   : meta.lastMessage
-              persistBackgroundFirstPreview = !windowVisible && isLiveArrival && !msg.isOutgoing
-                && !isNoLocalStore(msg) && !meta.lastMessage && !!previewMessage
 
               const draft = draftConversationMaps(state)
               draft.patchMeta(msg.conversationId, {
@@ -2976,9 +2975,6 @@ export const chatStore = createStore<ChatState>()(
             return { ...window, lastArrivedMessage: newArrived, ...interiorPlacementPatch }
           })
           reviveArchivedConversation(msg.conversationId, [msg])
-          // A background WebView can be killed before the trailing timer runs. Submit the snapshot
-          // that makes this chat discoverable before starting its separate archive write.
-          if (persistBackgroundFirstPreview) flushKey(getScopedStorageKey(accountScope))
           const metadataRevision = chatMetadataRevision
 
           const writeArrival = !committedIncoming && acceptedMessage && !isNoLocalStore(msg)
@@ -3106,6 +3102,32 @@ export const chatStore = createStore<ChatState>()(
 
       hasConversation: (id) => {
         return get().conversations.has(id)
+      },
+
+      restoreMissingRosterChats: async () => {
+        const scope = captureStorageScope()
+        const epoch = chatCacheEpoch
+        const roster = rosterStore.getState()
+        if (!scope.jid || roster.accountJid !== scope.jid || !roster.isLoaded) return
+        const snapshotKey = getScopedStorageKey(scope.jid)
+        const isCurrent = () => scope.isCurrent() && epoch === chatCacheEpoch
+          && unloadedChat?.key !== snapshotKey
+        const canRestore = (id: string) => !get().hasConversation(id) && !get().isArchived(id)
+          && currentChatEntityEpoch(id) === 0 && rosterStore.getState().getContact(id)
+        if (!isCurrent() || ![...roster.contacts.keys()].some(canRestore)) return
+
+        // WebView can commit message rows before its separate conversation snapshot reaches disk.
+        for (const id of await messageCache.getCachedChatIds(scope.jid)) {
+          if (!isCurrent()) return
+          if (!canRestore(id)) continue
+          const [message] = await get().loadMessagesFromCache(id, { peek: true, limit: 1 })
+          if (!isCurrent()) return
+          const contact = canRestore(id)
+          if (!contact || !message || message.isOutgoing) continue
+          get().addConversation({ id, type: 'chat', name: contact.name || getLocalPart(id),
+            unreadCount: message.isRetracted ? 0 : 1, historyFloor: message.timestamp,
+            lastMessage: isPreviewableMessage(message) ? message : undefined })
+        }
       },
 
       archiveConversation: (id) => {
