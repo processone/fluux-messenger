@@ -14,7 +14,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { bootDemo } from './harness/demoBoot'
-import { activateChat, CLEAR_OF_BOTTOM_PX, getScrollTop, navigateToStressRoom, settle, STRESS_ROOM_JID, wheelAwayFromBottom } from './harness/scrollHarness'
+import { activateChat, CLEAR_OF_BOTTOM_PX, getScrollTop, navigateToStressRoom, settle, STRESS_ROOM_JID, wheelAwayFromBottom, wheelUntil } from './harness/scrollHarness'
 
 const FIXTURE_DIR = fileURLToPath(new URL('./fixtures/media', import.meta.url))
 const FIXTURES = [
@@ -482,6 +482,11 @@ test('a row resized above the viewport during a WebKit wheel burst is compensate
   expect(Math.abs(landedAt - bottom), 'the jump to the newest message did not land at the bottom').toBeLessThan(1)
 })
 
+// A step stays well inside the 12 rows (864 px of this room's 72 px rows) the list renders beyond each
+// edge of the viewport, so no row is skipped; the margin is how far past the reading position the pass goes.
+const MEASURE_STEP_PX = 200
+const MEASURE_MARGIN_PX = 400
+
 // Rows keep fractional heights, so the list's corrections are fractional too, and WebKit truncates a
 // fractional scroll write toward zero: the 1 px jumps the unsized-image test above saw on Ubuntu WebKit
 // came from a held correction of about -1/64 px landing a whole pixel low as the wheel settled. Here a
@@ -502,7 +507,18 @@ for (const when of ['at rest', 'once a WebKit wheel burst settles'] as const) {
     await navigateToStressRoom(page)
     await settle(page)
     await installRecorder(page)
-    await wheelAwayFromBottom(page, CLEAR_OF_BOTTOM_PX)
+    // Every row near the reader is measured before the resize. A one-pixel correction can bring a row
+    // into the rendered range, and a row mounted for the first time swaps its estimated height for its
+    // measured one, which the list corrects too (22 px on Ubuntu WebKit), so the reader's row would move
+    // by more than the resize. The pass goes past the reading position and back, so the rows above it
+    // are measured as well as those below.
+    // A position read can lag the last wheel step, so the pass down may take one step more than its
+    // stop: it stops a margin above the reading position's clearance from the bottom.
+    await wheelAwayFromBottom(page, CLEAR_OF_BOTTOM_PX + 3 * MEASURE_MARGIN_PX, -MEASURE_STEP_PX)
+    await wheelUntil(page, MEASURE_STEP_PX, () => page.evaluate(() => {
+      const s = document.querySelector('[data-message-list]') as HTMLElement
+      return Math.round(s.scrollHeight - s.scrollTop - s.clientHeight)
+    }), distance => distance < CLEAR_OF_BOTTOM_PX + 2 * MEASURE_MARGIN_PX)
     await settle(page)
 
     for (const px of [-0.75, 0.75]) {
