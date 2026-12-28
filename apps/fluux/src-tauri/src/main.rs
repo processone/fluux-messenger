@@ -16,6 +16,8 @@ mod e2ee_store;
 // Refusals of keychain items, answered on every platform for the OpenPGP key storage.
 mod keychain_refusal;
 #[cfg(any(target_os = "macos", test))]
+mod macos_menu_quit;
+#[cfg(any(target_os = "macos", test))]
 mod macos_secrets;
 
 // The iOS localStorage file format, tested in the native host test suite.
@@ -1989,7 +1991,14 @@ fn main() {
             {
                 use tauri::menu::MenuItem;
 
-                // App menu (standard macOS app menu)
+                // AppKit's predefined Quit sends terminate: without Tauri's ExitRequested.
+                let quit_item = MenuItem::with_id(
+                    app,
+                    macos_menu_quit::MENU_ID,
+                    "Quit Fluux Messenger",
+                    true,
+                    Some("Cmd+Q"),
+                )?;
                 let app_menu = SubmenuBuilder::new(app, "Fluux Messenger")
                     .item(&PredefinedMenuItem::about(app, Some("About Fluux Messenger"), None)?)
                     .separator()
@@ -1999,7 +2008,7 @@ fn main() {
                     .item(&PredefinedMenuItem::hide_others(app, None)?)
                     .item(&PredefinedMenuItem::show_all(app, None)?)
                     .separator()
-                    .item(&PredefinedMenuItem::quit(app, Some("Quit Fluux Messenger"))?)
+                    .item(&quit_item)
                     .build()?;
 
                 // Edit menu (standard text editing)
@@ -2049,8 +2058,13 @@ fn main() {
 
                 // Handle menu events
                 let log_dir_for_menu = log_dir.clone();
+                let menu_quit = macos_menu_quit::QuitRequest::default();
                 app.on_menu_event(move |app_handle, event| {
-                    match event.id().as_ref() {
+                    let id = event.id().as_ref();
+                    if menu_quit.handle(id, || app_handle.exit(0)) {
+                        return;
+                    }
+                    match id {
                         "close_window" => {
                             let _ = app_handle.run_on_main_thread(|| {
                                 use objc2::{sel, MainThreadMarker};

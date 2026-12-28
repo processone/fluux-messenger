@@ -63,6 +63,7 @@ export const changelog: ChangelogEntry[] = [
         'On Android, tapping a message notification while Fluux is still running in the background now opens that chat or room. Fluux used to come forward on the screen it was showing',
         'In the Android app held in landscape, the clock and status icons no longer cover the Messages header or the More actions button at the top of a conversation.',
         'Signing out now ends your session on the server right away, so your contacts see you go offline. Depending on the server, they could see you online for several minutes after you signed out.',
+        'On macOS, contacts now see you go offline right away when you choose Quit Fluux Messenger or press Command-Q. Closing the window still leaves you connected.',
         'On Android, notifications show the Fluux speech bubble in the status bar and the notification header instead of a generic information icon.',
         'On Android, notifications for messages, requests and invitations show their text when expanded, which is how Android shows the newest one. Expanded, they showed only the sender or title.',
         'On Android, Remember me now keeps you signed in after Android closes Fluux in the background, even if your server does not offer FAST sign-in tokens. Fluux stores your password on the phone, encrypted with a key that never leaves the Android Keystore, and uses it only for the account and server you signed in to. Logging out or signing in without Remember me removes it, and Fluux tells you if Android reports that it could not.',
