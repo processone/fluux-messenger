@@ -45,7 +45,8 @@ async function prepareChats(page: Page, scattered: boolean) {
   }, { account, peers, scattered })
 
   // Wait for the scoped write queue. Opening a missing DB would create it.
-  await page.waitForFunction(async ({ account, peers }) => {
+  // waitForFunction treats the promise itself as truthy, even if it resolves to false.
+  await expect.poll(() => page.evaluate(async ({ account, peers }) => {
     const name = 'fluux-message-cache:' + account
     if (!(await indexedDB.databases()).some(db => db.name === name)) return false
     const db = await new Promise<IDBDatabase>((resolve, reject) => {
@@ -78,7 +79,7 @@ async function prepareChats(page: Page, scattered: boolean) {
       } finally { delete demo.__cacheReads }
       return true
     } finally { db.close() }
-  }, { account, peers }, { timeout: 90_000, polling: 250 })
+  }, { account, peers }), { message: 'both conversations are cached', intervals: [250], timeout: 90_000 }).toBe(true)
   await page.evaluate(ids => {
     for (const id of ids) (window as unknown as Demo).__chatStore.getState().markAsRead(id)
   }, peers)
