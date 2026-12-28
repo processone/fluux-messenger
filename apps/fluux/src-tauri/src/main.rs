@@ -497,16 +497,131 @@ fn credential_error(e: &keyring::Error, operation: &str) -> String {
 
 /// The Windows Credential Manager or Linux Secret Service entries of one
 /// keyring service, holding the credential layout of `credentials.rs`.
-/// Windows lists none of them: `CredEnumerateW` filters only by a target
-/// prefix, and `keyring` puts the account first in the target, so no filter
-/// selects this service alone. Its erase reaches the accounts the app names.
+/// Windows cannot list this service alone: `CredEnumerateW` filters only by
+/// a target prefix, and `keyring` puts the account first in the target. Its
+/// erase reaches the accounts the app names, and until a sweep is recorded
+/// in `swept`, every entry of the service a listing of all credentials finds.
 #[cfg(not(target_os = "macos"))]
-struct DesktopKeyring(&'static str);
+struct DesktopKeyring {
+    service: &'static str,
+    /// Where Windows records that an erase removed every sign-in its listing
+    /// found. Without a place to record it, each erase lists.
+    #[cfg(windows)]
+    swept: Option<std::path::PathBuf>,
+}
+
+/// Windows: the sweep record in the app data folder, set at startup.
+#[cfg(windows)]
+static CREDENTIAL_SWEEP: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
+
+#[cfg(any(windows, test))]
+const CREDENTIAL_SWEEP_FILE: &str = "earlier-sign-ins-swept";
+
+/// Whether `mark` records the sweep. One that cannot be read counts as
+/// absent: listing again costs less than leaving a password behind.
+#[cfg(any(windows, test))]
+fn sweep_recorded(mark: &std::path::Path) -> bool {
+    mark.try_exists().unwrap_or(false)
+}
+
+/// Records the sweep. The app data folder may not exist yet at the first
+/// logout after the update.
+#[cfg(any(windows, test))]
+fn record_sweep(mark: &std::path::Path) -> std::io::Result<()> {
+    if sweep_recorded(mark) {
+        return Ok(());
+    }
+    if let Some(folder) = mark.parent() {
+        std::fs::create_dir_all(folder)?;
+    }
+    std::fs::write(mark, b"")
+}
+
+/// The account of a Credential Manager entry `keyring` wrote for `service`:
+/// its target is the account, a dot and the service, and its user name the
+/// account. A save into an entry stored under another spelling sets that
+/// spelling as the user name, so the two are compared without case, as
+/// Windows compares targets. Another service whose name ends with this one
+/// gives none: its target's account part runs into that service's name.
+#[cfg(any(windows, test))]
+fn service_account(target: &str, user: &str, service: &str) -> Option<String> {
+    let account = target.strip_suffix(service)?.strip_suffix('.')?;
+    let same = account == user
+        || account.to_lowercase() == user.to_lowercase()
+        || account.to_uppercase() == user.to_uppercase();
+    same.then(|| account.to_string())
+}
+
+/// The account of every entry of `service` among all the credentials
+/// Credential Manager holds for this Windows user. Windows returns each with
+/// its secret: none is read, and each is zeroed before the list is freed, so
+/// other apps' passwords do not stay in this process's memory.
+#[cfg(windows)]
+fn credential_manager_accounts(service: &str) -> Result<Vec<String>, String> {
+    use windows::core::PCWSTR;
+    use windows::Win32::Foundation::ERROR_NOT_FOUND;
+    use windows::Win32::Security::Credentials::{CredEnumerateW, CredFree, CREDENTIALW, CRED_TYPE_GENERIC};
+
+    struct Listed(*mut *mut CREDENTIALW, u32);
+    impl Listed {
+        fn credentials(&self) -> impl Iterator<Item = &CREDENTIALW> {
+            // SAFETY: CredEnumerateW answered `self.1` valid credentials.
+            (0..self.1 as usize).map(|index| unsafe { &**self.0.add(index) })
+        }
+    }
+    impl Drop for Listed {
+        fn drop(&mut self) {
+            for credential in self.credentials() {
+                if credential.CredentialBlob.is_null() {
+                    continue;
+                }
+                for offset in 0..credential.CredentialBlobSize as usize {
+                    // Volatile: a plain write to memory about to be freed
+                    // may be optimized away.
+                    unsafe { std::ptr::write_volatile(credential.CredentialBlob.add(offset), 0) };
+                }
+            }
+            unsafe { CredFree(self.0 as *const std::ffi::c_void) };
+        }
+    }
+
+    let mut count = 0;
+    let mut credentials = std::ptr::null_mut();
+    if let Err(error) = unsafe { CredEnumerateW(PCWSTR::null(), None, &mut count, &mut credentials) } {
+        if error.code() == ERROR_NOT_FOUND.to_hresult() {
+            return Ok(Vec::new());
+        }
+        return Err(credential_error(&keyring::Error::PlatformFailure(error.to_string().into()), "list"));
+    }
+    let listed = Listed(credentials, count);
+    let accounts = listed
+        .credentials()
+        .filter(|credential| {
+            credential.Type == CRED_TYPE_GENERIC && !credential.TargetName.is_null() && !credential.UserName.is_null()
+        })
+        .filter_map(|credential| {
+            // SAFETY: both names are non-null strings of a listed credential.
+            let target = unsafe { credential.TargetName.to_string() }.ok()?;
+            let user = unsafe { credential.UserName.to_string() }.ok()?;
+            service_account(&target, &user, service)
+        })
+        .collect();
+    Ok(accounts)
+}
 
 #[cfg(not(target_os = "macos"))]
 impl DesktopKeyring {
+    /// The app's own saved sign-ins.
+    fn app() -> Self {
+        Self {
+            service: KEYRING_SERVICE,
+            #[cfg(windows)]
+            swept: CREDENTIAL_SWEEP.get().cloned(),
+        }
+    }
+
     fn entry(&self, account: &str) -> Result<Entry, String> {
-        Entry::new(self.0, account).map_err(|e| format!("Failed to create keyring entry: {e}"))
+        Entry::new(self.service, account).map_err(|e| format!("Failed to create keyring entry: {e}"))
     }
 
     /// The target of the Credential Manager entry that reading `account`
@@ -550,7 +665,7 @@ impl credentials::SecretStore for DesktopKeyring {
     #[cfg(windows)]
     fn set(&self, account: &str, secret: &str) -> Result<(), String> {
         let entry = match self.stored_target(account)? {
-            Some(target) => Entry::new_with_target(&target, self.0, account)
+            Some(target) => Entry::new_with_target(&target, self.service, account)
                 .map_err(|e| format!("Failed to create keyring entry: {e}"))?,
             None => self.entry(account)?,
         };
@@ -577,7 +692,7 @@ impl credentials::SecretStore for DesktopKeyring {
             let Some(target) = self.stored_target(account)? else {
                 return Ok(());
             };
-            let stored = Entry::new_with_target(&target, self.0, account)
+            let stored = Entry::new_with_target(&target, self.service, account)
                 .map_err(|e| format!("Failed to create keyring entry: {e}"))?;
             match stored.delete_credential() {
                 Ok(()) | Err(keyring::Error::NoEntry) => {}
@@ -596,19 +711,38 @@ impl credentials::SecretStore for DesktopKeyring {
     /// miss the earlier layout's items.
     #[cfg(target_os = "linux")]
     fn delete(&self, account: &str) -> Result<(), String> {
-        keyring::secret_service::SsCredential::new_with_no_target(self.0, account)
+        keyring::secret_service::SsCredential::new_with_no_target(self.service, account)
             .and_then(|item| item.delete_all_passwords())
             .map_err(|e| credential_error(&e, "delete"))
     }
 
     #[cfg(target_os = "linux")]
     fn names(&self) -> Result<Vec<String>, String> {
-        secret_service_names(self.0, zbus::blocking::Connection::session)
+        secret_service_names(self.service, zbus::blocking::Connection::session)
     }
 
     #[cfg(target_os = "linux")]
     fn lists_items(&self) -> bool {
         true
+    }
+
+    /// Until the sweep is recorded, the account of every entry of this
+    /// service among all of Credential Manager's credentials.
+    #[cfg(windows)]
+    fn names(&self) -> Result<Vec<String>, String> {
+        if self.swept.as_deref().is_some_and(sweep_recorded) {
+            return Ok(Vec::new());
+        }
+        credential_manager_accounts(self.service)
+    }
+
+    #[cfg(windows)]
+    fn erased_listed(&self) {
+        if let Some(mark) = &self.swept {
+            if let Err(e) = record_sweep(mark) {
+                tracing::warn!("Keychain: could not record the sweep of earlier sign-ins, so the next erase lists again: {e}");
+            }
+        }
     }
 
     /// Two names reach one Credential Manager entry when reading each finds
@@ -658,7 +792,7 @@ async fn keyring_task<T: Send + 'static>(
     operation: &'static str,
     task: impl FnOnce(&DesktopKeyring) -> Result<T, String> + Send + 'static,
 ) -> Result<T, String> {
-    let result = tokio::task::spawn_blocking(move || task(&DesktopKeyring(KEYRING_SERVICE)))
+    let result = tokio::task::spawn_blocking(move || task(&DesktopKeyring::app()))
         .await
         .map_err(|e| format!("Keychain task panicked: {e}"))?;
     if let Err(e) = &result {
@@ -697,7 +831,7 @@ async fn delete_credentials() -> Result<(), String> {
 
 #[cfg(not(target_os = "macos"))]
 fn erase_credentials(coordinator: &credentials::Coordinator) -> Result<(), String> {
-    coordinator.erase(&DesktopKeyring(KEYRING_SERVICE))
+    coordinator.erase(&DesktopKeyring::app())
 }
 
 /// Records a logout's erase without waiting for the keychain, so a reload
@@ -1911,6 +2045,14 @@ fn main() {
             // the delegate / click routing lands in a later task).
             notifications::setup(app.handle());
 
+            #[cfg(windows)]
+            match app.path().app_data_dir() {
+                Ok(dir) => {
+                    let _ = CREDENTIAL_SWEEP.set(dir.join(CREDENTIAL_SWEEP_FILE));
+                }
+                Err(e) => tracing::warn!("Keychain: no app data folder to record the sweep of earlier sign-ins, so each erase lists Credential Manager: {e}"),
+            }
+
             // OpenPGP key storage needs the per-user app data dir. Resolve
             // it here (inside setup, where `app.path()` is available) and
             // hand the state to the Tauri managed-state system. Falling
@@ -2856,10 +2998,10 @@ mod tests {
 
     #[cfg(not(target_os = "macos"))]
     const PROBE_SERVICE: &str = "com.processone.fluux.keyring-probe";
-    const PROBE_SIGN_INS: [&str; 11] = [
+    const PROBE_SIGN_INS: [&str; 13] = [
         "alice@example.com", "bob@example.org", "carol@example.net", "alex@bücher.example", "last_user",
         "älice@example.com", "ÄLICE@example.com", "ᾀlice@example.com", "ᾈlice@example.com",
-        "straße@example.com", "STRASSE@example.com",
+        "straße@example.com", "STRASSE@example.com", "dora@example.org", "erin@example.org",
     ];
     /// Pairs of spellings of a saved account and the next sign-in's: the
     /// first two differ in case outside ASCII, the last only under a
@@ -2877,6 +3019,19 @@ mod tests {
         "logout after a switch from an internationalized address",
         "logout with nothing saved",
     ];
+
+    /// The probe's sweep records, removed with the folder holding them.
+    #[cfg(windows)]
+    struct ScratchFolder(std::path::PathBuf);
+
+    #[cfg(windows)]
+    impl Drop for ScratchFolder {
+        fn drop(&mut self) {
+            if let Err(error) = std::fs::remove_dir_all(&self.0) {
+                eprintln!("probe cleanup could not remove {}: {error}", self.0.display());
+            }
+        }
+    }
 
     /// Erases what the keyring probe wrote, also when an assertion fails
     /// first, so a failed run leaves no test credentials in a real keyring.
@@ -2896,8 +3051,9 @@ mod tests {
     /// switch, what an earlier version left, a switch from an address whose
     /// entry Windows finds only under the spelling it was saved with, which
     /// `known` leaves out, and nothing saved. `known` stands for the accounts
-    /// the app remembers using on the device. A store that lists nothing
-    /// (Windows) erases the sign-in a switch replaces at the switch.
+    /// the app remembers using on the device. A store that does not always
+    /// list its items (Windows) erases the sign-in a switch replaces at the
+    /// switch.
     /// `fail_after` fails the probe once that pass has saved.
     fn keyring_probe(keyring: &impl credentials::SecretStore, known: &[String], fail_after: Option<&str>) {
         let present = || -> Vec<&str> {
@@ -3024,7 +3180,18 @@ mod tests {
     #[ignore = "writes to the keyring of the account running it; run on a disposable account"]
     fn desktop_keyring_probe() {
         let fail_after = std::env::var("FLUUX_KEYRING_PROBE_FAIL").ok();
-        let keyring = DesktopKeyring(PROBE_SERVICE);
+        #[cfg(windows)]
+        let scratch = ScratchFolder(std::env::temp_dir().join(format!("fluux-keyring-probe-{}", std::process::id())));
+        // Windows reaches these passes' entries as it does once the first
+        // erase since the update recorded its sweep: by the names the app holds.
+        #[cfg(windows)]
+        let keyring = {
+            let mark = scratch.0.join("swept").join(CREDENTIAL_SWEEP_FILE);
+            record_sweep(&mark).unwrap();
+            DesktopKeyring { service: PROBE_SERVICE, swept: Some(mark) }
+        };
+        #[cfg(not(windows))]
+        let keyring = DesktopKeyring { service: PROBE_SERVICE };
         #[cfg(target_os = "linux")]
         const OTHER_SERVICE: &str = "com.processone.fluux.keyring-probe-other";
         // Counted raw, since keyring refuses to read duplicates as ambiguous.
@@ -3034,7 +3201,8 @@ mod tests {
                 assert_eq!(secret_service_count(service, name), 0, "{service} already holds {name}");
             }
         }
-        // Windows lists nothing; the app names the accounts it used there.
+        // Windows, its sweep recorded, lists nothing; the app names the
+        // accounts it used there.
         let known: Vec<String> = if cfg!(target_os = "windows") {
             vec!["alice@example.com".into(), "carol@example.net".into()]
         } else {
@@ -3074,11 +3242,59 @@ mod tests {
             assert!(keyring.get(saved).unwrap().is_none() && keyring.get(next).unwrap().is_none());
             println!("{saved} then {next}: one entry {reached}; the save kept it {reached}, the erase removed both");
         }
+        // FLM-2206: the first erase since the update lists every credential
+        // once and removes the sign-ins an earlier version left for accounts
+        // nothing names; the next erase does not list again. A service whose
+        // name ends with the probe's keeps its entry.
+        #[cfg(windows)]
+        {
+            use credentials::SecretStore;
+            const LOOKALIKE_SERVICE: &str = "other.com.processone.fluux.keyring-probe";
+            let mark = scratch.0.join("sweep").join(CREDENTIAL_SWEEP_FILE);
+            let swept = DesktopKeyring { service: PROBE_SERVICE, swept: Some(mark.clone()) };
+            let lookalike = DesktopKeyring { service: LOOKALIKE_SERVICE, swept: None };
+            for name in PROBE_SIGN_INS.into_iter().chain([PROBE_KEPT]) {
+                assert!(lookalike.get(name).unwrap().is_none(), "{LOOKALIKE_SERVICE} already holds {name}");
+            }
+            let _cleanup = (ProbeCleanup(&swept), ProbeCleanup(&lookalike));
+            let earlier_version = |store: &DesktopKeyring, jid: &str| {
+                let entry = format!(r#"{{"jid":"{jid}","password":"fixture-password","server":null}}"#);
+                store.set(jid, &entry).unwrap();
+            };
+            let changes = credentials::Coordinator::new();
+            let sign_in = |seq: u64| {
+                let credentials = StoredCredentials { jid: "bob@example.org".into(), password: "fixture-password".into(), server: None };
+                assert!(changes.save(&swept, &credentials, "probe", seq, &[]).unwrap());
+            };
+            let logout = |seq: u64| {
+                assert!(changes.record(false, &[], "probe".into(), seq, &[]));
+                changes.erase(&swept).unwrap();
+            };
+            let saved = |names: &[&str]| -> Vec<String> {
+                names.iter().filter(|name| swept.get(name).unwrap().is_some()).map(|name| name.to_string()).collect()
+            };
+            earlier_version(&swept, "dora@example.org");
+            earlier_version(&lookalike, "dora@example.org");
+            swept.set(PROBE_KEPT, "fixture-passphrase").unwrap();
+            sign_in(1);
+            assert!(!sweep_recorded(&mark));
+            logout(2);
+            assert_eq!(saved(&["dora@example.org", "bob@example.org", "last_user"]), Vec::<String>::new());
+            assert_eq!(swept.get(PROBE_KEPT).unwrap().as_deref(), Some("fixture-passphrase"));
+            assert!(lookalike.get("dora@example.org").unwrap().is_some(), "{LOOKALIKE_SERVICE} lost its entry");
+            assert!(sweep_recorded(&mark));
+            println!("first erase since the update: removed dora@example.org, which nothing named, and bob@example.org; kept {PROBE_KEPT} and the {LOOKALIKE_SERVICE} entry; sweep recorded");
+            earlier_version(&swept, "erin@example.org");
+            sign_in(3);
+            logout(4);
+            assert_eq!(saved(&["erin@example.org", "bob@example.org", "last_user"]), ["erin@example.org"]);
+            println!("second erase: no listing; removed bob@example.org and left erin@example.org, which nothing named");
+        }
         // Duplicates, an item keyring 1 wrote without a target, and another
         // service's item under the same account, which stays.
         #[cfg(target_os = "linux")]
         {
-            let other = DesktopKeyring(OTHER_SERVICE);
+            let other = DesktopKeyring { service: OTHER_SERVICE };
             let _cleanup = (ProbeCleanup(&keyring), ProbeCleanup(&other));
             let earlier_version = |jid: &str| {
                 let credentials = StoredCredentials { jid: jid.into(), password: "fixture-password".into(), server: None };
@@ -3175,6 +3391,46 @@ mod tests {
             assert!(run.is_err(), "{name}");
             assert_eq!(store.0.borrow().get(name).map(String::as_str), Some("existing"), "{name}");
         }
+    }
+
+    // FLM-2206: the Windows sweep reads every app's credentials and erases
+    // only sign-ins this app's keyring service wrote.
+    #[test]
+    fn takes_only_this_services_entries_from_a_credential_listing() {
+        let listing = [
+            ("alice@example.com.com.processone.fluux", "alice@example.com"),
+            ("ᾀlice@example.com.com.processone.fluux", "ᾈlice@example.com"),
+            ("last_user.com.processone.fluux", "last_user"),
+            ("openpgp_passphrase:alice@example.com.com.processone.fluux", "openpgp_passphrase:alice@example.com"),
+            ("bob@example.org.other.com.processone.fluux", "bob@example.org"),
+            ("bob@example.org.com.processone.fluux.keyring-probe", "bob@example.org"),
+            ("git:https://github.com", "alice"),
+            ("MicrosoftAccount:user=alice@example.com", "alice@example.com"),
+            ("com.processone.fluux", "alice@example.com"),
+        ];
+        let accounts: Vec<String> = listing
+            .into_iter()
+            .filter_map(|(target, user)| service_account(target, user, "com.processone.fluux"))
+            .collect();
+        assert_eq!(
+            accounts,
+            ["alice@example.com", "ᾀlice@example.com", "last_user", "openpgp_passphrase:alice@example.com"]
+        );
+    }
+
+    // FLM-2206: Windows lists credentials only until the first sweep is
+    // recorded, which happens before the app data folder may exist.
+    #[test]
+    fn records_a_sweep_in_a_folder_it_creates() {
+        let folder = std::env::temp_dir().join(format!("fluux-sweep-test-{}", std::process::id()));
+        let mark = folder.join("app-data").join(CREDENTIAL_SWEEP_FILE);
+        let before = sweep_recorded(&mark);
+        let recorded = record_sweep(&mark);
+        let after = sweep_recorded(&mark);
+        let _ = std::fs::remove_dir_all(&folder);
+        assert!(!before);
+        recorded.unwrap();
+        assert!(after);
     }
 
     #[test]

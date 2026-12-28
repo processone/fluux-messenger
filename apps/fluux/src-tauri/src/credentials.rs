@@ -31,12 +31,20 @@ pub trait SecretStore {
     fn delete(&self, account: &str) -> Result<(), String>;
     /// The account names of every item in this store, read from item
     /// attributes without decrypting a secret. A store that offers no listing
-    /// of this app's items alone answers none.
+    /// of this app's items alone answers none, or (Windows) answers from a
+    /// listing of every app's items only until `erased_listed`.
     fn names(&self) -> Result<Vec<String>, String> {
         Ok(Vec::new())
     }
-    /// Whether `names` lists this app's items. A store that cannot (Windows)
-    /// finds an entry only by the exact name a pointer or the webview holds.
+    /// Hears that an erase removed every sign-in `names` listed and every
+    /// other one it reached. Windows can find the sign-ins an earlier version
+    /// left for accounts nothing names only by listing every app's
+    /// credentials, secrets included, so it does that once: a save already
+    /// removes the entry of the account it replaces, so no new one builds up.
+    fn erased_listed(&self) {}
+    /// Whether `names` always lists this app's items. A store that does not
+    /// (Windows) finds an entry by the exact name a pointer or the webview
+    /// holds.
     fn lists_items(&self) -> bool {
         false
     }
@@ -143,10 +151,11 @@ pub fn delete_explicit(store: &impl SecretStore) -> Result<(), String> {
 /// Erases each item holding credentials, whichever account and app version
 /// saved it, and the pointer's account even when the store cannot list its
 /// items. `known` adds accounts the app remembers using on this device, for a
-/// store that cannot list its items (Windows); it can name only an item
-/// holding credentials. Every account is tried after one fails; one that
-/// survives is found again by the next erase. macOS may report an old-copy
-/// cleanup failure after it already erased the entry itself.
+/// store that does not always list its items (Windows); it can name only an
+/// item holding credentials. Every account is tried after one fails; one that
+/// survives is found again by the next erase, and the store hears of an
+/// erase only once nothing failed. macOS may report an old-copy cleanup
+/// failure after it already erased the entry itself.
 fn erase(store: &impl SecretStore, known: &[String]) -> Result<(), String> {
     let pointer = store.get(LAST_USER);
     let listing = store.names();
@@ -184,7 +193,13 @@ fn erase(store: &impl SecretStore, known: &[String]) -> Result<(), String> {
             first_error.get_or_insert(error);
         }
     }
-    first_error.map_or(Ok(()), Err)
+    match first_error {
+        Some(error) => Err(error),
+        None => {
+            store.erased_listed();
+            Ok(())
+        }
+    }
 }
 
 
@@ -302,9 +317,10 @@ impl Coordinator {
             }
         }
         self.run_erase(store).map_err(|error| format!("{EARLIER_ERASE_PENDING_PREFIX}{error}"))?;
-        // A store that lists nothing (Windows) finds an entry only by the
-        // spelling a pointer or the device's accounts hold: the entry of the
-        // account this save replaces goes before the pointer moves off it.
+        // A store that does not always list its items (Windows) finds an
+        // entry only by the spelling a pointer or the device's accounts hold:
+        // the entry of the account this save replaces goes before the pointer
+        // moves off it.
         if !store.lists_items() {
             if let Some(replaced) = store.get(LAST_USER)?.filter(|replaced| holds_credentials(replaced)) {
                 if !store.same_item(&replaced, &credentials.jid)? {
@@ -799,7 +815,8 @@ mod tests {
         assert!(left(&store).is_empty(), "{:?}", left(&store));
     }
 
-    /// A store that offers no listing of this app's items, as on Windows.
+    /// A store that offers no listing of this app's items, as on Windows
+    /// once its sweep is recorded.
     struct Unlisted(FakeStore);
     impl SecretStore for Unlisted {
         fn get(&self, a: &str) -> Result<Option<String>, String> {
@@ -1074,7 +1091,8 @@ mod tests {
 
     // FLM-2197: a logout recorded while a save is writing its entry, after
     // the save found no erase to wait for, still erases that entry, which a
-    // store that lists nothing (Windows) finds by the pointer the save wrote.
+    // store that lists nothing (Windows after its sweep) finds by the pointer
+    // the save wrote.
     #[test]
     fn erases_a_sign_in_whose_save_was_writing_when_the_logout_was_recorded() {
         struct LogoutDuringWrite<'a> {
@@ -1383,10 +1401,11 @@ mod tests {
         assert!(left(&lock(&store)).is_empty(), "{:?}", left(&lock(&store)));
     }
 
-    // FLM-2197 review: Windows lists nothing, so the pointer an earlier
-    // version left may hold the only exact name of its sign-in. While that
-    // pointer cannot be read, a save writes nothing and an erase keeps it and
-    // fails, to try again; once it reads, the erase reaches that sign-in.
+    // FLM-2197 review: Windows after its sweep lists nothing, so the pointer
+    // an earlier version left may hold the only exact name of its sign-in.
+    // While that pointer cannot be read, a save writes nothing and an erase
+    // keeps it and fails, to try again; once it reads, the erase reaches that
+    // sign-in.
     #[test]
     fn keeps_an_unreadable_pointer_a_store_does_not_list() {
         struct Unreadable {
@@ -1437,5 +1456,113 @@ mod tests {
         assert!(!coordinator.save(&store, &alice(), page.id, before, &[]).unwrap());
 
         assert_eq!(left(&store), ["bob@example.com", "last_user"]);
+    }
+
+    /// A Credential Manager as Windows offers it: reads only by exact name,
+    /// and a listing of every app's items, which `names` makes only until
+    /// the store hears that an erase removed everything it listed.
+    #[derive(Default)]
+    struct ListsUntilSwept {
+        store: FakeStore,
+        swept: Cell<bool>,
+        listings: Cell<u32>,
+        listing_fails: Cell<bool>,
+    }
+
+    impl SecretStore for ListsUntilSwept {
+        fn get(&self, a: &str) -> Result<Option<String>, String> {
+            self.store.get(a)
+        }
+        fn set(&self, a: &str, s: &str) -> Result<(), String> {
+            self.store.set(a, s)
+        }
+        fn delete(&self, a: &str) -> Result<(), String> {
+            self.store.delete(a)
+        }
+        fn names(&self) -> Result<Vec<String>, String> {
+            if self.swept.get() {
+                return Ok(Vec::new());
+            }
+            self.listings.set(self.listings.get() + 1);
+            if self.listing_fails.get() {
+                return Err("listing failed".into());
+            }
+            self.store.names()
+        }
+        fn erased_listed(&self) {
+            self.swept.set(true);
+        }
+    }
+
+    fn earlier_version_entry(store: &impl SecretStore, jid: &str) {
+        store.set(jid, &format!(r#"{{"jid":"{jid}","password":"earlier","server":null}}"#)).unwrap();
+    }
+
+    // FLM-2206: on Windows an earlier version's switch left a sign-in that
+    // no pointer and no device hint names. The first logout after updating
+    // lists Credential Manager to erase it, and later logouts do not list.
+    #[test]
+    fn a_windows_sweep_erases_what_an_earlier_version_left_and_lists_once() {
+        let store = ListsUntilSwept::default();
+        earlier_version_entry(&store, "carol@example.net");
+        store.set("openpgp_passphrase:carol@example.net", "kept").unwrap();
+        store.set("mcp-token", "kept").unwrap();
+        let coordinator = Coordinator::new();
+        let page = Page::new("p");
+        assert!(page.save(&coordinator, &store, &bob()).unwrap());
+
+        page.record(&coordinator, false, &[]);
+        coordinator.erase(&store).unwrap();
+        assert_eq!(left(&store.store), ["mcp-token", "openpgp_passphrase:carol@example.net"]);
+        assert_eq!(store.listings.get(), 1);
+
+        earlier_version_entry(&store, "dave@example.org");
+        assert!(page.save(&coordinator, &store, &alice()).unwrap());
+        page.record(&coordinator, false, &[]);
+        coordinator.erase(&store).unwrap();
+        assert_eq!(left(&store.store), ["dave@example.org", "mcp-token", "openpgp_passphrase:carol@example.net"]);
+        assert_eq!(store.listings.get(), 1);
+    }
+
+    // FLM-2206: a sweep whose listing or one of whose deletes fails is not
+    // recorded, so the next erase lists again and finds what is left.
+    #[test]
+    fn keeps_sweeping_until_a_sweep_erases_everything() {
+        let store = ListsUntilSwept {
+            store: FakeStore { failing_delete: Some("carol@example.net"), ..FakeStore::default() },
+            ..ListsUntilSwept::default()
+        };
+        earlier_version_entry(&store, "carol@example.net");
+        earlier_version_entry(&store, "dave@example.org");
+        store.listing_fails.set(true);
+        let coordinator = Coordinator::new();
+        Page::new("p").record(&coordinator, false, &[]);
+
+        assert_eq!(coordinator.erase(&store).unwrap_err(), "listing failed");
+        assert_eq!(left(&store.store), ["carol@example.net", "dave@example.org"]);
+        store.listing_fails.set(false);
+        assert_eq!(coordinator.erase(&store).unwrap_err(), "denied");
+        assert_eq!(left(&store.store), ["carol@example.net"]);
+        assert!(!store.swept.get());
+
+        let store = ListsUntilSwept { store: FakeStore { items: store.store.items, ..FakeStore::default() }, ..store };
+        coordinator.erase(&store).unwrap();
+        assert!(left(&store.store).is_empty(), "{:?}", left(&store.store));
+        assert_eq!(store.listings.get(), 3);
+        assert!(store.swept.get());
+    }
+
+    // FLM-2206: ordinary startup reads the saved sign-in; it must not list
+    // Credential Manager, nor ask any keychain for more than before.
+    #[test]
+    fn reads_the_saved_sign_in_without_listing_the_store() {
+        let store = ListsUntilSwept::default();
+        save(&store, &bob()).unwrap();
+        let coordinator = Coordinator::new();
+
+        assert_eq!(coordinator.load(&store).unwrap().unwrap().jid, "bob@example.com");
+
+        assert_eq!(store.listings.get(), 0);
+        assert!(!store.swept.get());
     }
 }

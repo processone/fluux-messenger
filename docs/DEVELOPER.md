@@ -802,7 +802,15 @@ item and per-item copies, and lists a migration backup, recovery copy or staged 
 account it copies: erasing that account erases its copies, so an erase that left only a copy finds
 it again. iOS lists the accounts of its service's generic passwords. Windows Credential Manager
 offers no listing of one service's items, since `CredEnumerateW` filters only by a target prefix
-and `keyring` targets are `<jid>.<service>`, which it matches only as spelled when saved. There the
+and `keyring` targets are `<jid>.<service>`, which it matches only as spelled when saved. Until an
+erase that removed everything records `earlier-sign-ins-swept` in the app data folder
+(`SecretStore::erased_listed`), the Windows `names` lists every credential of the Windows user
+with `CredEnumerateW` and keeps each target of the form `<account>.<service>` whose user name is
+that account, ignoring case, so the erase finds the entries earlier versions left for accounts
+nothing else names; a service whose name ends with this one gives none. Credential Manager returns
+each credential's secret too: none is read, and each is zeroed before the list is freed. A failed
+listing or delete leaves the mark unwritten, so the next erase lists again, and startup, which
+reads only `last_user` and its entry, never lists. Besides what that listing finds, the
 erase deletes the account `last_user` names and the accounts the webview passes in
 (`knownLoginAccounts` in `loginMinimum.ts`: the login prefill, a login another account replaced,
 saved minimums, and per-account local and session data, each as stored and in canonical form, and
@@ -818,14 +826,13 @@ stored with, until the name reaches none, since a delete under another spelling 
 spellings still read; an entry that stays fails the erase. A Windows save likewise writes into the entry its name reads,
 under the target it was stored with, since a write under another spelling could add a second entry
 while reads kept answering the first. A store that lists its items (`SecretStore::lists_items`) saves to its own slots without
-listing them. A
-sign-in of an account no local data names exactly, such as one an earlier version saved before a
-clear-data logout, stays. A store whose listing fails still erases the account `last_user`
+listing them. Once
+the Windows sweep is recorded, a sign-in of an account no local data names exactly stays. A store whose listing fails still erases the account `last_user`
 names and reports the failure. An erase tries each account even after one fails, and keeps
 `last_user` only while the entry it names survives; the next erase finds a failed account again. An
 unreadable `last_user`, such as duplicate Linux items that `keyring` refuses as ambiguous, stops no
 erase where the store's listing names it, and so every entry it could name: it goes, and the latest
-sign-in saved after the erase was asked for names itself again. On Windows, which lists nothing, an
+sign-in saved after the erase was asked for names itself again. On Windows after its sweep, which lists nothing, an
 unreadable `last_user` may hold the only exact name of an entry, so a save writes nothing and an
 erase keeps it and fails, to try again. macOS reads `last_user` only from its current layout, but
 lists one an earlier release kept in its own item, or a copy of it: an erase deletes that one too.
