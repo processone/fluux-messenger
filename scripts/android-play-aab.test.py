@@ -279,6 +279,14 @@ class ReadbackTest(unittest.TestCase):
             lane["readback"]("0.20.0-rc.1", second, record, bundle_path, source)
         other = Path("t.tar")
         lane["archive_commit"](second, other)
+        # An archive of the exact commit that has the LICENSE but no shipped notice, with matching digests.
+        self.git("rm", "-q", f"apps/fluux/public/{NOTICES}")
+        self.git("commit", "-q", "-m", "drop notice")
+        bare = self.git("rev-parse", "HEAD")
+        bare_source = Path("bare.tar")
+        lane["archive_commit"](bare, bare_source)
+        with self.assertRaisesRegex(ValueError, "emoji-search-notices"):
+            lane["readback"]("0.20.0-rc.1", bare, self.record(bare, bundle_path, bare_source, "bare.json"), bundle_path, bare_source)
         # Only the recorded commit differs from the selected one; the archive is the selected commit's.
         with self.assertRaisesRegex(ValueError, "Record commit"):
             lane["readback"]("0.20.0-rc.1", first, self.record(second, bundle_path, source, "wrong-commit.json"), bundle_path, source)

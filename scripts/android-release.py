@@ -55,7 +55,7 @@ def require_clean_checkout():
         raise ValueError("Release packaging requires a clean checkout without a generated Android project")
     if run("git", "ls-files", "--others", "--ignored", "--exclude-standard", "--",
            ":(glob).env*", ":(glob)apps/fluux/.env*") or any(
-        name.startswith("VITE_") or name in {"FLUUX_E2E_BUILD", "FLUUX_ANOMALY", "FLUUX_PLAY_DISPLAY_VERSION", "NODE_ENV"}
+        name.startswith("VITE_") or name in {"FLUUX_E2E_BUILD", "FLUUX_ANOMALY", "NODE_ENV"}
         for name in os.environ
     ):
         raise ValueError("Release packaging does not accept local frontend environment overrides")
