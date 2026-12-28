@@ -86,6 +86,8 @@ test('More actions moves clear when the side bar switches sides while open', asy
 for (const layout of ['compact', 'centred'] as const) {
   test(`${layout} expanded code keeps the panel and controls inside the safe width`, async ({ page }) => {
     if (layout === 'compact') await page.setViewportSize({ width: 640, height: 360 })
+    // WebKit can expose the entry scale before the animation is observable, even under reduced motion.
+    await page.addStyleTag({ content: '.expanded-code-panel.modal-panel-in { animation-name: none; }' })
     const row = await postMessage(page, 'overlay-side-code', CODE)
     await row.getByTitle('Expand code', { exact: true }).tap()
     const overlay = page.locator('[data-modal="true"]').filter({ has: page.locator('pre') })
@@ -95,8 +97,6 @@ for (const layout of ['compact', 'centred'] as const) {
     const copy = panel.getByTitle('Copy code', { exact: true })
     const title = panel.getByRole('heading', { name: 'typescript', exact: true })
     await expect(panel.locator('pre')).toContainText('return conversation.archive.fetchMessages')
-    // WebKit can still report the opening transform at a nearly zero animation duration.
-    await panel.evaluate(el => Promise.all(el.getAnimations().map(animation => animation.finished)))
     const original = await bounds(panel)
 
     for (const side of ['left', 'right'] as const) {
