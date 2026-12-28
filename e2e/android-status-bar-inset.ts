@@ -1,8 +1,8 @@
 /**
  * Regression intent: in the Android app held in landscape, the status bar covered the Messages
  * header and the conversation's More actions, the image and avatar viewers' Close and Save
- * buttons, and the top of the account menu; moving the image viewer's picture down must not push
- * its filename under the gesture handle. Android System WebView 133 fills
+ * buttons, and the top of the account menu and the room actions menu; moving the image viewer's
+ * picture down must not push its filename under the gesture handle. Android System WebView 133 fills
  * env(safe-area-inset-top) from the display cutout alone, and in landscape the cutout is on a side.
  * KeyboardInsetsPlugin.kt publishes the system bars' top inset as --android-system-bars-inset-top.
  * This owns the page's use of that value; its native delivery needs an Android device or emulator.
@@ -279,6 +279,60 @@ test.describe('Android status bar inset in landscape menus', () => {
     expect((await menu.boundingBox())!.y).toBe(MENU_MARGIN)
     await closeAccountMenu(page, menu)
     await cdp.detach()
+  })
+})
+
+// Where the pointer is a mouse or trackpad, header menus open as anchored dropdowns rather than
+// touch sheets, placed in script against the whole window like the account menu.
+test.describe('Android status bar inset in landscape menus with a mouse', () => {
+  test.use({ ...androidLandscape(800), hasTouch: false, isMobile: false })
+
+  test('keeps the room actions menu’s Manage room list below the published status bar, and its rows reachable', async ({ page }) => {
+    await page.evaluate(() => {
+      (window as unknown as { __demoClient: DemoClient }).__demoClient.stopAnimation()
+      location.hash = '#/rooms/team%40conference.fluux.chat'
+    })
+    const trigger = page.getByRole('button', { name: 'Room actions', exact: true })
+    const menu = page.getByRole('menu')
+    // Room management is the tallest list an owner can open from the room menu.
+    const openMenu = async () => {
+      await trigger.click()
+      await menu.getByRole('menuitem', { name: 'Manage room', exact: true }).click()
+      await expect(menu).toBeVisible()
+    }
+    // Escape steps out of the submenu first, then closes the menu.
+    const closeMenu = async () => {
+      await page.keyboard.press('Escape')
+      await page.keyboard.press('Escape')
+      await expect(menu).toBeHidden()
+    }
+
+    // Without the native value, the list is taller than the window and pins to the window's top
+    // margin, where the status bar was drawn over its first row.
+    await openMenu()
+    expect((await menu.boundingBox())!.y).toBe(MENU_MARGIN)
+    await closeMenu()
+
+    await publishNativeInset(page, STATUS_BAR)
+    await expect.poll(() => rootPaddingTop(page)).toBe(`${STATUS_BAR}px`)
+    await openMenu()
+    const box = (await menu.boundingBox())!
+    expect(box.y).toBe(STATUS_BAR + MENU_MARGIN)
+    expect(box.y + box.height).toBeLessThanOrEqual(page.viewportSize()!.height - MENU_MARGIN)
+    // The first and last rows are each hit where they are drawn: nothing covers them, and the
+    // shorter menu scrolls to the last one.
+    const rowIsHit = (row: Locator) => row.evaluate((element) => {
+      const rect = element.getBoundingClientRect()
+      return element.contains(document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2))
+    })
+    expect(await rowIsHit(menu.getByRole('menuitem').first())).toBe(true)
+    const lastRow = menu.getByRole('menuitem').last()
+    await lastRow.scrollIntoViewIfNeeded()
+    const lastBox = (await lastRow.boundingBox())!
+    expect(lastBox.y).toBeGreaterThanOrEqual(STATUS_BAR + MENU_MARGIN)
+    expect(lastBox.y + lastBox.height).toBeLessThanOrEqual(box.y + box.height)
+    expect(await rowIsHit(lastRow)).toBe(true)
+    await closeMenu()
   })
 })
 
