@@ -328,7 +328,28 @@ flags and adds `fontScale` and `assetsPaths` so font size and navigation mode
 changes can keep the current page. On configuration changes, `MainActivity`
 updates the current WebView's text zoom to the system font scale × 100. Display
 density, font weight adjustment and layout direction are not added; Android
-can still recreate the activity for those changes.
+can still recreate the activity for those changes, such as a display size change
+(`adb shell wm density 480`, then `adb shell wm density reset`).
+
+When Android does recreate `MainActivity`, two patches keep one page and a working
+Back button. The vendored `wry` (see `apps/fluux/src-tauri/vendor/wry/FLUUX_PATCH.md`)
+destroys the replaced activity's WebView, so only the new page runs and answers
+commands; without it the old page stayed alive and hidden. Tauri's `AppPlugin` keeps its
+Back callback and WebView on the first activity, so the prepared `MainActivity` registers
+its own, enabled only while the WebView can go back: Back goes back in the WebView's
+history, and at the first screen the system handles it, which shows Android's predictive
+back preview and closes Fluux.
+
+To check a recreation, forward the WebView DevTools socket
+(`adb forward tcp:9222 localabstract:webview_devtools_remote_<pid>`) and read
+`http://127.0.0.1:9222/json/list`: it lists one page. To count objects, run
+`adb shell am dumpheap -g <pid> /data/local/tmp/h.hprof`, then
+`adb shell dumpsys meminfo net.processone.fluux.debug`. After the recreations the
+count is two Activities and two WebViews in the runs recorded for this change, not one per
+recreation. The retained pair follows from Tauri 2.13.1's code: `PluginManager` loads each plugin once
+with the first activity, `Plugin` keeps that activity, and `AppPlugin.load` keeps that
+activity's WebView, which wry has destroyed. Treat the count as an observation, since it
+depends on the Tauri version and on garbage collection.
 
 If using the raw Tauri CLI after initialization, run
 `npm run tauri:android:prepare -w @xmpp/fluux` first. The repository's npm

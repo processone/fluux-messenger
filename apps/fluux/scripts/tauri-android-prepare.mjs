@@ -14,15 +14,45 @@ function prepareMainActivity(main) {
   const activity = readFileSync(source, 'utf8')
   const declaration = /^class MainActivity : TauriActivity\(\) \{\r?$/m
   if (!declaration.test(activity)) throw new Error('Unexpected generated Android MainActivity declaration')
-  // The markers let preparation replace its own code without changing Tauri's onCreate hook.
+  // The markers let preparation replace its own code, including a block written by an earlier
+  // preparation, without changing Tauri's onCreate hook.
   const managed = /\n  \/\/ Begin Fluux text zoom\r?\n[\s\S]*?\n  \/\/ End Fluux text zoom\r?\n/
   const callbacks = `
   // Begin Fluux text zoom
   private var currentWebView: android.webkit.WebView? = null
 
+  // Tauri's AppPlugin keeps its Back callback and WebView on the first activity, so after a
+  // recreation Back must be handled by this activity's own WebView. The callback is enabled
+  // only while the WebView can go back, so Back at the root stays with Android's predictive preview.
+  private val backCallback = object : androidx.activity.OnBackPressedCallback(false) {
+    override fun handleOnBackPressed() {
+      val webView = currentWebView
+      if (webView != null && webView.canGoBack()) {
+        webView.goBack()
+      } else {
+        isEnabled = false
+        @Suppress("DEPRECATION")
+        this@MainActivity.onBackPressed()
+      }
+    }
+  }
+
   override fun onWebViewCreate(webView: android.webkit.WebView) {
     super.onWebViewCreate(webView)
     currentWebView = webView
+    onBackPressedDispatcher.addCallback(this, backCallback)
+    updateBackCallback(webView)
+  }
+
+  override fun onWebViewHistoryChanged(webView: android.webkit.WebView) {
+    super.onWebViewHistoryChanged(webView)
+    updateBackCallback(webView)
+  }
+
+  // The WebView still reports its previous history while the history callback runs, so read it
+  // after the current message.
+  private fun updateBackCallback(webView: android.webkit.WebView) {
+    webView.post { backCallback.isEnabled = webView.canGoBack() }
   }
 
   override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {

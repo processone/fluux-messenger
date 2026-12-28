@@ -124,6 +124,7 @@ class RustWebViewClient(webView: RustWebView, context: Context): WebViewClient()
         // the page committed (error pages report nothing else), so loading its URL again replaces its entry
         if (url == reloadOnCommitUrl) {
             reloadOnCommitUrl = null
+            if ((view as? RustWebView)?.isDestroyed == true) return
             view.stopLoading()
             view.loadUrl(url)
         }

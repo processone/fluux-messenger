@@ -19,7 +19,7 @@ use std::os::fd::{AsFd, AsRawFd};
 use super::{
   ASSET_LOADER_DOMAIN, CUSTOM_PROTOCOL_HOSTS, EVAL_CALLBACKS, IPC, ON_LOAD_HANDLER,
   PERMISSION_HANDLER, REQUEST_HANDLER, TITLE_CHANGE_HANDLER, URL_LOADING_OVERRIDE,
-  main_pipe::{MAIN_PIPE, MainPipe},
+  main_pipe::{MAIN_PIPE, MainPipe, clear_webview_for_activity},
 };
 
 use crate::{PageLoadEvent, PermissionKind, PermissionResponse};
@@ -316,6 +316,9 @@ pub unsafe fn onWebviewDestroy(mut env: JNIEnv, _: JClass, activity: JObject, we
     .z()
     .unwrap();
 
+  clear_webview_for_activity(&mut env, activity_id, &activity);
+  super::retire_evals(&webview_id);
+
   super::MainPipe::send(
     activity_id,
     super::WebViewMessage::OnDestroy {
@@ -395,7 +398,7 @@ pub unsafe fn onEval(mut env: JNIEnv, _: JClass, _webview_id: JString, id: jint,
         .unwrap()
         .remove(&id)
       {
-        cb(result.into());
+        cb.1(result.into());
       }
     }
     Err(_e) => {
