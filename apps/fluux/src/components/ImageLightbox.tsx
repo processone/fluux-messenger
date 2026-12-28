@@ -68,7 +68,7 @@ export function ImageLightbox({ src, alt, downloadUrl, filename, encryption, pla
       ref={overlayRef}
       data-modal="true"
       data-lightbox="image"
-      className="viewer-media-below-controls fixed-below-titlebar edge-top bg-black/90 flex flex-col items-center justify-center z-50"
+      className="viewer-safe-sides viewer-media-below-controls fixed-below-titlebar edge-top bg-black/90 flex flex-col items-center justify-center z-50"
     >
       {/* Click-outside-to-close backdrop (Escape also closes; see effect above) */}
       <button
@@ -103,7 +103,7 @@ export function ImageLightbox({ src, alt, downloadUrl, filename, encryption, pla
         <img
           src={displaySrc}
           alt={alt || 'Image'}
-          className="relative z-10 max-w-[90vw] max-h-[calc((100vh-var(--fluux-window-titlebar-height))*0.85)] object-contain rounded-lg select-none"
+          className="relative z-10 max-w-[min(90vw,100%)] max-h-[calc((100vh-var(--fluux-window-titlebar-height))*0.85)] object-contain rounded-lg select-none"
           draggable={false}
           onContextMenu={imageMenu.handleContextMenu}
         />
@@ -113,7 +113,7 @@ export function ImageLightbox({ src, alt, downloadUrl, filename, encryption, pla
 
       {/* Filename label */}
       {filename && (
-        <div className="relative z-10 mt-3 text-white/70 text-sm truncate max-w-[90vw]">
+        <div className="relative z-10 mt-3 text-white/70 text-sm truncate max-w-[min(90vw,100%)]">
           {filename}
         </div>
       )}

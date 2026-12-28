@@ -1283,9 +1283,8 @@ html, body {
      side. Both sources describe the same edge, so take the larger, not their sum.
      Define it above #root so viewport-fixed overlays can use the same inset. */
   --fluux-safe-area-inset-top: max(env(safe-area-inset-top, 0px), var(--android-system-bars-inset-top, 0px));
-  /* The side insets content keeps clear of: #root's padding below and usePaneMode's probe, which
-     decides the landscape panes, both read them. With three-button navigation in landscape,
-     Android moves its navigation bar to a side, which the WebView leaves out of env().
+  /* #root, the landscape pane probe, touch menus, expanded code, and the image and avatar viewers
+     share these insets. WebView's env() can omit Android's landscape three-button bar.
      KeyboardInsetsPlugin.kt publishes the bar's side insets; both values describe the same edge,
      so the larger one applies, never their sum. */
   --fluux-safe-area-left: max(env(safe-area-inset-left, 0px), var(--android-navigation-inset-left, 0px));
@@ -1967,6 +1966,29 @@ input[type="range"]::-moz-range-thumb {
 }
 :root[data-platform="android"] .viewer-media-below-controls > img {
   max-height: 85%;
+}
+
+.expanded-code-panel {
+  margin-inline: var(--expanded-code-gutter, 0px);
+}
+
+/* The scrims still cover the window; only the panel, viewer media and controls avoid the bars. */
+@media (orientation: landscape) {
+  :root[data-platform="android"] .expanded-code-panel {
+    margin-left: calc(var(--expanded-code-gutter, 0px) + var(--fluux-safe-area-left));
+    margin-right: calc(var(--expanded-code-gutter, 0px) + var(--fluux-safe-area-right));
+    padding-inline: 0;
+  }
+  :root[data-platform="android"] .viewer-safe-sides {
+    padding-left: var(--fluux-safe-area-left);
+    padding-right: var(--fluux-safe-area-right);
+  }
+  :root[data-platform="android"] .viewer-top-controls {
+    inset-inline-end: calc(1rem + var(--fluux-safe-area-right));
+  }
+  :root[data-platform="android"][dir="rtl"] .viewer-top-controls {
+    inset-inline-end: calc(1rem + var(--fluux-safe-area-left));
+  }
 }
 
 /* Reserve the diagnostic row for app drawers without changing viewport-positioned menus. */
