@@ -68,9 +68,16 @@ the IPC listener, stops loading, removes the `RustWebView` from its parent and d
 reference of a destroyed activity (`src/android/binding.rs`, `src/android/main_pipe.rs`).
 `WryActivity` holds its WebView as a nullable field instead of a `lateinit`.
 
+Fluux adds to #2009: pending `eval` callbacks are tagged with their WebView's id (`EVAL_CALLBACKS`
+in `src/android/mod.rs`) and dropped by `destroy_webview`, because Chromium never answers an
+evaluation posted to a destroyed WebView; `RustWebView` and `RustWebViewClient` also ignore
+`loadUrl`, HTML loads, evaluations and the reload-on-commit redirect once destroyed. Keep these
+when re-applying the backport.
+
 Drop this modification once the Tauri version in use depends on a wry release that contains
-#2009, after checking on an Android emulator that a display size change (`adb shell wm density 480`,
-then `wm density reset`) leaves one page in the WebView DevTools list.
+#2009 and its destroyed-WebView evaluation handling, after the Android recreation check: on a debug build on an Android emulator, a display size
+change (`adb shell wm density 480`, then `wm density reset`) leaves one page in the WebView
+DevTools list, and `plugin:app|version` still answers.
 
 ## Manual macOS check
 
@@ -103,7 +110,7 @@ archive, leave out the files this directory omits (`.cargo/`,
 `.cargo_vcs_info.json`, `.license_template`, `CHANGELOG.md`, `Cargo.lock`,
 `Cargo.toml.orig`, `MOBILE.md`, `SECURITY.md`, `renovate.json`), re-apply all three
 modifications, the `NSObject` import scoping and the `Cargo.toml` changes above, update the release base here
-and the pin, then run the manual macOS check. The Linux `webkit2gtk` dependency
+and the pin, then run the manual macOS check and the Android recreation check above on a debug build. The Linux `webkit2gtk` dependency
 there is pinned to the version this copy uses (its GTK crates allow one version
 in a build), so move it to the new release's `webkit2gtk` version too.
 

@@ -397,7 +397,7 @@ pub unsafe fn onEval(mut env: JNIEnv, _: JClass, _webview_id: JString, id: jint,
         .unwrap()
         .remove(&id)
       {
-        cb(result.into());
+        cb.1(result.into());
       }
     }
     Err(_e) => {

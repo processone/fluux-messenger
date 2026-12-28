@@ -51,14 +51,13 @@ import android.os.Bundle
 import androidx.activity.enableEdgeToEdge
 
 class MainActivity : TauriActivity() {
-  // Begin Fluux webview callbacks
+  // Begin Fluux text zoom
   private var currentWebView: android.webkit.WebView? = null
 
   // Tauri's AppPlugin keeps its Back callback and WebView on the first activity, so after a
-  // recreation Back must be handled by this activity's own WebView. The callback stays enabled
-  // and reads canGoBack when Back is pressed, so it never depends on when the WebView updates
-  // its history relative to the history callback.
-  private val backCallback = object : androidx.activity.OnBackPressedCallback(true) {
+  // recreation Back must be handled by this activity's own WebView. The callback is enabled
+  // only while the WebView can go back, so Back at the root stays with Android's predictive preview.
+  private val backCallback = object : androidx.activity.OnBackPressedCallback(false) {
     override fun handleOnBackPressed() {
       val webView = currentWebView
       if (webView != null && webView.canGoBack()) {
@@ -67,7 +66,6 @@ class MainActivity : TauriActivity() {
         isEnabled = false
         @Suppress("DEPRECATION")
         this@MainActivity.onBackPressed()
-        isEnabled = true
       }
     }
   }
@@ -76,6 +74,18 @@ class MainActivity : TauriActivity() {
     super.onWebViewCreate(webView)
     currentWebView = webView
     onBackPressedDispatcher.addCallback(this, backCallback)
+    updateBackCallback(webView)
+  }
+
+  override fun onWebViewHistoryChanged(webView: android.webkit.WebView) {
+    super.onWebViewHistoryChanged(webView)
+    updateBackCallback(webView)
+  }
+
+  // The WebView still reports its previous history while the history callback runs, so read it
+  // after the current message.
+  private fun updateBackCallback(webView: android.webkit.WebView) {
+    webView.post { backCallback.isEnabled = webView.canGoBack() }
   }
 
   override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
@@ -83,7 +93,7 @@ class MainActivity : TauriActivity() {
     // Keeping the existing WebView skips the font-scale read it does at creation.
     currentWebView?.settings?.textZoom = Math.round(newConfig.fontScale * 100)
   }
-  // End Fluux webview callbacks
+  // End Fluux text zoom
 
 
   override fun onCreate(savedInstanceState: Bundle?) {
@@ -211,6 +221,42 @@ test('Android preparation replaces the template launcher icons with the Fluux ic
     for (const file of files) {
       assert.deepEqual(readFileSync(join(main, 'res', file)), readFileSync(join(icons, file)), file)
     }
+  } finally {
+    rmSync(project, { recursive: true, force: true })
+  }
+})
+
+test('Android preparation updates the text zoom block written by an earlier preparation in place', () => {
+  const project = mkdtempSync(join(tmpdir(), 'fluux-android-'))
+  try {
+    const main = join(project, 'app/src/main')
+    const source = generatedMainActivity(main)
+    writeFileSync(join(main, 'AndroidManifest.xml'), `<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application><activity android:name=".MainActivity" /></application>
+    </manifest>`)
+    writeFileSync(source, readFileSync(source, 'utf8').replace('{\n', `{
+  // Begin Fluux text zoom
+  private var currentWebView: android.webkit.WebView? = null
+
+  override fun onWebViewCreate(webView: android.webkit.WebView) {
+    super.onWebViewCreate(webView)
+    currentWebView = webView
+  }
+
+  override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
+    super.onConfigurationChanged(newConfig)
+    // Keeping the existing WebView skips the font-scale read it does at creation.
+    currentWebView?.settings?.textZoom = Math.round(newConfig.fontScale * 100)
+  }
+  // End Fluux text zoom
+
+`))
+    prepareAndroid(project)
+    const updated = readFileSync(source, 'utf8')
+    assert.equal(updated.match(/private var currentWebView/g).length, 1)
+    assert.equal(updated.match(/override fun onWebViewCreate/g).length, 1)
+    assert.equal(updated.match(/Begin Fluux text zoom/g).length, 1)
+    assert.match(updated, /onBackPressedDispatcher\.addCallback\(this, backCallback\)/)
   } finally {
     rmSync(project, { recursive: true, force: true })
   }

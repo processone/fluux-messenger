@@ -354,20 +354,29 @@ impl<'a> MainPipe<'a> {
             tracing::debug_span!("wry::eval").entered(),
           )));
 
+          let owner = self
+            .env
+            .call_method(webview.as_obj(), "webviewId", "()Ljava/lang/String;", &[])?
+            .l()?;
+          let owner: String = self.env.get_string(&JString::from(owner))?.into();
+
           EVAL_CALLBACKS
             .get_or_init(Default::default)
             .lock()
             .unwrap()
             .insert(
               id,
-              Box::new(move |result| {
-                #[cfg(feature = "tracing")]
-                span.lock().unwrap().take();
+              (
+                owner,
+                Box::new(move |result| {
+                  #[cfg(feature = "tracing")]
+                  span.lock().unwrap().take();
 
-                if let Some(callback) = &callback {
-                  callback(result);
-                }
-              }),
+                  if let Some(callback) = &callback {
+                    callback(result);
+                  }
+                }),
+              ),
             );
 
           let s = self.env.new_string(script)?;

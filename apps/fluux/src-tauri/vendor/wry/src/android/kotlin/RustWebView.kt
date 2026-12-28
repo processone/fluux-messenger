@@ -38,6 +38,9 @@ class RustWebView(context: Context, val initScripts: Array<String>, val id: Stri
         {{class-init}}
     }
 
+    // A destroyed WebView ignores calls, and Chromium never answers an evaluation posted to it.
+    fun webviewId(): String = id
+
     fun loadUrlMainThread(url: String) {
         post {
           loadUrl(url)
@@ -51,12 +54,14 @@ class RustWebView(context: Context, val initScripts: Array<String>, val id: Stri
     }
 
     override fun loadUrl(url: String) {
+        if (isDestroyed) return
         if (!Rust.shouldOverride(id, url)) {
             super.loadUrl(url);
         }
     }
 
     override fun loadUrl(url: String, additionalHttpHeaders: Map<String, String>) {
+        if (isDestroyed) return
         if (!Rust.shouldOverride(id, url)) {
             super.loadUrl(url, additionalHttpHeaders);
         }
@@ -64,6 +69,7 @@ class RustWebView(context: Context, val initScripts: Array<String>, val id: Stri
 
     fun loadHTMLMainThread(html: String) {
         post {
+          if (isDestroyed) return@post
           // A null base URL gives about:blank, which IPC accepts as a request URI.
           super.loadDataWithBaseURL(null, html, "text/html", "UTF-8", null)
         }
@@ -71,6 +77,7 @@ class RustWebView(context: Context, val initScripts: Array<String>, val id: Stri
 
     fun evalScript(id: Int, script: String) {
         post {
+            if (isDestroyed) return@post
             super.evaluateJavascript(script) { result ->
                 Rust.onEval(this.id, id, result)
             }
