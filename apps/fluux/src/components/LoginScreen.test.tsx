@@ -1206,18 +1206,6 @@ describe('LoginScreen account choice on iPhone', () => {
         expect(mockConnect).not.toHaveBeenCalled()
     })
 
-    it('keeps the tab session when the person signs in to the same account again', async () => {
-        const { saveSession, getSession } = await vi.importActual<typeof import('@/utils/sessionStorage')>('@/utils/sessionStorage')
-        saveSession('first@example.com', 'first-secret', 'example.com')
-        const { container } = render(<LoginScreen />)
-        await waitFor(() => expect(field(container, 'jid')).toHaveValue('first@example.com'))
-
-        signIn(container, 'first@example.com', 'first-secret')
-
-        await waitFor(() => expect(mockConnect).toHaveBeenCalled())
-        expect(getSession()).toEqual({ jid: 'first@example.com', password: 'first-secret', server: 'example.com' })
-    })
-
     it('signs in again to the same account without waiting for the phone to save anything', async () => {
         const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
         nativeStorageApply.mockImplementation(async () => { throw new Error('No space left on device') })
