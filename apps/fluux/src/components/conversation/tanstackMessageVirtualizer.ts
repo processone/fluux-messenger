@@ -161,6 +161,22 @@ function readerOffset(layoutOffset: number, owed: ClampedWrite | null): number {
   return owed && Math.abs(layoutOffset - owed.maxAtWrite) < 1.5 ? owed.target : layoutOffset
 }
 
+/**
+ * Writes a scroll position the library asked for at the nearest whole pixel. The library works in
+ * fractional layout offsets, since rows keep fractional heights, but the element holds whole
+ * pixels, and engines disagree on the fraction: Chromium rounds a fractional write to the nearest
+ * pixel, WebKit truncates it toward zero. In WebKit a correction just below a whole position, such
+ * as a held wheel correction of -1/64 px written at quiet, then lands a whole pixel lower and moves
+ * the reader's row 1 px on screen. Rounding first makes WebKit land where Chromium does.
+ */
+function writeScroll(
+  offset: number,
+  options: { adjustments?: number; behavior?: ScrollBehavior },
+  instance: Virtualizer<HTMLElement, Element>,
+): void {
+  elementScroll(Math.round(offset + (options.adjustments ?? 0)), { behavior: options.behavior }, instance)
+}
+
 function settleWrite(record: WriteRecord, outcome: ScrollWriteOutcome): ScrollWriteOutcome {
   record.outcome ??= outcome
   return record.outcome
@@ -455,7 +471,7 @@ export function useTanstackMessageVirtualizer({
           }
           return
         }
-        elementScroll(offset, options, instance)
+        writeScroll(offset, options, instance)
         if (scroller) noteScrollWrite(source)
         if (record) {
           settleWrite(record, scroller
@@ -497,7 +513,7 @@ export function useTanstackMessageVirtualizer({
             : correction.first ? correction.start < base : correction.end <= base)
       const delta = above ? options.adjustments ?? 0 : 0
       retargetLibraryWrite(instance, base, delta)
-      elementScroll(base - hold, { ...options, adjustments: delta }, instance)
+      writeScroll(base - hold, { ...options, adjustments: delta }, instance)
       // Judged by the result: a delta can be clamped away, and repaying a held correction moves
       // the reader with no new delta.
       if (scroller && scroller.scrollTop !== live) noteScrollWrite(source)

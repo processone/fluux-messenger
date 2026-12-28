@@ -195,6 +195,28 @@ async function offsetOf(page: Page, index: string) {
   }, index)
 }
 
+// Records when ResizeObserver delivers each row's entry, for waitForDelivery. Install it before the
+// list mounts: the list's observer is created with it.
+async function recordResizeDeliveries(page: Page) {
+  await page.evaluate(() => {
+    const Original = window.ResizeObserver
+    const deliveries: { t: number; index: string }[] = []
+    ;(window as any).__roDeliveries = deliveries
+    window.ResizeObserver = class extends Original {
+      constructor(callback: ResizeObserverCallback) {
+        super((entries, observer) => {
+          const t = performance.now()
+          for (const entry of entries) {
+            const index = (entry.target as HTMLElement).dataset.index
+            if (index !== undefined) deliveries.push({ t, index })
+          }
+          callback(entries, observer)
+        })
+      }
+    }
+  })
+}
+
 // Waits until ResizeObserver has delivered the grown row's entry after the resize.
 async function waitForDelivery(page: Page, index: string, after: number) {
   await page.waitForFunction(({ index, after }) => (window as any).__roDeliveries.some((d: any) => d.index === index && d.t > after),
@@ -357,24 +379,7 @@ test('a row resized above the viewport during a WebKit wheel burst is compensate
   const RESIZE_PX = 160
   await serveImages(page)
   await bootDemo(page, '/demo.html?tutorial=false&virt=1&stress=rooms:1,messages:40,msgStep:0')
-  // Record when ResizeObserver delivers each row's entry. Installed before the list mounts.
-  await page.evaluate(() => {
-    const Original = window.ResizeObserver
-    const deliveries: { t: number; index: string }[] = []
-    ;(window as any).__roDeliveries = deliveries
-    window.ResizeObserver = class extends Original {
-      constructor(callback: ResizeObserverCallback) {
-        super((entries, observer) => {
-          const t = performance.now()
-          for (const entry of entries) {
-            const index = (entry.target as HTMLElement).dataset.index
-            if (index !== undefined) deliveries.push({ t, index })
-          }
-          callback(entries, observer)
-        })
-      }
-    }
-  })
+  await recordResizeDeliveries(page)
   await seedRoom(page, 'text-only')
   await navigateToStressRoom(page)
   await settle(page)
@@ -451,6 +456,46 @@ test('a row resized above the viewport during a WebKit wheel burst is compensate
   await testInfo.attach('wheel-hold-part2', { body: JSON.stringify({ bottom, landedAt, jump }, null, 1), contentType: 'application/json' })
   expect(Math.abs(landedAt - bottom), 'the jump to the newest message did not land at the bottom').toBeLessThan(1)
 })
+
+// Rows keep fractional heights, so the list's corrections are fractional too, and WebKit truncates a
+// fractional scroll write toward zero. A correction a fraction of a pixel below a whole position then
+// moved the content a whole pixel: the 1 px jumps the unsized-image test above saw on Ubuntu WebKit
+// when a held correction of about -1/64 px was written as the wheel settled. A quarter-pixel shrink
+// above the reader is corrected at once at rest, and inside a WebKit wheel burst once the wheel settles.
+// Either way no frame may move the content the reader is looking at by half a pixel or more, the most
+// a write rounded to the nearest pixel leaves; the truncated write moved it three quarters of a pixel.
+for (const when of ['at rest', 'once a WebKit wheel burst settles'] as const) {
+  test(`a quarter-pixel shrink above the reader moves the content less than half a pixel ${when}`, async ({ page, browserName }) => {
+    test.skip(when !== 'at rest' && browserName !== 'webkit', 'the WebKit wheel hold does not run in Chromium')
+    const SHRINK_PX = -0.25
+    await bootDemo(page, '/demo.html?tutorial=false&virt=1&stress=rooms:1,messages:40,msgStep:0')
+    await recordResizeDeliveries(page)
+    await seedRoom(page, 'text-only')
+    await navigateToStressRoom(page)
+    await settle(page)
+    await installRecorder(page)
+    await page.locator('[data-message-list]').first().hover()
+    await wheelPass(page, 'warm', -1, true)
+    await settle(page)
+
+    const burst = when !== 'at rest'
+    const phase = burst ? 'burst' : 'rest'
+    if (burst) await startWheelBurst(page, phase)
+    else await page.evaluate(p => { const r = (window as any).__mediaScroll; r.phase = p; r.on = true }, phase)
+    const resized = await growAboveReader(page, SHRINK_PX)
+    await waitForDelivery(page, resized.growIndex, resized.resizeAt)
+    if (burst) {
+      await stopWheelBurst(page)
+      // The hold keeps the correction unwritten until the wheel has been quiet for 150 ms.
+      await page.waitForFunction(after => (window as any).__mediaScroll.writes.some((w: any) => w.t > after), resized.resizeAt)
+    }
+    await settle(page)
+    const frames = await page.evaluate(() => { const r = (window as any).__mediaScroll; r.on = false; return r.frames })
+    const { summary } = analyse(frames)
+    expect(summary[phase].trackedFrames, 'no frames tracked').toBeGreaterThan(0)
+    expect(summary[phase].maxJumpPx, 'a frame moved the content the reader is looking at').toBeLessThan(0.5)
+  })
+}
 
 test('inline previews preserve photo limits and fit wide screenshots to the chat', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 })
