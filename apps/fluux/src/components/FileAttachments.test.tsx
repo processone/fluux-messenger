@@ -686,6 +686,19 @@ describe('ImageAttachment sizing and onMediaLoad notify gating', () => {
     expect(image.classList.contains('max-w-full')).toBe(true)
   })
 
+  it('keeps the default 4:3 ratio exact before and after an unsized image decodes', () => {
+    const attachment = { url: 'https://x/unsized.jpg', mediaType: 'image/jpeg' }
+    useAttachmentUrlSpy.mockReturnValueOnce({ url: null, isLoading: true, error: null })
+    const { container, rerender } = render(<ImageAttachment attachment={attachment} />)
+    const placeholder = container.querySelector<HTMLElement>('[style*="aspect-ratio"]')
+    expect(placeholder?.style.aspectRatio).toBe('4 / 3')
+    rerender(<ImageAttachment attachment={{ ...attachment }} />)
+    const image = screen.getByRole('img')
+    expect(image.parentElement?.style.aspectRatio).toBe('4 / 3')
+    fireEvent.load(image)
+    expect(image.style.aspectRatio).toBe('4 / 3')
+  })
+
   it('keeps the original ratio in CSS from the loading placeholder through decode', () => {
     const attachment = { url: 'https://x/a.jpg', mediaType: 'image/jpeg', name: 'a.jpg', width: 1280, height: 800 }
     useAttachmentUrlSpy.mockReturnValueOnce({ url: null, isLoading: true, error: null })
