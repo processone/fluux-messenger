@@ -123,8 +123,8 @@ export function LoginScreen({ claimConnection }: LoginScreenProps) {
   const [showServerField, setShowServerField] = useState(false)
   const passwordInputRef = useRef<HTMLInputElement>(null)
   const [loadedFromKeychain, setLoadedFromKeychain] = useState(false)
-  // An erase of the saved sign-in, such as the logout's that opened this
-  // form, may not outlast this page (see deleteCredentials).
+  // The erase of the saved sign-in that the logout opening this form asked
+  // for is not done (see deleteCredentials).
   const [eraseNotKept, setEraseNotKept] = useState(false)
   const [credentialsModified, setCredentialsModified] = useState(false)
   const [usesKeychain, setUsesKeychain] = useState(false)
@@ -173,13 +173,12 @@ export function LoginScreen({ claimConnection }: LoginScreenProps) {
       const usesKeychain = platform().nativeKeychain
       setUsesKeychain(usesKeychain)
       // Logout opens this form before its keychain erase runs, and on desktop
-      // the reload above can end the page before that erase starts; a quit
-      // can also end a sign-in with Remember me unticked before its erase
-      // ran. This runs any erase left recorded, whatever ended it, and asks
-      // nothing of the keychain when none is left.
-      if (usesKeychain) {
-        void deleteCredentials(getReconnectIntent() === 'logged-out' ? { purpose: 'logout' } : {}).then((kept) => {
-          if (!kept) setEraseNotKept(true)
+      // the reload above can end the page before that erase is done. This
+      // runs the erase the app still holds, and asks nothing of the keychain
+      // when none is left.
+      if (usesKeychain && getReconnectIntent() === 'logged-out') {
+        void deleteCredentials({ purpose: 'logout' }).then((erased) => {
+          if (!erased) setEraseNotKept(true)
         })
       }
 
@@ -464,11 +463,10 @@ export function LoginScreen({ claimConnection }: LoginScreenProps) {
         // the form did not load (a link chose the account, or logout hid them)
         try {
           const recorded = await markCredentialErasePending()
-          // Its erase sends the record again when the app did not keep it.
-          const kept = await deleteCredentials({ recorded })
+          const erased = await deleteCredentials({ recorded })
           setLoadedFromKeychain(false)
           // This form is gone once online, so the chat view's toasts say so.
-          if (!kept) useToastStore.getState().addToast('error', { text: t('login.keychainEraseNotKept'), wrap: true }, 0)
+          if (!erased) useToastStore.getState().addToast('error', { text: t('login.keychainEraseNotKept'), wrap: true }, 0)
         } catch (err) {
           console.error('Failed to delete credentials from keychain:', err)
         }

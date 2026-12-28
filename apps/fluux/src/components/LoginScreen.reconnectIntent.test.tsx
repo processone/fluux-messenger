@@ -68,8 +68,8 @@ describe('LoginScreen — keychain auto-connect respects reconnect intent', () =
     render(<LoginScreen />)
 
     await waitFor(() => expect(mockConnect).toHaveBeenCalled())
-    // FLM-2197: a form opened on an active start records no erase of the
-    // saved sign-in; it only runs one a logout or quit left recorded.
+    // FLM-2197: a form opened on an active start erases nothing.
+    expect(deleteCredentials).not.toHaveBeenCalled()
     expect(markCredentialErasePending).not.toHaveBeenCalled()
   })
 
@@ -87,8 +87,8 @@ describe('LoginScreen — keychain auto-connect respects reconnect intent', () =
   })
 
   // FLM-2197: on desktop the reload after logout can end the page before
-  // logout's own keychain erase starts. The form it reopens erases instead,
-  // and loads no password that erase has yet to remove.
+  // logout's own keychain erase is done. The form it reopens runs that erase
+  // again, and loads no password it has yet to remove.
   it.each([
     ['desktop', 'macos'],
     ['desktop', 'windows'],
