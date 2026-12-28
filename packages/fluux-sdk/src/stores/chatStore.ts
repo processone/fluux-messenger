@@ -2853,6 +2853,7 @@ export const chatStore = createStore<ChatState>()(
             { increment: !countedBefore, diagnosticKey: badgeMessageKey(incoming) },
           )
           let acceptedMessage = false
+          let firstIncomingPreview = false
           let duplicate: StoredMessage | undefined
 
           set((state) => {
@@ -2954,6 +2955,8 @@ export const chatStore = createStore<ChatState>()(
                 isPreviewableMessage(msg) && shouldReplaceLastMessage(previewSource(meta.lastMessage), msg, 'replace')
                   ? reconcileChatPreviewCandidate(meta.lastMessage, msg)
                   : meta.lastMessage
+              firstIncomingPreview = isLiveArrival && !msg.isOutgoing && !isNoLocalStore(msg)
+                && !meta.lastMessage && !!previewMessage
 
               const draft = draftConversationMaps(state)
               draft.patchMeta(msg.conversationId, {
@@ -2972,6 +2975,9 @@ export const chatStore = createStore<ChatState>()(
             return { ...window, lastArrivedMessage: newArrived, ...interiorPlacementPatch }
           })
           reviveArchivedConversation(msg.conversationId, [msg])
+          // A background WebView can be killed before the trailing timer runs. Submit the snapshot
+          // that makes this chat discoverable before starting its separate archive write.
+          if (firstIncomingPreview) flushKey(getScopedStorageKey(accountScope))
           const metadataRevision = chatMetadataRevision
 
           const writeArrival = !committedIncoming && acceptedMessage && !isNoLocalStore(msg)

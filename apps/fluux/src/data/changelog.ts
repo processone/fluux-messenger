@@ -61,6 +61,7 @@ export const changelog: ChangelogEntry[] = [
       type: 'fixed',
       items: [
         'Search now leaves out messages and mentions from people you ignore in a room, and the replies quoting them, in the results and the search preview. Older messages and reactions that carry only a nickname stay visible in Search, because Fluux cannot confirm who wrote them, unless you ignored that person in a room that knows people only by nickname.',
+        'On Android, a contact’s first chat stays in Messages if Android stops Fluux after the message arrives. You can reopen Fluux from the launcher without tapping the notification.',
         'On Android, tapping a message notification while Fluux is still running in the background now opens that chat or room. Fluux used to come forward on the screen it was showing',
         'In the Android app held in landscape, the clock and status icons no longer cover the Messages header or the More actions button at the top of a conversation.',
         'Signing out now ends your session on the server right away, so your contacts see you go offline. Depending on the server, they could see you online for several minutes after you signed out.',
