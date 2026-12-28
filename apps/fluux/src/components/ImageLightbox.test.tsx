@@ -1,5 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, fireEvent, act, cleanup } from '@testing-library/react'
+import { setPlatformForTesting } from '@/platform'
+import { setAndroidStatusBarTheme } from '@/platform/android/statusBar'
 import { ImageLightbox } from './ImageLightbox'
 import { ModalOverlay } from './ModalOverlay'
 import { DemoTooltip } from '../demo/tutorial/DemoTooltip'
@@ -12,6 +14,8 @@ const { useAttachmentUrlSpy, useCachedMediaUrlSpy, downloadFileSpy, downloadAtta
   downloadAttachmentSpy: vi.fn(),
 }))
 
+const invoke = vi.hoisted(() => vi.fn().mockResolvedValue(undefined))
+vi.mock('@tauri-apps/api/core', () => ({ invoke }))
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (k: string) => k }) }))
 vi.mock('@/hooks', () => ({
   useAttachmentUrl: (u: string | undefined, e: unknown, enabled?: boolean) => useAttachmentUrlSpy(u, e, enabled),
@@ -25,6 +29,28 @@ vi.mock('@/utils/download', () => ({
 }))
 vi.mock('./ImageContextMenu', () => ({ ImageContextMenu: () => null }))
 vi.mock('@/hooks/useContextMenu', () => ({ useContextMenu: () => ({ handleContextMenu: vi.fn() }) }))
+
+// The dark backdrop covers the Android status bar, so its clock and icons must stay light over the light theme.
+describe('ImageLightbox Android status bar', () => {
+  afterEach(cleanup)
+
+  it('keeps light status bar icons while open and restores the theme’s icons on close', async () => {
+    useAttachmentUrlSpy.mockReturnValue({ url: 'blob:image', isLoading: false, error: null })
+    useCachedMediaUrlSpy.mockReturnValue({ cachedUrl: null, isPeeking: false })
+    const restore = setPlatformForTesting({ shell: 'mobile', os: 'android' })
+    try {
+      const lastTheme = () => (invoke.mock.lastCall?.[1] as { theme: string } | undefined)?.theme
+      setAndroidStatusBarTheme('light')
+      await vi.waitFor(() => expect(lastTheme()).toBe('light'))
+      const { unmount } = render(<ImageLightbox src="https://x/full.jpg" downloadUrl="https://x/full.jpg" onClose={() => {}} />)
+      await vi.waitFor(() => expect(lastTheme()).toBe('dark'))
+      unmount()
+      await vi.waitFor(() => expect(lastTheme()).toBe('light'))
+    } finally {
+      restore()
+    }
+  })
+})
 
 describe('image tour completion', () => {
   beforeEach(() => {

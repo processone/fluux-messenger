@@ -35,6 +35,8 @@ mod android_app_view;
 mod android_credentials;
 #[cfg(target_os = "android")]
 mod android_push;
+#[cfg(target_os = "android")]
+mod android_status_bar;
 
 #[cfg(target_os = "android")]
 struct KeyboardInsets<R: tauri::Runtime>(tauri::plugin::PluginHandle<R>);
@@ -122,7 +124,8 @@ pub fn run() {
     let builder = builder
         .plugin(keyboard_insets())
         .plugin(android_push::init())
-        .plugin(android_credentials::init());
+        .plugin(android_credentials::init())
+        .plugin(android_status_bar::init());
     #[cfg(target_os = "ios")]
     let builder = builder
         .plugin(tauri_plugin_push::init())
@@ -189,6 +192,7 @@ pub fn run() {
         android_credentials::save_credentials,
         android_credentials::get_credentials,
         android_credentials::delete_credentials,
+        android_status_bar::android_status_bar_theme,
         xmpp_proxy::commands::start_xmpp_proxy,
         xmpp_proxy::commands::get_xmpp_tls_status,
         xmpp_proxy::commands::get_xmpp_minimum_levels,
