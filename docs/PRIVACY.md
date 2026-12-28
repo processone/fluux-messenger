@@ -143,31 +143,22 @@ Logout offers a choice to retain or clear local data. Either way, logout erases
 every remembered password from the system credential store, including those
 earlier versions saved, as does signing in with Remember me unticked. Windows
 cannot list one app's saved passwords, so there Fluux erases those of the
-accounts it saved or this device remembers using; a password an earlier version
-saved for an account Fluux no longer remembers can remain. Fluux keeps the
-addresses of the accounts it saved passwords for, and of the accounts an erase
-still owes, in a file in its app data folder, also after clearing local data,
-until the erase succeeds. Each saved password carries a number telling when it
-was saved, next to the password in the system credential store. The first time
-Fluux saves or erases a password after it starts, it reads those numbers from
-the passwords it finds, so a logout comes after every password saved before it
-even if that file was lost. An erase that waits across a restart removes only
-the passwords saved before you asked for it, never one you saved since. When
-Fluux cannot tell whether a saved password came before or after an erase,
-because it cannot read the password or its number, or did not read it before
-numbering the logout, it leaves that password and keeps the erase owed, loading
-and saving no password until it can tell. If the store refuses the erase, does not answer in
-time, or the app quits first, Fluux stops filling in the saved password and
-asks the store again before it next saves or reads a saved password, whenever
-the sign-in form opens, or at the next logout; until then it saves no new
-password, and says so when you sign in with Remember me. On macOS, if you
-refuse the system's request to remove a password an earlier version saved,
-Fluux asks again only after it restarts or when you clear local data. If Fluux
-cannot keep the erase it owes until it runs, the sign-in form, or the chat view
-after you sign in with Remember me unticked, says a saved password may remain
-and how to try again. Clearing account data does not erase every shared
-avatar/media cache or OpenPGP key; key deletion has its own encryption-settings
-controls. Copies on servers or recipients' devices
+accounts this device remembers using, and erases an account's password when
+you sign in to another account with Remember me; a password an earlier version
+saved for an account Fluux no longer remembers can remain. If the store refuses
+the erase or does not answer in time, Fluux stops filling in the saved password
+and asks the store again before it next saves or reads a saved password, when
+the sign-in form opens after logout, or at the next logout; until then it saves
+no new password, and says so when you sign in with Remember me. Fluux keeps an
+erase it still owes only while it runs: if it quits before the erase succeeds,
+a saved password can remain until you log out again or sign in with Remember me
+unticked. On macOS, if you refuse the system's request to remove a password an
+earlier version saved, Fluux asks again only after it restarts or when you
+clear local data. When Fluux could not make sure a saved password was removed,
+the sign-in form, or the chat view after you sign in with Remember me unticked,
+says a saved password may remain and how to try again. Clearing account data
+does not erase every shared avatar/media cache or OpenPGP key; key deletion has
+its own encryption-settings controls. Copies on servers or recipients' devices
 are outside local cleanup.
 
 The local minimum connection preference, including its bare-account address key,
