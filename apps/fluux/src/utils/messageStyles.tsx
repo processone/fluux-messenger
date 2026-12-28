@@ -467,7 +467,7 @@ function CodeExpandModal({
       title={language || 'Code'}
       onClose={onClose}
       width="max-w-5xl"
-      panelClassName={`max-h-dvh md:max-h-[90vh] h-dvh md:h-auto !mx-0 !rounded-none md:!mx-4 md:!rounded-lg flex flex-col ${mobile ? 'pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)]' : ''}`}
+      panelClassName={`max-h-dvh md:max-h-[90vh] h-dvh md:h-auto !mx-0 !rounded-none md:!mx-4 md:!rounded-lg flex flex-col ${mobile ? 'pt-[var(--fluux-safe-area-inset-top)] md:pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)]' : ''}`}
     >
       <div className="flex-1 overflow-auto min-h-0">
         <pre className={`bg-fluux-bg/50 text-fluux-text px-4 py-3 overflow-x-auto font-mono text-sm min-h-full ${viewWrapped ? WRAP_CLASSES : ''}`}>
