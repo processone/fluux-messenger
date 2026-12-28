@@ -42,11 +42,6 @@ export interface CredentialErase {
 export interface CredentialEraseOptions {
   /** A full wipe: on macOS, its erase also retries a cached startup denial once. */
   force?: boolean
-  /**
-   * Accounts, as typed, that the action knows of beyond what local data still
-   * names, such as the sign-in prefill a sign-in replaced just before.
-   */
-  accounts?: string[]
 }
 
 // Flag to track if credentials exist without triggering keychain prompt
@@ -72,18 +67,21 @@ const KEYCHAIN_UNAVAILABLE_PREFIX = 'keychain-unavailable:'
 const EARLIER_ERASE_PENDING_PREFIX = 'earlier-erase-pending:'
 
 /**
- * Says, while this window lives, that the latest erase it asked for has no
- * answer from the app that it was recorded: a reload, such as the one
- * logout's sign-in form makes on desktop, keeps it and an app restart drops
- * it. clearLocalData leaves it, since it removes only `fluux:` keys.
+ * Present while the app has answered that it recorded the latest erase this
+ * window asked for, or the window asked for none. A page removes it before
+ * it sends an erase record, which a full sessionStorage still allows, and
+ * writes it back once the app answers. A reload, such as the one logout's
+ * sign-in form makes on desktop, keeps it and an app restart drops it.
+ * clearLocalData leaves it, since it removes only `fluux:` keys.
  */
-const SESSION_KEY_ERASE_UNCONFIRMED = 'xmpp-credential-erase-unconfirmed'
+const SESSION_KEY_ERASE_SETTLED = 'xmpp-credential-erase-settled'
 
 /**
- * The ids of the pages this window loaded before this one, each written
- * before that page's first save or erase record. Every request names them,
- * so the app refuses one of theirs that reaches it late (see
- * `credentials::Coordinator`).
+ * The ids of the pages this window loaded, each written before that page's
+ * first save or erase record. Every request names those before it, so the
+ * app refuses one of theirs that reaches it late (see
+ * `credentials::Coordinator`). A page that cannot add itself sends nothing,
+ * since no later page could name it.
  */
 const SESSION_KEY_PAGES = 'xmpp-credential-pages'
 
@@ -91,12 +89,14 @@ function readSession(key: string): string | null {
   try { return sessionStorage.getItem(key) } catch { return null }
 }
 
-function writeSession(key: string, value: string | null): void {
+function writeSession(key: string, value: string | null): boolean {
   try {
     if (value === null) sessionStorage.removeItem(key)
     else sessionStorage.setItem(key, value)
+    return true
   } catch (error) {
     console.warn('[Fluux] Keychain: could not keep window state:', error)
+    return false
   }
 }
 
@@ -123,14 +123,14 @@ let asked = 0
 // counts as remembered, even when its native answer arrives after the erase's.
 let erasesAsked = 0
 
-// The pages this window loaded before this one, read when this page first
-// names itself to the app (earlierPages).
-let earlier: string[] | undefined
+// The pages this window loaded before this one, read when this page adds
+// itself to the window's list (registeredPages); null when it could not.
+let earlier: string[] | null | undefined
 
 // Whether the app answered that it recorded the latest erase this window
-// asked for. Until it does, that erase may never run; a page that loads
-// after one that asked it inherits the answer it is still owed.
-let latestRecordKept = readSession(SESSION_KEY_ERASE_UNCONFIRMED) === null
+// asked for. Until it does, that erase may never run. A page that loads
+// after one that named itself to the app inherits the answer still owed.
+let latestRecordKept = readSession(SESSION_KEY_PAGES) === null || readSession(SESSION_KEY_ERASE_SETTLED) !== null
 
 // Resolves to latestRecordKept once the app answered the latest erase record
 // this window sent, or refused it: a save asked for after that erase waits
@@ -139,15 +139,19 @@ let latestRecordKept = readSession(SESSION_KEY_ERASE_UNCONFIRMED) === null
 let latestRecord: Promise<boolean> = Promise.resolve(latestRecordKept)
 
 /**
- * The pages this window loaded before this one. The first call adds this
- * page to the window's list, before any request of its own leaves.
+ * The pages this window loaded before this one, or null when this page could
+ * not add itself to the window's list. The first call adds it, before any
+ * request of its own leaves.
  */
-function earlierPages(): string[] {
+function registeredPages(): string[] | null {
   if (earlier === undefined) {
     let listed: unknown
     try { listed = JSON.parse(readSession(SESSION_KEY_PAGES) ?? '[]') } catch { listed = [] }
-    earlier = Array.isArray(listed) ? listed.filter((id): id is string => typeof id === 'string' && id !== page) : []
-    writeSession(SESSION_KEY_PAGES, JSON.stringify([...earlier, page]))
+    const pages = Array.isArray(listed) ? listed.filter((id): id is string => typeof id === 'string' && id !== page) : []
+    earlier = writeSession(SESSION_KEY_PAGES, JSON.stringify([...pages, page])) ? pages : null
+    // From now on a later page reads its window's erase as settled only
+    // where this mark says so; failing to write it only makes that page wary.
+    if (earlier && latestRecordKept) writeSession(SESSION_KEY_ERASE_SETTLED, 'true')
   }
   return earlier
 }
@@ -220,7 +224,7 @@ export function resetKeychainLaunchStateForTesting(): void {
   erasesAsked = 0
   earlier = undefined
   writeSession(SESSION_KEY_PAGES, null)
-  writeSession(SESSION_KEY_ERASE_UNCONFIRMED, null)
+  writeSession(SESSION_KEY_ERASE_SETTLED, null)
   latestRecord = Promise.resolve(true)
   latestRecordKept = true
 }
@@ -264,6 +268,8 @@ async function writeCredentials(
   }
   if (usesAndroidCredentialStore()) return writeAndroidCredentials(jid, password, server)
 
+  const pages = registeredPages()
+  if (pages === null) throw new Error('This window cannot keep the order of its keychain changes')
   const erasesBefore = erasesAsked
   const recordBefore = latestRecord
   asked += 1
@@ -276,7 +282,7 @@ async function writeCredentials(
   const { invoke } = await import('@tauri-apps/api/core')
   // False when this page recorded an erase asked for after it first, or a
   // later page of this window already reached the app.
-  const saved = await invoke<boolean>('save_credentials', { page, seq, earlier: earlierPages(), jid, password, server })
+  const saved = await invoke<boolean>('save_credentials', { page, seq, earlier: pages, jid, password, server })
   // Set flag so we know to check keychain on next launch
   if (saved && erasesAsked === erasesBefore) localStorage.setItem(STORAGE_KEY_HAS_CREDENTIALS, 'true')
   keychainUnavailableThisLaunch = false
@@ -363,8 +369,10 @@ export async function getCredentials(): Promise<StoredCredentials | null> {
  * keychain deadline, for the app to answer; the deleteCredentials of the same
  * action takes that wait off its own deadline. Until the app answers that it
  * recorded the erase, this window, also after a reload, saves no password and
- * reports its erases not done. Android records nothing: its erase takes its
- * place among its saves in androidStoreQueue instead.
+ * reports its erases not done. A window that cannot keep that state in
+ * sessionStorage sends no record, so nothing it asked for can outlive a
+ * reload unannounced. Android records nothing: its erase takes its place
+ * among its saves in androidStoreQueue instead.
  */
 export async function markCredentialErasePending(options: CredentialEraseOptions = {}): Promise<CredentialErase> {
   if (!platform().nativeKeychain || usesAndroidCredentialStore()) return { kept: true, waitedMs: 0 }
@@ -375,17 +383,24 @@ export async function markCredentialErasePending(options: CredentialEraseOptions
   const erase = erasesAsked
   // Nothing reads a password this erase removes, whatever the keychain answers.
   localStorage.removeItem(STORAGE_KEY_HAS_CREDENTIALS)
+  latestRecordKept = false
+  const pages = registeredPages()
+  // Removed also when no record goes, so a page a reload loads still warns.
+  const unsettled = writeSession(SESSION_KEY_ERASE_SETTLED, null)
+  if (pages === null || !unsettled) {
+    console.error('[Fluux] Keychain: this window cannot keep the erase across a reload, so it sends none')
+    latestRecord = Promise.resolve(false)
+    return { kept: false, waitedMs: performance.now() - started }
+  }
   const record = {
     explicit: options.force === true,
     // A keychain that cannot list its items (Windows) finds the sign-ins of
     // these accounts, which a full wipe removes from local data next.
-    accounts: [...new Set([...knownLoginAccounts(), ...(options.accounts ?? [])])],
+    accounts: knownLoginAccounts(),
     page,
     seq: asked,
-    earlier: earlierPages(),
+    earlier: pages,
   }
-  latestRecordKept = false
-  writeSession(SESSION_KEY_ERASE_UNCONFIRMED, 'true')
   const answered = import('@tauri-apps/api/core')
     .then(({ invoke }) => invoke('record_credential_erase', record))
     .then(
@@ -400,7 +415,7 @@ export async function markCredentialErasePending(options: CredentialEraseOptions
   void answered.then((kept) => {
     if (erase !== erasesAsked || !kept) return
     latestRecordKept = true
-    writeSession(SESSION_KEY_ERASE_UNCONFIRMED, null)
+    writeSession(SESSION_KEY_ERASE_SETTLED, 'true')
   })
   const kept = await withinDeadline(answered, KEYCHAIN_DELETE_TIMEOUT_MS, false)
   return { kept, waitedMs: performance.now() - started }
@@ -416,10 +431,10 @@ export async function markCredentialErasePending(options: CredentialEraseOptions
  * once this attempt is over, to whether the latest erase this window asked
  * for is done; when it is not, a password it removes may stay until a later
  * attempt, also when an erase a page of this window asked for before a
- * reload has no answer from the app. Android erases its store whatever the
- * flag says, since its erase shows no prompt and the flag lags a save still
- * running, and resolves true: its erase notice (savedPasswordNotice.ts) shows
- * a failure.
+ * reload has no answer from the app, or the window cannot keep that state.
+ * Android erases its store whatever the flag says, since its erase shows no
+ * prompt and the flag lags a save still running, and resolves true: its erase
+ * notice (savedPasswordNotice.ts) shows a failure.
  */
 export async function deleteCredentials(options: DeleteCredentialsOptions = {}): Promise<boolean> {
   const { purpose, recorded, force = false } = options
@@ -459,7 +474,7 @@ export async function deleteCredentials(options: DeleteCredentialsOptions = {}):
   } catch (error) {
     console.error('[Fluux] Keychain: failed to delete credentials; the next erase tries again:', error)
   }
-  return erased && latestRecordKept
+  return erased && latestRecordKept && registeredPages() !== null
 }
 
 async function eraseAndroidCredentials(force: boolean, timeoutMs: number): Promise<void> {

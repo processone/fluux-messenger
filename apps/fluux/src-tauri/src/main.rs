@@ -555,9 +555,27 @@ impl credentials::SecretStore for DesktopKeyring {
         true
     }
 
+    /// Two names reach one Credential Manager entry when reading each finds
+    /// the same stored target. Windows matches target names under a case
+    /// table of its own, which this app does not reproduce.
     #[cfg(windows)]
-    fn same_item(&self, a: &str, b: &str) -> bool {
-        credentials::same_windows_target(a, b)
+    fn same_item(&self, a: &str, b: &str) -> Result<bool, String> {
+        let stored_target = |account: &str| -> Result<Option<String>, String> {
+            let entry = self.entry(account)?;
+            let credential = entry
+                .get_credential()
+                .downcast_ref::<keyring::windows::WinCredential>()
+                .ok_or_else(|| "The keyring entry is not a Windows credential".to_string())?;
+            match credential.get_credential() {
+                Ok(found) => Ok(Some(found.target_name)),
+                Err(keyring::Error::NoEntry) => Ok(None),
+                Err(e) => Err(credential_error(&e, "read")),
+            }
+        };
+        Ok(match (stored_target(a)?, stored_target(b)?) {
+            (Some(a), Some(b)) => a == b,
+            _ => false,
+        })
     }
 }
 
@@ -2794,7 +2812,20 @@ mod tests {
 
     #[cfg(not(target_os = "macos"))]
     const PROBE_SERVICE: &str = "com.processone.fluux.keyring-probe";
-    const PROBE_SIGN_INS: [&str; 5] = ["alice@example.com", "bob@example.org", "carol@example.net", "alex@bücher.example", "last_user"];
+    const PROBE_SIGN_INS: [&str; 11] = [
+        "alice@example.com", "bob@example.org", "carol@example.net", "alex@bücher.example", "last_user",
+        "älice@example.com", "ÄLICE@example.com", "ᾀlice@example.com", "ᾈlice@example.com",
+        "straße@example.com", "STRASSE@example.com",
+    ];
+    /// Pairs of spellings of a saved account and the next sign-in's: the
+    /// first two differ in case outside ASCII, the last only under a
+    /// one-to-many case mapping, which Windows does not apply.
+    #[cfg(windows)]
+    const PROBE_SPELLINGS: [(&str, &str, Option<bool>); 3] = [
+        ("älice@example.com", "ÄLICE@example.com", Some(true)),
+        ("ᾀlice@example.com", "ᾈlice@example.com", None),
+        ("straße@example.com", "STRASSE@example.com", Some(false)),
+    ];
     const PROBE_KEPT: &str = "openpgp_passphrase:alice@example.com";
     const PROBE_PASSES: [&str; 4] = [
         "logout",
@@ -2966,6 +2997,34 @@ mod tests {
             Vec::new()
         };
         keyring_probe(&keyring, &known, fail_after.as_deref());
+        // A save under another spelling of the account the pointer names
+        // keeps the entry Credential Manager reaches under both, and erases
+        // the entry of a distinct target before the pointer moves off it.
+        // `one_entry` is what Windows is expected to answer, None where the
+        // probe only reports it.
+        #[cfg(windows)]
+        for (saved, next, one_entry) in PROBE_SPELLINGS {
+            use credentials::SecretStore;
+            let _cleanup = ProbeCleanup(&keyring);
+            let changes = credentials::Coordinator::new();
+            let sign_in = |jid: &str, seq: u64| {
+                let credentials = StoredCredentials { jid: jid.into(), password: format!("{jid} password"), server: None };
+                assert!(changes.save(&keyring, &credentials, "probe", seq, &[]).unwrap());
+            };
+            sign_in(saved, 1);
+            let reached = keyring.get(next).unwrap().is_some();
+            if let Some(expected) = one_entry {
+                assert_eq!(reached, expected, "Credential Manager reaching {saved} under {next}");
+            }
+            assert_eq!(keyring.same_item(saved, next).unwrap(), reached, "{saved} and {next}");
+            sign_in(next, 2);
+            assert_eq!(credentials::load(&keyring).unwrap().unwrap().jid, next);
+            assert_eq!(keyring.get(saved).unwrap().is_some(), reached, "{saved} after a save under {next}");
+            assert!(changes.record(false, &[next.to_string()], "probe".into(), 3, &[]));
+            changes.erase(&keyring).unwrap();
+            assert!(keyring.get(saved).unwrap().is_none() && keyring.get(next).unwrap().is_none());
+            println!("{saved} then {next}: one entry {reached}; the save kept it {reached}, the erase removed both");
+        }
         // Duplicates, an item keyring 1 wrote without a target, and another
         // service's item under the same account, which stays.
         #[cfg(target_os = "linux")]

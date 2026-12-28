@@ -678,6 +678,98 @@ describe('keychain utilities', () => {
       expect([secondSave.earlier, secondRecord.earlier]).toEqual([[firstSave.page], [firstSave.page]])
     })
 
+    // FLM-2207 review: in a window whose sessionStorage keeps what pages
+    // write, a reloaded page stays quiet and saves after saves, and after an
+    // erase the app recorded.
+    it('keeps a reloaded page quiet after saves and a recorded erase', async () => {
+      mockInvoke.mockImplementation((command: string) => Promise.resolve(command === 'save_credentials' ? true : undefined))
+      const done: boolean[] = []
+      for (const erase of [false, true, false]) {
+        vi.resetModules()
+        const loadedPlatform = await import('@/platform')
+        const restoreLoaded = loadedPlatform.setPlatformForTesting({ shell: 'desktop', os: 'linux' })
+        try {
+          const loaded = await import('./keychain')
+          done.push(await loaded.deleteCredentials({ purpose: 'logout' }))
+          await loaded.saveCredentials('user@example.com', 'password', null)
+          if (erase) expect((await loaded.markCredentialErasePending()).kept).toBe(true)
+        } finally { restoreLoaded() }
+      }
+
+      expect(done).toEqual([true, true, true])
+      expect(argsOf('save_credentials')).toHaveLength(3)
+    })
+
+    // FLM-2207 review: a page that cannot add itself to its window's page
+    // list in sessionStorage sends no save or erase record, since no later
+    // page could name it, and reports its erase not done. The page a reload
+    // loads once sessionStorage takes writes again reports it too.
+    it('sends no save or erase record from a page whose window cannot keep it', async () => {
+      mockInvoke.mockImplementation((command: string) => Promise.resolve(command === 'save_credentials' ? true : undefined))
+      vi.resetModules()
+      const earlierPlatform = await import('@/platform')
+      const restoreEarlier = earlierPlatform.setPlatformForTesting({ shell: 'desktop', os: 'linux' })
+      try {
+        await (await import('./keychain')).saveCredentials('user@example.com', 'password', null)
+      } finally { restoreEarlier() }
+      mockInvoke.mockClear()
+      const refusing = vi.spyOn(sessionStorage, 'setItem').mockImplementation(() => {
+        throw new DOMException('Storage full', 'QuotaExceededError')
+      })
+      const warnings = vi.spyOn(console, 'warn').mockImplementation(() => {})
+      const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
+      try {
+        await expect(saveCredentials('user@example.com', 'password', null)).rejects.toThrow('cannot keep the order')
+        expect((await markCredentialErasePending()).kept).toBe(false)
+        expect(await deleteCredentials({ purpose: 'logout' })).toBe(false)
+
+        expect(commands()).toEqual(['delete_credentials'])
+        expect(hasSavedCredentials()).toBe(false)
+      } finally { refusing.mockRestore(); warnings.mockRestore(); errors.mockRestore() }
+
+      vi.resetModules()
+      const loadedPlatform = await import('@/platform')
+      const restoreLoaded = loadedPlatform.setPlatformForTesting({ shell: 'desktop', os: 'linux' })
+      try {
+        expect(await (await import('./keychain')).deleteCredentials({ purpose: 'logout' })).toBe(false)
+      } finally { restoreLoaded() }
+    })
+
+    // FLM-2207 review: a sessionStorage that fills up after the page added
+    // itself still lets the page remove its settled mark before an erase
+    // record, so the page a reload loads reports an erase the app never
+    // answered as not done and saves nothing.
+    it('reports an unanswered erase after a reload when sessionStorage refuses new writes', async () => {
+      vi.useFakeTimers()
+      const warnings = vi.spyOn(console, 'warn').mockImplementation(() => {})
+      const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
+      let refusing: { mockRestore(): void } | undefined
+      try {
+        mockInvoke.mockImplementation((command: string) => command === 'record_credential_erase'
+          ? new Promise<void>(() => {})
+          : Promise.resolve(command === 'save_credentials' ? true : undefined))
+        await saveCredentials('user@example.com', 'password', null)
+        refusing = vi.spyOn(sessionStorage, 'setItem').mockImplementation(() => {
+          throw new DOMException('Storage full', 'QuotaExceededError')
+        })
+        const logout = markCredentialErasePending()
+        await vi.dynamicImportSettled()
+        await vi.advanceTimersByTimeAsync(2500)
+        expect((await logout).kept).toBe(false)
+
+        vi.resetModules()
+        const loadedPlatform = await import('@/platform')
+        const restoreLoaded = loadedPlatform.setPlatformForTesting({ shell: 'desktop', os: 'linux' })
+        try {
+          const reloaded = await import('./keychain')
+          expect(await reloaded.deleteCredentials({ purpose: 'logout' })).toBe(false)
+          const save = await reloaded.saveCredentials('bob@example.org', 'bob-secret', null).then(() => null, (error: unknown) => error)
+          expect(save).toBeInstanceOf(Error)
+        } finally { restoreLoaded() }
+        expect(argsOf('save_credentials')).toHaveLength(1)
+      } finally { refusing?.mockRestore(); warnings.mockRestore(); errors.mockRestore(); vi.useRealTimers() }
+    })
+
     // FLM-2197 review: the app starts an erase when its record arrives, even
     // after the deadline the logout waited. The sign-in form's later erase
     // then reports the erase done.

@@ -805,12 +805,15 @@ offers no listing of one service's items, since `CredEnumerateW` filters only by
 and `keyring` targets are `<jid>.<service>`, which it matches only as spelled when saved. There the
 erase deletes the account `last_user` names and the accounts the webview passes in
 (`knownLoginAccounts` in `loginMinimum.ts`: the login prefill, a login another account replaced,
-saved minimums, and per-account local and session data, each as stored and in canonical form,
-and the sign-in prefill an unticked sign-in replaces). On such a store, a save that moves
+saved minimums, and per-account local and session data, each as stored and in canonical form, and
+each prefill a sign-in under another name replaced, exactly as typed, which `fluux:replaced-login:`
+keys keep until that account's local data is cleared). On such a store, a save that moves
 `last_user` off another account first deletes that account's entry, under the spelling `last_user`
-held, so a switch leaves no entry that only the replaced pointer named; Credential Manager compares
-target names without case, so a save under another case of the same account replaces its entry in
-place. A store that lists its items (`SecretStore::lists_items`) saves to its own slots without
+held, so a switch leaves no entry that only the replaced pointer named. It keeps that entry when
+Credential Manager reaches it under the new name too (`SecretStore::same_item`: reading each name
+finds the same stored target), since the write then replaces it in place; Credential Manager matches
+names under a case table of its own, which the app does not reproduce, and a failed lookup fails the
+save and keeps the entry. A store that lists its items (`SecretStore::lists_items`) saves to its own slots without
 listing them. A
 sign-in of an account no local data names exactly, such as one an earlier version saved before a
 clear-data logout, stays. A store whose listing fails still erases the account `last_user`
@@ -857,7 +860,10 @@ In the webview, an explicit erase (logout, or a sign-in with Remember me unticke
 `markCredentialErasePending` before it runs, with `force` for a clear-data logout or a full wipe;
 recording clears the autofill flag, and a save asked for before it never sets that flag again.
 Logout records its erase before it disconnects, because on desktop the reload that follows can end
-the page before logout's own erase is done. The sign-in form that logout opens runs the erase
+the page before logout's own erase is done. Until it has called disconnect it holds the sign-in form
+(`logoutPreparation`), whatever it does with local data, on every keychain but Android's: a terminal
+socket error would otherwise open the form first, whose desktop reload ends the page before the
+erase is recorded. The sign-in form that logout opens runs the erase
 again, which asks nothing of the store when none is left, and loads no saved password. An earlier
 version can leave a password with no webview flag, so an explicit erase reaches the store even when
 the webview knows of no save. The `--clear-storage` full wipe records an erase of its own, later
@@ -866,10 +872,14 @@ keychain deadline, for the app's answer, and the action's own erase, not one the
 meanwhile, takes that wait off its deadline, so the two hold a logout no longer than the erase alone
 did. The deadline is measured on `performance.now()`, which a correction of the date does not move.
 Without the app's answer in time the action goes on, and its erase asks nothing of the app, which
-may have no record to run; an answer that comes later still counts. Until the app answers that it
-recorded the latest erase, the window keeps a note of it in `sessionStorage`, which the desktop
-reload after logout keeps and a restart drops: the reloaded page reports its erases not done and
-saves no password until it records an erase of its own. A save asked for after an erase waits,
+may have no record to run; an answer that comes later still counts. The window marks in
+`sessionStorage` that the app answered it recorded the latest erase (`xmpp-credential-erase-settled`):
+a page removes the mark before it sends a record, which a full `sessionStorage` still allows, and
+writes it back on the answer. The desktop reload after logout keeps the mark and a restart drops it,
+so a reloaded page without it reports its erases not done and saves no password until it records
+an erase of its own. A page that cannot add itself to the window's page list sends no save or erase
+record, since no later page could name it: its save fails, and its erase sends nothing and reports
+that it is not done. A save asked for after an erase waits,
 within the keychain deadline, for the app to answer that it recorded that erase, since a record
 reaching the app after the save would erase it, and fails with `earlier-erase-pending:` when the
 app rejected the record or did not answer. `deleteCredentials` answers whether the latest erase the

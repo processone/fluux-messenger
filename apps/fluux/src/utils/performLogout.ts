@@ -59,7 +59,11 @@ export async function performLogout({ disconnect, push, jid, shouldCleanLocalDat
   let forgetting: Promise<boolean> | undefined
   const host = platform()
   const androidPush = host.hasAndroidPushBridge
-  if (shouldCleanLocalData) logoutPreparation.setState(true, true)
+  const androidStore = host.shell === 'mobile' && host.os === 'android'
+  // A terminal drop before disconnect opens the login form, whose reload on
+  // desktop would end this page before it hands its keychain erase to the app.
+  const holdLogin = shouldCleanLocalData || (host.nativeKeychain && !androidStore)
+  if (holdLogin) logoutPreparation.setState(true, true)
   try {
     // Android can refuse logout if native revocation cannot be confirmed.
     // Resolve that refusal before committing an irreversible local wipe.
@@ -95,7 +99,7 @@ export async function performLogout({ disconnect, push, jid, shouldCleanLocalDat
     // sign-in form: a sign-in made there saves after this erase in the store's
     // queue, so it can neither cancel this erase nor be removed by it. Waited
     // for below only while this logout is still current.
-    if (host.shell === 'mobile' && host.os === 'android') {
+    if (androidStore) {
       forgetting = deleteCredentials()
     } else {
       // Disconnect opens the login form, whose reload on desktop can end this
@@ -108,7 +112,7 @@ export async function performLogout({ disconnect, push, jid, shouldCleanLocalDat
     // reload must wait for that handoff, but not for the server round-trip.
     disconnecting = disconnect({ invalidateFastToken: true })
   } finally {
-    if (shouldCleanLocalData) logoutPreparation.setState(false, true)
+    if (holdLogin) logoutPreparation.setState(false, true)
   }
 
   const disconnectSettled = await Promise.race([

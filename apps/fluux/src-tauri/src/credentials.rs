@@ -40,9 +40,11 @@ pub trait SecretStore {
     fn lists_items(&self) -> bool {
         false
     }
-    /// Whether two account names reach the same item of this store.
-    fn same_item(&self, a: &str, b: &str) -> bool {
-        a == b
+    /// Whether two account names reach the same item of this store. A store
+    /// whose names match in ways this app cannot reproduce (Windows) asks
+    /// itself, and an error leaves both items in place.
+    fn same_item(&self, a: &str, b: &str) -> Result<bool, String> {
+        Ok(a == b)
     }
     /// Restore: stage an account's new secret in the fresh item only. It
     /// protects nothing until `commit_fresh`, so a failed restore changes no read.
@@ -185,19 +187,6 @@ fn erase(store: &impl SecretStore, known: &[String]) -> Result<(), String> {
     first_error.map_or(Ok(()), Err)
 }
 
-/// Whether two names reach the same Windows Credential Manager target, which
-/// compares target names without case, each UTF-16 unit upper-cased alone.
-#[cfg(any(windows, test))]
-pub fn same_windows_target(a: &str, b: &str) -> bool {
-    fn upper(c: char) -> char {
-        let mut upper = c.to_uppercase();
-        match (upper.next(), upper.next()) {
-            (Some(u), None) if c.len_utf16() == 1 && u.len_utf16() == 1 => u,
-            _ => c,
-        }
-    }
-    a.chars().map(upper).eq(b.chars().map(upper))
-}
 
 /// Whether the store's own listing names the pointer, and so every entry the
 /// pointer could name: then an unreadable pointer may go. A store that lists
@@ -317,11 +306,10 @@ impl Coordinator {
         // spelling a pointer or the device's accounts hold: the entry of the
         // account this save replaces goes before the pointer moves off it.
         if !store.lists_items() {
-            match store.get(LAST_USER)? {
-                Some(replaced) if holds_credentials(&replaced) && !store.same_item(&replaced, &credentials.jid) => {
+            if let Some(replaced) = store.get(LAST_USER)?.filter(|replaced| holds_credentials(replaced)) {
+                if !store.same_item(&replaced, &credentials.jid)? {
                     store.delete(&replaced).map_err(|error| format!("{EARLIER_ERASE_PENDING_PREFIX}{error}"))?;
                 }
-                _ => {}
             }
         }
         write(store, credentials)?;
@@ -874,16 +862,24 @@ mod tests {
         assert!(left(&store.0).is_empty(), "{:?}", left(&store.0));
     }
 
-    /// A store that lists nothing and finds an item whatever the case of its
-    /// name, as Windows Credential Manager does.
+    /// A store that lists nothing and finds an item under another case of its
+    /// name, as Windows Credential Manager does with its own case table, for
+    /// which ASCII case stands in here. Two names reach one item when each
+    /// finds the same stored name, which is how the Windows store answers.
     struct CaseBlind {
         store: FakeStore,
         failing_set: Cell<bool>,
+        failing_lookup: Cell<bool>,
     }
     impl CaseBlind {
+        fn new() -> Self {
+            CaseBlind { store: FakeStore::default(), failing_set: false.into(), failing_lookup: false.into() }
+        }
+        fn found(&self, account: &str) -> Option<String> {
+            self.store.items.borrow().keys().find(|name| name.eq_ignore_ascii_case(account)).cloned()
+        }
         fn stored_as(&self, account: &str) -> String {
-            let items = self.store.items.borrow();
-            items.keys().find(|name| same_windows_target(name, account)).cloned().unwrap_or_else(|| account.to_string())
+            self.found(account).unwrap_or_else(|| account.to_string())
         }
     }
     impl SecretStore for CaseBlind {
@@ -899,19 +895,28 @@ mod tests {
         fn delete(&self, a: &str) -> Result<(), String> {
             self.store.delete(&self.stored_as(a))
         }
-        fn same_item(&self, a: &str, b: &str) -> bool {
-            same_windows_target(a, b)
+        fn same_item(&self, a: &str, b: &str) -> Result<bool, String> {
+            if self.failing_lookup.get() {
+                return Err("lookup failed".into());
+            }
+            Ok(self.found(a).is_some_and(|found| self.found(b) == Some(found)))
         }
     }
 
-    // FLM-2197 review: Windows Credential Manager compares target names
-    // without case, one UTF-16 unit at a time.
+    // FLM-2207 review: when the store cannot tell whether a save's name
+    // reaches the entry the pointer names, the save fails and leaves that
+    // entry and the pointer as they were, instead of deleting the entry the
+    // save might have replaced in place.
     #[test]
-    fn compares_windows_targets_without_case() {
-        assert!(same_windows_target("Alice@Example.com", "alice@example.com"));
-        assert!(same_windows_target("alex@BÜCHER.example", "alex@bücher.example"));
-        assert!(!same_windows_target("straße@example.com", "strasse@example.com"));
-        assert!(!same_windows_target("alice@example.com", "bob@example.com"));
+    fn keeps_the_replaced_entry_when_the_store_cannot_compare_names() {
+        let store = CaseBlind::new();
+        save(&store, &alice()).unwrap();
+        store.failing_lookup.set(true);
+
+        assert_eq!(Page::new("p").save(&Coordinator::new(), &store, &bob()).unwrap_err(), "lookup failed");
+
+        assert_eq!(load(&store).unwrap().unwrap(), alice());
+        assert_eq!(left(&store.store), ["alice@example.com", "last_user"]);
     }
 
     // FLM-2197 review: on Windows, a save under another case of the same
@@ -920,7 +925,7 @@ mod tests {
     // still goes before the pointer moves off it.
     #[test]
     fn keeps_the_entry_a_save_under_another_case_replaces_in_place() {
-        let store = CaseBlind { store: FakeStore::default(), failing_set: false.into() };
+        let store = CaseBlind::new();
         save(&store, &StoredCredentials { jid: "Alice@example.com".into(), ..alice() }).unwrap();
         let coordinator = Coordinator::new();
         let page = Page::new("p");

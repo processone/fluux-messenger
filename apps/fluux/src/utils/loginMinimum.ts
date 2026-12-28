@@ -3,6 +3,7 @@ import { storageKeys } from './nativeLocalStorage'
 
 export const LAST_LOGIN_JID = 'xmpp-last-jid'
 const legacyPrefix = 'fluux:tls-legacy-account:'
+const replacedPrefix = 'fluux:replaced-login:'
 const legacyLocalScopes = ['xmpp-chat-storage:', 'fluux-room-drafts:', 'fluux:fast-token:']
 const legacySessionScope = 'xmpp-session:'
 
@@ -30,7 +31,8 @@ function decodedOrNull(encoded: string): string | null {
  * another account replaced, a saved minimum, and the per-account local and
  * session data. A keychain that cannot list its items (Windows) erases the
  * sign-ins of these accounts. It finds one only under the exact spelling it
- * was saved with, so each account comes as stored and in canonical form.
+ * was saved with, so each account comes as stored and in canonical form, and
+ * a replaced prefill also as it was typed (retainReplacedLogin).
  */
 export function knownLoginAccounts(): string[] {
   const accounts = new Set<string>()
@@ -41,6 +43,7 @@ export function knownLoginAccounts(): string[] {
   add(localStorage.getItem(LAST_LOGIN_JID))
   for (const key of storageKeys(localStorage)) {
     if (key.startsWith(legacyPrefix)) add(decodedOrNull(key.slice(legacyPrefix.length)))
+    else if (key.startsWith(replacedPrefix)) add(decodedOrNull(key.slice(replacedPrefix.length)))
     else if (key.startsWith(MINIMUM_KEY_PREFIX)) add(decodedOrNull(key.slice(MINIMUM_KEY_PREFIX.length)))
     else {
       const prefix = legacyLocalScopes.find(prefix => key.startsWith(prefix))
@@ -69,13 +72,25 @@ export function loginMinimum(jid: string): number | null {
 }
 
 export function clearLegacyLoginHistory(jid: string | null, allAccounts: boolean): void {
-  if (allAccounts) {
-    for (const key of storageKeys(localStorage)) {
-      if (key.startsWith(legacyPrefix)) localStorage.removeItem(key)
-    }
-  } else {
-    const account = accountOrNull(jid)
-    if (account) localStorage.removeItem(legacyKey(account))
+  const account = accountOrNull(jid)
+  for (const key of storageKeys(localStorage)) {
+    if (key.startsWith(replacedPrefix)) {
+      if (allAccounts || (account && accountOrNull(decodedOrNull(key.slice(replacedPrefix.length))) === account)) localStorage.removeItem(key)
+    } else if (allAccounts && key.startsWith(legacyPrefix)) localStorage.removeItem(key)
+  }
+  if (!allAccounts && account) localStorage.removeItem(legacyKey(account))
+}
+
+/**
+ * Keep the exact name the login prefill held when a sign-in under another
+ * name replaces it. Windows finds a saved sign-in only under the name it was
+ * saved with, which the prefill alone held, so a later explicit erase names
+ * it from here (knownLoginAccounts) until its account's local data is cleared.
+ */
+export function retainReplacedLogin(nextJid: string): void {
+  const replaced = localStorage.getItem(LAST_LOGIN_JID)
+  if (replaced && replaced !== nextJid && accountOrNull(replaced)) {
+    localStorage.setItem(replacedPrefix + encodeURIComponent(replaced), '')
   }
 }
 

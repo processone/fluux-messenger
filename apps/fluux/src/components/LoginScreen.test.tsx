@@ -788,16 +788,19 @@ describe('LoginScreen Remember me opt-out with a saved sign-in the form did not 
         localStorage.clear()
     })
 
-    async function signInWithoutRememberMe(container: HTMLElement) {
+    async function signIn(container: HTMLElement, jid = 'user@example.com', rememberMe = false) {
         expect(await screen.findByText('login.storedInKeychain')).toBeInTheDocument()
         // Desktop first waits for a link that opened the app.
         await waitFor(() => expect(container.querySelector('#jid')).toBeEnabled(), { timeout: LAUNCH_LINK_WAIT_MS + 1000 })
-        fireEvent.change(container.querySelector('#jid')!, { target: { value: 'user@example.com' } })
+        fireEvent.change(container.querySelector('#jid')!, { target: { value: jid } })
         fireEvent.change(screen.getByLabelText('login.passwordLabel'), { target: { value: 'typed-secret' } })
         expect(container.querySelector('#remember')).not.toBeChecked()
+        if (rememberMe) fireEvent.click(container.querySelector('#remember')!)
+        mockConnect.mockClear()
         fireEvent.click(screen.getByRole('button', { name: 'login.connect' }))
         await waitFor(() => expect(mockConnect).toHaveBeenCalled())
     }
+    const signInWithoutRememberMe = (container: HTMLElement) => signIn(container)
 
     it.each([
         ['mobile', 'android', true],
@@ -827,6 +830,45 @@ describe('LoginScreen Remember me opt-out with a saved sign-in the form did not 
         expect(mockNativeRecord).toHaveBeenCalledWith(expect.objectContaining({
             accounts: expect.arrayContaining(['alex@bücher.example', 'user@example.com']),
         }))
+    })
+
+    // FLM-2207 review: a Remember me sign-in under another name replaces
+    // that prefill too, and its save erases only the sign-in the app's
+    // pointer names, which may be a third account. The logout after it
+    // still erases under the replaced prefill's exact name.
+    it('keeps the exact name of a replaced prefill for a later logout, on Windows', async () => {
+        setTestPlatform('desktop', 'windows')
+        localStorage.setItem('xmpp-last-jid', 'alex@bücher.example')
+        const { container } = render(<LoginScreen />)
+
+        await signIn(container, 'carol@example.com', true)
+        await keychainModule.actual!.markCredentialErasePending({ force: true })
+
+        expect(mockNativeRecord).toHaveBeenCalledOnce()
+        expect(mockNativeRecord.mock.calls[0][0].accounts).toContain('alex@bücher.example')
+    })
+
+    // FLM-2207 review: when the app refuses the record of an unticked
+    // sign-in's erase, a later unticked sign-in, which no longer finds the
+    // replaced name in the prefill, still erases under it.
+    it('erases under a replaced prefill\'s exact name again after the app refused the first erase, on Windows', async () => {
+        setTestPlatform('desktop', 'windows')
+        const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
+        try {
+            localStorage.setItem('xmpp-last-jid', 'alex@bücher.example')
+            mockNativeRecord.mockRejectedValueOnce(new Error('The app could not keep the erase record'))
+            const first = render(<LoginScreen />)
+            await signIn(first.container)
+            await waitFor(() => expect(mockNativeRecord).toHaveBeenCalledOnce())
+            first.unmount()
+
+            const { container } = render(<LoginScreen />)
+            await signIn(container, 'carol@example.com')
+
+            await waitFor(() => expect(mockNativeRecord).toHaveBeenCalledTimes(2))
+            expect(localStorage.getItem('xmpp-last-jid')).toBe('carol@example.com')
+            expect(mockNativeRecord.mock.calls[1][0].accounts).toContain('alex@bücher.example')
+        } finally { errors.mockRestore() }
     })
 })
 
