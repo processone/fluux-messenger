@@ -1283,9 +1283,8 @@ html, body {
      side. Both sources describe the same edge, so take the larger, not their sum.
      Define it above #root so viewport-fixed overlays can use the same inset. */
   --fluux-safe-area-inset-top: max(env(safe-area-inset-top, 0px), var(--android-system-bars-inset-top, 0px));
-  /* The root, landscape pane probe and viewport-fixed overlays share these insets. With three-button
-     navigation in landscape, Android moves its navigation bar to a side, which the WebView leaves
-     out of env().
+  /* #root, the landscape pane probe, touch menus, expanded code, and the image and avatar viewers
+     share these insets. WebView's env() can omit Android's landscape three-button bar.
      KeyboardInsetsPlugin.kt publishes the bar's side insets; both values describe the same edge,
      so the larger one applies, never their sum. */
   --fluux-safe-area-left: max(env(safe-area-inset-left, 0px), var(--android-navigation-inset-left, 0px));
