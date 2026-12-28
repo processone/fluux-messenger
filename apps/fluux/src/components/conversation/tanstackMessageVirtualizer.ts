@@ -174,12 +174,15 @@ const truncatesScrollWrites = typeof navigator !== 'undefined'
 /**
  * Writes a scroll position the library asked for. The library works in fractional layout offsets,
  * since rows keep fractional heights. A correction holds the reader's row where it was: a measurement
- * write, or one the library makes outside a navigation command (a held wheel correction flushed at
- * quiet, a clamped one retried, an anchor followed, its offset re-pinned when the scroller attaches).
- * In WebKit a correction just below a grid position, such as a held correction of -1/64 px, would land
- * a whole step lower and move the reader's row on screen, so it goes to the nearest whole CSS pixel.
- * Navigation and the library's reconciliation of its command keep WebKit's own landing, so every
- * position the page zoom can show stays reachable. Other engines get the fractional position.
+ * write; one the library makes outside a navigation command (a held wheel correction flushed at
+ * quiet, a clamped one retried, an anchor followed, its offset re-pinned when the scroller attaches);
+ * or a scrollToOffset asked as a correction, such as anchor preservation's re-pin while images load,
+ * with the library's reconciliation of the command it started. In WebKit a correction just below a
+ * grid position, such as -1/64 px from a held correction or -1/32 px from a re-pin measured on row
+ * rects, would land a whole step lower and move the reader's row on screen, so it goes to the nearest
+ * whole CSS pixel. Navigation and the library's reconciliation of its command keep WebKit's own
+ * landing, so every position the page zoom can show stays reachable. Other engines get the
+ * fractional position.
  */
 function writeScroll(
   offset: number,
@@ -249,6 +252,8 @@ interface WriteRecord {
   scroller: Element | null
   // The reader-takeover check scrollToOffset already ran before releasing a gesture.
   prechecked: boolean
+  // Asked as a correction (scrollToOffset's `correction`), not a destination.
+  correction: boolean
   outcome: ScrollWriteOutcome | null
 }
 
@@ -263,6 +268,8 @@ export function useTanstackMessageVirtualizer({
   const currentWriteRef = useRef<WriteRecord | null>(null)
   const queuedWriteRef = useRef<WriteRecord | null>(null)
   const writeIdRef = useRef(0)
+  // The library command a correction write started; its reconciliation writes are corrections too.
+  const correctionCommandRef = useRef<ScrollCommandLike | null>(null)
   // Bumped whenever the reader takes the pixels: any destination decided earlier is void.
   const generationRef = useRef(0)
   const correctionRef = useRef<Correction | null>(null)
@@ -488,7 +495,9 @@ export function useTanstackMessageVirtualizer({
           }
           return
         }
-        writeScroll(offset, options, instance, command === null)
+        const correctionWrite = command === null || record?.correction === true
+          || command === correctionCommandRef.current
+        writeScroll(offset, options, instance, correctionWrite)
         if (scroller) noteScrollWrite(source)
         if (record) {
           settleWrite(record, scroller
@@ -639,8 +648,8 @@ export function useTanstackMessageVirtualizer({
     return indexById.get(id) ?? null
   }, [indexById])
 
-  const newWrite = useCallback((owner?: ScrollWriteOwner): WriteRecord =>
-    ({ id: ++writeIdRef.current, owner, command: null, scroller: null, prechecked: false, outcome: null }), [])
+  const newWrite = useCallback((owner?: ScrollWriteOwner, correction = false): WriteRecord =>
+    ({ id: ++writeIdRef.current, owner, command: null, scroller: null, prechecked: false, correction, outcome: null }), [])
 
   // What a receipt reads. A write the library still holds is read from the library's own state,
   // so no watcher is needed: it is either still queued, written (scrollToFn settled it), or gone.
@@ -676,13 +685,15 @@ export function useTanstackMessageVirtualizer({
     record.scroller = virtualizer.scrollElement
     const outer = currentWriteRef.current
     currentWriteRef.current = record
+    const previousCommand = libraryCommand(virtualizer)
     try { write() }
     finally {
       currentWriteRef.current = outer
+      const command = libraryCommand(virtualizer)
+      if (command !== previousCommand) correctionCommandRef.current = record.correction ? command : null
       // Only a command that survived the reader's takeover can own its later queued write.
       // Store its identity, not just a flag: replacement/cancellation must not lend it authority.
       if (generationRef.current === generation) {
-        const command = libraryCommand(virtualizer)
         if (command?.phase === 'queued' && record.outcome === null) {
           record.command = command
           queuedWriteRef.current = record
@@ -807,7 +818,7 @@ export function useTanstackMessageVirtualizer({
     ensureMessageMounted,
     measureElement: virtualizer.measureElement,
     scrollToOffset: (offset, opts) => {
-      const record = newWrite(opts?.owner)
+      const record = newWrite(opts?.owner, opts?.correction === true)
       if (record.owner && !record.owner.isCurrent()) {
         settleWrite(record, { status: 'refused', reason: 'superseded' })
         return receipt(record)
