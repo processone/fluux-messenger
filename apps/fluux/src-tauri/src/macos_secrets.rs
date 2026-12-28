@@ -431,7 +431,7 @@ impl<S: Backend> SecretStore for Secrets<S> {
             }
             Ok(())
         });
-        let old = self.delete_old(account, false);
+        let old = self.delete_old(account);
         match (fresh, old) {
             (Ok(()), old) if !restored => old,
             (fresh, old) => {
@@ -449,24 +449,6 @@ impl<S: Backend> SecretStore for Secrets<S> {
                 }
             }
         }
-    }
-    /// What `delete` erases but the slot `get` reads: the combined item's
-    /// slot stays unless the account was restored into the fresh item. The
-    /// copies are the earlier layout's items, a staged restore and a restored
-    /// account's old items, each older than that slot.
-    fn delete_copies(&self, account: &str, _keep: Option<crate::credentials::Order>) -> Result<(), String> {
-        let restored = self.is_fresh(account).map_err(|e| e.to_string())?;
-        self.fresh_access(|bundle| {
-            let mut updated = bundle.clone();
-            updated.items.remove(&format!("{PENDING_PREFIX}{account}"));
-            if updated.items != bundle.items {
-                self.store.set(FRESH_ACCOUNT, &Self::encode(&updated)?)?;
-                *bundle = updated;
-            }
-            Ok(())
-        })
-        .map_err(|error| error.to_string())?;
-        self.delete_old(account, !restored)
     }
 }
 impl<S: Backend> Secrets<S> {
@@ -570,9 +552,7 @@ impl<S: Backend> Secrets<S> {
         deleted
     }
 
-    /// Erases the account's slot in the combined item, unless `keep_slot`,
-    /// and its old items, migration backup and recovery copies.
-    fn delete_old(&self, account: &str, keep_slot: bool) -> Result<(), String> {
+    fn delete_old(&self, account: &str) -> Result<(), String> {
         self.access("delete", |bundle| {
             let prefix = recovery_prefix(account);
             let backup = format!("{BACKUP_PREFIX}{account}");
@@ -586,7 +566,7 @@ impl<S: Backend> Secrets<S> {
             );
             let mut updated = bundle.clone();
             let mut changed = false;
-            for name in copies.iter().filter(|name| !(keep_slot && *name == account)) {
+            for name in &copies {
                 changed |= updated.items.remove(name).is_some();
             }
             if changed {
@@ -1315,14 +1295,18 @@ mod native {
             };
             let entry = |jid: &str| format!(r#"{{"jid":"{jid}","password":"fixture-password","server":null}}"#);
             let changes = crate::credentials::Coordinator::new();
+            let asked = std::cell::Cell::new(0);
+            let ask = || {
+                asked.set(asked.get() + 1);
+                asked.get()
+            };
             let sign_in = |store: &Secrets<Keychain>, jid: &str| {
                 let credentials = crate::credentials::StoredCredentials {
                     jid: jid.into(),
                     password: "fixture-password".into(),
                     server: None,
                 };
-                let ticket = changes.ticket();
-                assert!(changes.save(store, &credentials, ticket).unwrap());
+                assert!(changes.save(store, &credentials, "probe", ask()).unwrap());
             };
             reopen().set(KEPT, "fixture-passphrase").unwrap();
             for pass in ["logout", "explicit wipe", "logout from what an earlier version left", "logout with nothing saved"] {
@@ -1348,7 +1332,7 @@ mod native {
                 if !saved.is_empty() {
                     assert_eq!(crate::credentials::load(&before).unwrap().unwrap().jid, "bob@example.org");
                 }
-                changes.record_erase(pass == "explicit wipe", &[]).unwrap();
+                changes.record(pass == "explicit wipe", &[], "probe".into(), ask());
                 changes.erase(&reopen()).unwrap();
                 let after = reopen();
                 println!("{pass}: after the erase {:?}", present(&after));
@@ -1890,31 +1874,6 @@ mod tests {
         let items = restarted.store.items.lock().unwrap();
         assert!(!items.contains_key("alice@example.com"));
         assert!(!items.contains_key("last_user"));
-    }
-    // FLM-2197 review: an erase asked for before alice's latest save, arriving
-    // after it, leaves that save's entry in the combined item but erases the
-    // older copies beside it: her own item from an earlier release and a
-    // migration backup.
-    #[test]
-    fn an_earlier_erase_leaves_a_later_sign_in_but_not_its_older_copies() {
-        let dir = std::env::temp_dir().join(format!("fluux-macos-older-copies-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        let coordinator = crate::credentials::Coordinator::new();
-        coordinator.keep_in(dir.join(crate::credentials::COORDINATOR_FILE_NAME));
-        let store = combined();
-        let backup = format!("{BACKUP_PREFIX}alice@example.com");
-        store.store.set(&backup, "older-copy").unwrap();
-        let alice = crate::credentials::load(&store).unwrap().unwrap();
-        assert!(coordinator.save(&store, &alice, (2, 1)).unwrap());
-        coordinator.record(false, &[], (1, 1), true).unwrap();
-        let erased = coordinator.erase(&store);
-        let _ = std::fs::remove_dir_all(&dir);
-        erased.unwrap();
-        assert_eq!(crate::credentials::load(&store).unwrap(), Some(alice));
-        let items = store.store.items.lock().unwrap();
-        assert!(!items.contains_key("alice@example.com"));
-        assert!(!items.contains_key(&backup));
-        assert!(items.contains_key("mcp-token"));
     }
     // FLM-2197: an earlier release kept each account in its own item, which
     // the combined item never imported; logout erases another account's too
