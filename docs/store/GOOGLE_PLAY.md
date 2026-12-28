@@ -40,23 +40,30 @@ privacy address below.
 The icon is the full-bleed square of the icon variant the Android launcher already
 uses; Play applies its own corner mask. The four screenshots are the conversation list
 with an unread badge, a direct chat with a quoted reply, a room with a mention, and a
-chat with an attachment preview. They come from the curated `?scene=showcase` demo
+chat with an attachment preview. They are native emulator captures of the curated `?scene=showcase` demo
 data, with the UI in each language; the message texts in that data are English in both.
 
-Regenerate after an interface change:
+Regenerate the screenshots on the Android emulator after an interface change. They are
+native captures of the real Android app in demo mode, dark theme, 1080 × 1920:
 
 ```bash
-npm run build:sdk
-npm run play:screenshots          # rewrites docs/store/google-play/screenshots
-docs/store/google-play/graphics/build-graphics.sh   # needs rsvg-convert
+# 1. Debug APK that opens the showcase demo scene (needs the Android SDK, NDK 27.2, JDK 21)
+npm run tauri:android:init
+cd apps/fluux && npx tauri android build --debug --apk --target aarch64 \
+  --config src-tauri/tauri.android-demo.conf.json
+# 2. Phone-shaped AVD (1080 x 1920, 420 dpi, API 36, arm64), installed with `adb install`.
+#    Clean status bar: `adb shell cmd uimode night yes`, then the SystemUI demo-mode
+#    broadcasts (clock 1000, full battery, wifi level 4 fully connected, no notifications),
+#    and grant POST_NOTIFICATIONS so no permission dialog covers the app.
+# 3. Per language (Settings -> Language & Region), capture with `adb exec-out screencap -p`:
+#    Chats list; Emma Ward chat (opened at the live edge); Rooms -> Launch Crew;
+#    Emma Ward chat scrolled up one screen so the poster is whole.
+docs/store/google-play/graphics/build-graphics.sh   # feature graphics; needs rsvg-convert
 ```
 
-What the screenshots do not prove: they are captured in Chromium with the Pixel 7
-user agent, a 360 × 640 window at 3×, and the 24 px status and navigation insets an
-Android 16 emulator reports. They are not captures of the native Android WebView on a
-phone or emulator, and the browser draws no status bar. Retake the four shots on an
-emulator running the demo build before publication if Play review or the account
-holder wants native captures; the scenes and file names stay the same.
+Take each shot where no floating date pill covers text, and check it by eye. The
+`npm run play:screenshots` Chromium capture of the same scenes stays as a quick fallback
+that needs no emulator; it draws no status bar or native WebView, so do not publish it.
 
 ## Privacy policy and links
 
