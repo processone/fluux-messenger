@@ -3,6 +3,8 @@ import { platform } from '@/platform'
 import { nativeStorageReadFailed, persistNativeLocalItem } from './nativeLocalStorage'
 
 const minimumChanged = 'fluux:tls-minimum-changed'
+/** Starts each account's saved minimum, followed by its encoded canonical account. */
+export const MINIMUM_KEY_PREFIX = 'fluux:tls-minimum:'
 export const MINIMUM_STORAGE_ERROR = 'Minimum connection level could not be read: Storage unavailable'
 export const MINIMUM_STORAGE_UNAVAILABLE = -2
 
@@ -12,7 +14,7 @@ export function minimumReadFailure(error: unknown): -1 | typeof MINIMUM_STORAGE_
 
 export function subscribeConnectionMinimum(onChange: () => void): () => void {
   const onStorage = (event: StorageEvent) => {
-    if (event.key === null || event.key.startsWith('fluux:tls-minimum:')) onChange()
+    if (event.key === null || event.key.startsWith(MINIMUM_KEY_PREFIX)) onChange()
   }
   window.addEventListener(minimumChanged, onChange)
   window.addEventListener('storage', onStorage)
@@ -34,7 +36,7 @@ export function canonicalAccount(jid: string): string {
   return `${bare.slice(0, at)}@${domain.hostname.replace(/\.$/, '')}`
 }
 function accountKey(jid: string): string {
-  return `fluux:tls-minimum:${encodeURIComponent(canonicalAccount(jid))}`
+  return `${MINIMUM_KEY_PREFIX}${encodeURIComponent(canonicalAccount(jid))}`
 }
 
 export function readStoredConnectionMinimum(jid: string): number | null {

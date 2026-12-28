@@ -133,6 +133,10 @@ PY
   probe owner seed
   probe owner interrupt
   probe owner startup
+  # FLM-2197: logout after switching remembered accounts leaves no sign-in.
+  export FLUUX_PROBE_KEYCHAIN="$HOME/switch.keychain-db"
+  "$LAB/fixture" create "$FLUUX_PROBE_KEYCHAIN" "$HOME/password"
+  probe owner remembered-switch
   # FLM-104 I3: deterministic failures must not decrypt repeatedly or overwrite.
   for invalid in invalid-utf8 invalid-json invalid-version; do
     export FLUUX_PROBE_KEYCHAIN="$HOME/$invalid.keychain-db"

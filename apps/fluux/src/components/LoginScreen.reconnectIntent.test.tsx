@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, waitFor } from '@testing-library/react'
 import { LoginScreen } from './LoginScreen'
 import { markLoggedOut, markConnectActive } from '@/utils/reconnectIntent'
-import { getCredentials } from '@/utils/keychain'
+import { deleteCredentials, getCredentials, markCredentialErasePending } from '@/utils/keychain'
 import { LAUNCH_LINK_WAIT_MS } from '@/utils/deepLinkRouter'
 
 const mockConnect = vi.fn().mockResolvedValue(undefined)
@@ -40,7 +40,8 @@ vi.mock('@/utils/keychain', () => ({
     server: 'wss://example.com/ws',
   }),
   saveCredentials: vi.fn(),
-  deleteCredentials: vi.fn(),
+  deleteCredentials: vi.fn(async () => true),
+  markCredentialErasePending: vi.fn(),
 }))
 vi.mock('@/config/wellKnownServers', () => ({
   getConnectionServerOptions: (jid: string, server: string) => ({
@@ -55,6 +56,9 @@ describe('LoginScreen — keychain auto-connect respects reconnect intent', () =
     localStorage.clear()
     sessionStorage.clear()
     mockConnect.mockClear()
+    vi.mocked(deleteCredentials).mockClear()
+    vi.mocked(markCredentialErasePending).mockClear()
+    vi.mocked(getCredentials).mockClear()
   })
 
   // Positive control: proves the keychain auto-connect path actually fires here,
@@ -65,6 +69,9 @@ describe('LoginScreen — keychain auto-connect respects reconnect intent', () =
     render(<LoginScreen />)
 
     await waitFor(() => expect(mockConnect).toHaveBeenCalled())
+    // FLM-2197: a form opened on an active start erases nothing.
+    expect(deleteCredentials).not.toHaveBeenCalled()
+    expect(markCredentialErasePending).not.toHaveBeenCalled()
   })
 
   // ★ After an explicit logout, the keychain must not silently log the user back
@@ -79,14 +86,48 @@ describe('LoginScreen — keychain auto-connect respects reconnect intent', () =
 
     expect(mockConnect).not.toHaveBeenCalled()
   })
+
+  // FLM-2197: on desktop the reload after logout can end the page before
+  // logout's own keychain erase is done. The form it reopens runs that erase
+  // again, and loads no password it has yet to remove.
+  it.each([
+    ['desktop', 'macos'],
+    ['desktop', 'windows'],
+    ['desktop', 'linux'],
+    ['mobile', 'ios'],
+  ] as const)('erases saved sign-ins and loads none after logout on %s/%s', async (shell, os) => {
+    restorePlatform?.()
+    restorePlatform = setPlatformForTesting({ shell, os })
+    markLoggedOut()
+
+    const { container } = render(<LoginScreen />)
+
+    await waitFor(() => expect(deleteCredentials).toHaveBeenCalledExactlyOnceWith({ purpose: 'logout' }))
+    await new Promise((r) => setTimeout(r, 50))
+    expect(getCredentials).not.toHaveBeenCalled()
+    expect((container.querySelector('#password') as HTMLInputElement).value).toBe('')
+  })
+
+  // Android's logout erase takes its place among its saves before disconnect,
+  // and its app holds no erase for the form to run again.
+  it('runs no erase again when the form opens after logout on Android', async () => {
+    restorePlatform?.()
+    restorePlatform = setPlatformForTesting({ shell: 'mobile', os: 'android' })
+    markLoggedOut()
+
+    const { container } = render(<LoginScreen />)
+
+    await waitFor(() => expect(container.querySelector('#jid')).toBeEnabled())
+    expect(deleteCredentials).not.toHaveBeenCalled()
+  })
 })
 
-// FLM-2167 review: Android's logout opens the form before its erase runs, and
-// the erase can fail; the eye button would show a password loaded meanwhile.
-// The other platforms still load it, as before (their erasure is tracked apart).
+// FLM-2167 review, FLM-2197: logout opens the form before its erase runs, and
+// the erase can fail; the eye button would show a password loaded meanwhile,
+// on Android as on desktop.
 describe.each([
   ['mobile', 'android', ''],
-  ['desktop', 'macos', 'secret'],
+  ['desktop', 'macos', ''],
 ] as const)('LoginScreen — saved password after logout on %s %s', (shell, os, shown) => {
   beforeEach(() => {
     localStorage.clear()

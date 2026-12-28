@@ -790,6 +790,118 @@ platform keys the app's directories by identifier, including the webview's Index
 - `.identity-migrated` in the app data directory records overall completion; a failed transfer leaves it absent
   and only unfinished transfers are retried.
 
+Remembered sign-ins use one layout in `credentials.rs` on macOS, iOS, Windows and Linux: a JSON entry
+under the bare JID and `last_user` naming the latest one. An erase lists the items the credential
+store holds for the app (`SecretStore::names`) and deletes every entry named by a bare JID, so it
+also removes the entry an earlier account left after a switch and entries earlier versions wrote.
+The other secrets beside them, such as OpenPGP passphrases, end-to-end encryption stores and FAST
+and MCP tokens, stay. Linux searches the Secret Service by its `service` attribute and deletes every
+item of the service and account, in any collection and with or without the `target` attribute that
+keyring 1 left out, so a duplicate does not stop the erase. macOS reads the combined item, the fresh
+item and per-item copies, and lists a migration backup, recovery copy or staged restore under the
+account it copies: erasing that account erases its copies, so an erase that left only a copy finds
+it again. iOS lists the accounts of its service's generic passwords. Windows Credential Manager
+offers no listing of one service's items, since `CredEnumerateW` filters only by a target prefix
+and `keyring` targets are `<jid>.<service>`, which it matches only as spelled when saved. There the
+erase deletes the account `last_user` names and the accounts the webview passes in
+(`knownLoginAccounts` in `loginMinimum.ts`: the login prefill, a login another account replaced,
+saved minimums, and per-account local and session data, each as stored and in canonical form, and
+each prefill a sign-in under another name replaced, exactly as typed, which `fluux:replaced-login:`
+keys keep, on Windows alone, until that account's local data is cleared). On such a store, a save that moves
+`last_user` off another account first deletes that account's entry, under the spelling `last_user`
+held, so a switch leaves no entry that only the replaced pointer named. It keeps that entry when
+Credential Manager reaches it under the new name too (`SecretStore::same_item`: reading each name
+finds the same stored target), since the write then replaces it in place; Credential Manager matches
+names under a case table of its own, which the app does not reproduce, and a failed lookup fails the
+save and keeps the entry. A Windows delete removes each entry a name reaches under the target it was
+stored with, until the name reaches none, since a delete under another spelling left an entry both
+spellings still read; an entry that stays fails the erase. A Windows save likewise writes into the entry its name reads,
+under the target it was stored with, since a write under another spelling could add a second entry
+while reads kept answering the first. A store that lists its items (`SecretStore::lists_items`) saves to its own slots without
+listing them. A
+sign-in of an account no local data names exactly, such as one an earlier version saved before a
+clear-data logout, stays. A store whose listing fails still erases the account `last_user`
+names and reports the failure. An erase tries each account even after one fails, and keeps
+`last_user` only while the entry it names survives; the next erase finds a failed account again. An
+unreadable `last_user`, such as duplicate Linux items that `keyring` refuses as ambiguous, stops no
+erase where the store's listing names it, and so every entry it could name: it goes, and the latest
+sign-in saved after the erase was asked for names itself again. On Windows, which lists nothing, an
+unreadable `last_user` may hold the only exact name of an entry, so a save writes nothing and an
+erase keeps it and fails, to try again. macOS reads `last_user` only from its current layout, but
+lists one an earlier release kept in its own item, or a copy of it: an erase deletes that one too.
+
+`credentials::COORDINATOR` orders the saves and erases of a sign-in that a page asks for. It keeps
+them in memory for as long as the app runs, and nothing across a restart. Messages in flight can
+reach the app in any order, and Tauri starts an async command's body on a task of its own, so the
+arrival order says nothing: every save and erase record carries the page's id, drawn at random when
+the page loads, and its place among that page's requests (`page` and `seq`), in the order its
+callers asked. It also names the pages its window loaded before it (`earlier`, a list the webview
+keeps in `sessionStorage` and adds a page to before that page's first request): a request from one
+of them that first reaches the app after it is older than anything the later page asked, so a save
+writes nothing and an erase record records nothing and fails, since that later page may have saved
+a sign-in since. An erase is recorded (`record_credential_erase`, which touches no store before it
+answers) with its mode (explicit for a full wipe) and the accounts the webview remembers, and the
+app starts it at once on the blocking pool, since a `delete_credentials` from the same page can
+arrive first and find nothing; `delete_credentials` runs it too. A save its page asked for before
+an erase it recorded writes nothing (it answers false), whenever it reaches the app, and a record
+that arrives twice, or after a later one from its page, records nothing. A save and an erase take
+turns on the store, so an erase recorded while a save writes runs after the write and removes it. A
+save first runs an erase recorded before it, and fails while that erase fails. That failure starts
+with `earlier-erase-pending:`, and the sign-in form then says that a password saved earlier could
+not be removed yet and how to try again, rather than that the keychain is locked. Each run reaches
+the store, so one that failed for a reason that passes, such as a Secret Service not yet running,
+succeeds on the next. On macOS the user's refusal to delete an item an earlier release left, told
+by its status code, is shared for the launch as a refused read is, so one logout's several runs ask
+once; an explicit (clear-data) erase asks again. The erase stays recorded until a run succeeds, and
+the next save, read of the saved sign-in or erase tries again. A reload of the page keeps it, since
+the app holds it; a restart of the app drops it, and the person logs out again or signs in with
+Remember me unticked. A run with nothing recorded asks nothing of the store, so it shows no macOS
+authorization dialog; an erase recorded while one runs stays for its own run. Reading the saved
+sign-in (`get_credentials`) runs a recorded erase first, so a password a logout meant to remove is
+not loaded while the app runs.
+
+In the webview, an explicit erase (logout, or a sign-in with Remember me unticked) is recorded with
+`markCredentialErasePending` before it runs, with `force` for a clear-data logout or a full wipe;
+recording clears the autofill flag, and a save asked for before it never sets that flag again.
+Logout records its erase before it disconnects, because on desktop the reload that follows can end
+the page before logout's own erase is done. Until it has called disconnect it holds the sign-in form
+(`logoutPreparation`), whatever it does with local data, on every keychain but Android's: a terminal
+socket error would otherwise open the form first, whose desktop reload ends the page before the
+erase is recorded. The sign-in form that logout opens runs the erase
+again, which asks nothing of the store when none is left, and loads no saved password. An earlier
+version can leave a password with no webview flag, so an explicit erase reaches the store even when
+the webview knows of no save. The `--clear-storage` full wipe records an erase of its own, later
+than every save before it, while local data still names the accounts. Recording waits, within the
+keychain deadline, for the app's answer, and the action's own erase, not one the sign-in form starts
+meanwhile, takes that wait off its deadline, so the two hold a logout no longer than the erase alone
+did. The deadline is measured on `performance.now()`, which a correction of the date does not move.
+Without the app's answer in time the action goes on, and its erase asks nothing of the app, which
+may have no record to run; an answer that comes later still counts. The window marks in
+`sessionStorage` that the app answered it recorded the latest erase (`xmpp-credential-erase-settled`):
+a page removes the mark before it sends a record, which a full `sessionStorage` still allows, and
+writes it back on the answer. The desktop reload after logout keeps the mark and a restart drops it,
+so a reloaded page without it reports its erases not done and saves no password until it records
+an erase of its own. A page that cannot add itself to the window's page list sends no save or erase
+record, since no later page could name it: its save fails, and its erase sends nothing and reports
+that it is not done; its next save or erase tries again. A full `sessionStorage` can refuse the
+writes this needs, as when the first page of a launch first adds itself at logout, so the sign-in
+form's desktop reload also carries an erase the app has not answered in the history entry's state
+(`keepEraseOutcomeAcrossReload`), without its accounts: the page the reload loads takes it out,
+reports the erase not done, saves no password until it records an erase of its own, and marks the
+window again where `sessionStorage` takes writes. A save asked for after an erase waits,
+within the keychain deadline, for the app to answer that it recorded that erase, since a record
+reaching the app after the save would erase it, and fails with `earlier-erase-pending:` when the
+app rejected the record or did not answer. `deleteCredentials` answers whether the latest erase the
+window asked for is done. When it is not, the person is told a
+saved password may remain and how to try again: by the sign-in form that logout opens, and in the
+chat view's toasts after a sign-in with Remember me unticked. The Remember me message for a save
+refused this way shows whole, and tells the person to log out, quit and reopen the app, then sign
+in with Remember me unticked, which asks for the erase again in a new launch, before using Remember
+me again: macOS keeps a refused authorization until the app quits, and the quit drops the erase the
+app still owed, so a Remember me save after it would not ask again. Unticking Remember me erases
+saved sign-ins even when the form did not load them, such as when a link chose the account, and the
+sign-in waits for that erase.
+
 The keychain service name stays `com.processone.fluux`. On macOS, `macos_secrets.rs` packs
 remembered credentials, `last_user`, OpenPGP passphrases (including inactive accounts), and the MCP token
 into one versioned `secrets-v1` item. Startup, credential commands, OpenPGP and MCP share its
@@ -815,14 +927,15 @@ from a backup or replace the key; fresh sign-in does not recover encrypted histo
 prompts for a refused current bundle.
 
 Normal reads and keep-data logout do not clear denials. Explicit full wipe (`force: true`, including
-`--clear-storage`) can retry a refused combined item once; OpenPGP Settings retry can reread its
+`--clear-storage`) can retry a refused combined item once, in its erase's next run; a later run, such
+as the next read of the saved sign-in, keeps the refusal. OpenPGP Settings retry can reread its
 held current-bundle refusal once per press. A second denial remains cached.
 Deterministic decode/version failures are never cleared by that retry.
 
 Retained originals are a compatibility snapshot, not a synchronization mechanism. Ordinary startup
 never imports later changes made by 0.18.0. New-version saves and token resets update the combined
-item only. Explicit logout removes the matching JID and `last_user` from the combined item, the old
-layout, and their migration backups; OpenPGP forget does the same for its passphrase, including
+item only. Explicit logout removes every remembered JID and `last_user` from the combined item, the
+old layout and their migration backups; OpenPGP forget does the same for its passphrase, including
 account-scoped recovery copies already inside the bundle.
 Forget runs its locks, disk work and keychain
 authorization on the blocking pool, so the command does not freeze the window. Each account's unlock,
@@ -830,9 +943,9 @@ backup import, subkey rotation and forget take turns, in request order: an unloc
 forget's deadline passes waits until forget ends, so a replacement key is never saved under the
 passphrase forget is deleting. Unrelated accounts remain intact. Current bundled secrets are erased before attempting old-item cleanup, so an old-item authorization failure cannot
 leave the current password/passphrase in the bundle. Cleanup errors reach the caller and Rust log,
-and the matching old item plus its backups are all attempted. macOS continues to clear `last_user`
-when credential erasure succeeded but old-copy cleanup failed, then reports the cleanup error; iOS
-retains its existing stop-on-failure ordering. Startup does not schedule duplicate cleanup.
+and the matching old item plus its backups are all attempted. macOS clears `last_user` when
+credential erasure succeeded but old-copy cleanup failed, then reports the cleanup error. Startup
+does not schedule duplicate cleanup.
 
 A light scratch-keychain probe showed prompt-free deletion for the owner and an already-trusted Dev
 identity. An untrusted Dev identity was refused with `-25244` while dialogs were disabled. Therefore,
@@ -841,7 +954,8 @@ refused old copies can remain. Explicit logout/forget permit prompts to erase ev
 On untrusted identities, logout may ask once
 per old item, including backups. Only explicit macOS keep-data logout allows two minutes for
 credential authorization, without a competing shorter deadline. Login with Remember me unchecked,
-full wipes, `--clear-storage`, and other platforms retain their previous 2.5-second bounded wait.
+full wipes, `--clear-storage`, and other platforms retain their previous 2.5-second bounded wait,
+which covers both recording the erase and running it.
 The session is cleared before waiting, so the UI can leave ChatLayout. Only macOS OpenPGP forget uses
 the two-minute key-material deadline; forget on other platforms retains its routine deadline.
 Actual authorization dialogs have not been exercised.

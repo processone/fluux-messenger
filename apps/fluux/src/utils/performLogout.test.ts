@@ -8,7 +8,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { chatStore, roomStore, hasFastToken, ROOM_READ_MARKERS_STORAGE_KEY } from '@fluux/sdk'
 import roomFixture from '../../../../packages/fluux-sdk/src/core/modules/fixtures/roomReadMarkers.json'
 import { PartialLogoutCleanupError, performLogout } from './performLogout'
-import { deleteCredentials } from '@/utils/keychain'
+import { deleteCredentials, markCredentialErasePending } from '@/utils/keychain'
 import { setPlatformForTesting } from '@/platform'
 import { AndroidPushInvalidationError, endAndroidPushAccount } from '@/platform/android/push'
 import { getReconnectIntent, logoutPreparation, markConnectActive } from './reconnectIntent'
@@ -36,7 +36,11 @@ vi.mock('@/platform/android/push', async (importOriginal) => ({
 }))
 vi.mock('@/utils/keychain', () => ({
   deleteCredentials: vi.fn().mockResolvedValue(undefined),
+  markCredentialErasePending: vi.fn().mockResolvedValue(undefined),
 }))
+// The native bridge the real keychain module calls, for tests that use it.
+const nativeInvoke = vi.hoisted(() => vi.fn())
+vi.mock('@tauri-apps/api/core', () => ({ invoke: (...args: unknown[]) => nativeInvoke(...args) }))
 
 const JID = 'user@example.com'
 const SERVER = 'example.com'
@@ -95,6 +99,7 @@ describe('performLogout', () => {
     localStorage.clear()
     sessionStorage.clear()
     mockReset.mockClear()
+    vi.mocked(markCredentialErasePending).mockClear()
     connection.status = 'online'
     previewCleanup.purge.mockReset().mockResolvedValue(undefined)
   })
@@ -243,7 +248,21 @@ describe('performLogout', () => {
     }
   })
 
-  it('keeps terminal login gated through delayed notification cleanup and synchronous disconnect', async () => {
+  // FLM-2207 review: on a desktop keychain a keep-data logout holds the
+  // login form too, since the reload it makes would end the page before the
+  // logout hands its erase to the app.
+  it.each([
+    ['web', undefined, true],
+    ['desktop', 'linux', false],
+  ] as const)('keeps terminal login gated through delayed notification cleanup and synchronous disconnect on %s/%s (clear local data: %s)', async (shell, os, shouldCleanLocalData) => {
+    const restore = setPlatformForTesting({ shell, os })
+    const keychain = await vi.importActual<typeof import('@/utils/keychain')>('@/utils/keychain')
+    keychain.resetKeychainLaunchStateForTesting()
+    vi.mocked(markCredentialErasePending).mockImplementationOnce(keychain.markCredentialErasePending)
+    let guardedAtRecord: boolean | undefined
+    nativeInvoke.mockImplementation(async (command: string) => {
+      if (command === 'record_credential_erase') guardedAtRecord = logoutPreparation.getState()
+    })
     expect(await messageCache.saveMessages('chat', [reviewMessage])).toBe(true)
     let entered!: () => void
     const notificationCleanup = new Promise<void>(resolve => { entered = resolve })
@@ -263,19 +282,50 @@ describe('performLogout', () => {
       enteredDisconnect()
       return transportSettled
     })
-    const logout = performLogout({ jid: JID, shouldCleanLocalData: true, disconnect })
-    await notificationCleanup
-    const guardedDuringNotifications = logoutPreparation.getState()
-    const disconnectStarted = disconnect.mock.calls.length
-    release()
-    await disconnectStartedSignal
-    const guardedAfterDisconnect = logoutPreparation.getState()
-    releaseTransport()
-    await logout
-    expect(disconnectStarted).toBe(0)
-    expect(guardedDuringNotifications).toBe(true)
-    expect(guardedAtDisconnect).toBe(true)
-    expect(guardedAfterDisconnect).toBe(false)
+    try {
+      const logout = performLogout({ jid: JID, shouldCleanLocalData, disconnect })
+      await notificationCleanup
+      const guardedDuringNotifications = logoutPreparation.getState()
+      const disconnectStarted = disconnect.mock.calls.length
+      release()
+      await disconnectStartedSignal
+      const guardedAfterDisconnect = logoutPreparation.getState()
+      releaseTransport()
+      await logout
+      expect(disconnectStarted).toBe(0)
+      expect(guardedDuringNotifications).toBe(true)
+      expect(guardedAtRecord).toBe(shell === 'web' ? undefined : true)
+      expect(guardedAtDisconnect).toBe(true)
+      expect(guardedAfterDisconnect).toBe(false)
+    } finally { restore(); nativeInvoke.mockReset() }
+  })
+
+  // FLM-2207 review: when the app refuses the erase record, keep-data logout
+  // still releases the login form, whose erase then answers that a password
+  // may remain, which it shows as a warning. keychain.test.ts owns the same
+  // answer after the desktop reload.
+  it('releases the login form and leaves a warning when the app refuses the erase record', async () => {
+    const restore = setPlatformForTesting({ shell: 'desktop', os: 'linux' })
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      const keychain = await vi.importActual<typeof import('@/utils/keychain')>('@/utils/keychain')
+      keychain.resetKeychainLaunchStateForTesting()
+      vi.mocked(markCredentialErasePending).mockImplementationOnce(keychain.markCredentialErasePending)
+      nativeInvoke.mockImplementation(async (command: string) => {
+        if (command === 'record_credential_erase') throw new Error('The app could not keep the erase record')
+      })
+      let guardedAtDisconnect: boolean | undefined
+      const disconnect = vi.fn(async () => {
+        connection.status = 'error'
+        guardedAtDisconnect = logoutPreparation.getState()
+      })
+
+      await performLogout({ jid: JID, shouldCleanLocalData: false, disconnect })
+
+      expect(guardedAtDisconnect).toBe(true)
+      expect(logoutPreparation.getState()).toBe(false)
+      await expect(keychain.deleteCredentials({ purpose: 'logout' })).resolves.toBe(false)
+    } finally { restore(); error.mockRestore(); nativeInvoke.mockReset() }
   })
 
   it('keeps terminal-login preparation pending while a populated cache wipe can still abort', async () => {
@@ -331,6 +381,7 @@ describe('performLogout', () => {
     try {
       await expect(performLogout({ jid: JID, shouldCleanLocalData: true, disconnect })).rejects.toMatchObject({ name: 'AbortError' })
       expect(disconnect).not.toHaveBeenCalled()
+      expect(markCredentialErasePending).not.toHaveBeenCalled()
       expect(previewCleanup.purge).not.toHaveBeenCalled()
       expect(getReconnectIntent()).toBe('active')
       expect(await messageCache.getTotalMessageCount('chat')).toBe(1)
@@ -392,6 +443,80 @@ describe('performLogout', () => {
     expect(getReconnectIntent()).toBe('logged-out')
     expect(mockReset).toHaveBeenCalled()
   })
+  // FLM-2197 review: on desktop the login form's reload can end this page
+  // before its keychain erase. Disconnect, which opens the login form, waits
+  // until the app answers the erase record, which starts the erase in the
+  // app itself.
+  it.each([
+    ['desktop', 'linux', false],
+    ['mobile', 'ios', true],
+  ] as const)('waits for the app to keep the erase record before disconnect on %s/%s (clear local data: %s)', async (shell, os, shouldCleanLocalData) => {
+    const restore = setPlatformForTesting({ shell, os })
+    try {
+      const keychain = await vi.importActual<typeof import('@/utils/keychain')>('@/utils/keychain')
+      vi.mocked(markCredentialErasePending).mockImplementationOnce(keychain.markCredentialErasePending)
+      let kept!: () => void
+      nativeInvoke.mockImplementation((command: string) => command === 'record_credential_erase'
+        ? new Promise<void>(resolve => { kept = resolve })
+        : Promise.resolve())
+      const disconnect = vi.fn().mockResolvedValue(undefined)
+
+      const logout = performLogout({ disconnect, jid: JID, shouldCleanLocalData })
+      await vi.waitFor(() => expect(nativeInvoke).toHaveBeenCalledWith('record_credential_erase', expect.objectContaining({ explicit: shouldCleanLocalData })))
+      await new Promise(resolve => setTimeout(resolve, 0))
+      expect(disconnect).not.toHaveBeenCalled()
+      kept()
+      await logout
+      expect(disconnect).toHaveBeenCalledOnce()
+    } finally { restore(); nativeInvoke.mockReset() }
+  })
+
+  // FLM-2197 review: the app's answer to the erase record may never come.
+  // Logout still disconnects within the keychain deadline.
+  it('disconnects within the keychain deadline when the app never answers the erase record', async () => {
+    const restore = setPlatformForTesting({ shell: 'mobile', os: 'ios' })
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      const keychain = await vi.importActual<typeof import('@/utils/keychain')>('@/utils/keychain')
+      keychain.resetKeychainLaunchStateForTesting()
+      vi.mocked(markCredentialErasePending).mockImplementationOnce(keychain.markCredentialErasePending)
+      nativeInvoke.mockImplementation((command: string) => command === 'record_credential_erase'
+        ? new Promise<never>(() => {})
+        : Promise.resolve())
+      const disconnect = vi.fn().mockResolvedValue(undefined)
+
+      const logout = performLogout({ disconnect, jid: JID, shouldCleanLocalData: false })
+      await vi.advanceTimersByTimeAsync(2499)
+      expect(disconnect).not.toHaveBeenCalled()
+      await vi.advanceTimersByTimeAsync(1)
+
+      expect(disconnect).toHaveBeenCalledOnce()
+      await logout
+      expect(nativeInvoke).toHaveBeenCalledWith('record_credential_erase', expect.objectContaining({ explicit: false, seq: 1 }))
+    } finally { vi.useRealTimers(); restore(); nativeInvoke.mockReset() }
+  })
+
+  // FLM-2197 review: disconnect opens the login form, whose own erase can
+  // run before the logout's (on iPhone). The logout's erase, not the form's,
+  // takes off its deadline the time the logout's record took.
+  it.each([
+    ['mobile', 'ios', false, {}],
+    ['desktop', 'macos', false, { purpose: 'logout' }],
+    ['desktop', 'linux', true, {}],
+  ] as const)('gives the time its record took to the logout\'s own erase on %s/%s (clear local data: %s)', async (shell, os, shouldCleanLocalData, options) => {
+    const restore = setPlatformForTesting({ shell, os })
+    try {
+      const recorded = { kept: true, waitedMs: 2000 }
+      vi.mocked(markCredentialErasePending).mockResolvedValueOnce(recorded)
+      vi.mocked(deleteCredentials).mockClear()
+      const disconnect = vi.fn(async () => { void deleteCredentials() })
+
+      await performLogout({ disconnect, jid: JID, shouldCleanLocalData })
+
+      expect(vi.mocked(deleteCredentials).mock.calls).toEqual([[], [expect.objectContaining({ ...options, recorded })]])
+    } finally { restore() }
+  })
+
   // FLM-79 S2: do not abandon the longer keychain authorization window.
   it('lets credential authorization finish after the session has left ChatLayout', async () => {
     const restore = setPlatformForTesting({ shell: 'desktop', os: 'macos' })
@@ -399,7 +524,7 @@ describe('performLogout', () => {
     try {
       saveSession(JID, 'secret', SERVER)
       let answer!: () => void
-      vi.mocked(deleteCredentials).mockImplementationOnce(() => new Promise<void>(resolve => { answer = resolve }))
+      vi.mocked(deleteCredentials).mockImplementationOnce(() => new Promise<boolean>(resolve => { answer = () => resolve(true) }))
       let completed = false
       const logout = performLogout({ disconnect: vi.fn().mockResolvedValue(undefined), jid: JID, shouldCleanLocalData: false })
         .then(() => { completed = true })
@@ -452,7 +577,7 @@ describe('performLogout', () => {
     const restore = setPlatformForTesting({ shell: 'desktop', os: 'windows' })
     vi.useFakeTimers()
     try {
-      vi.mocked(deleteCredentials).mockImplementationOnce(() => new Promise<void>(() => {}))
+      vi.mocked(deleteCredentials).mockImplementationOnce(() => new Promise<boolean>(() => {}))
       const logout = performLogout({ disconnect: vi.fn().mockResolvedValue(undefined), jid: JID, shouldCleanLocalData: false })
       await vi.advanceTimersByTimeAsync(2500)
       await logout

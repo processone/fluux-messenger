@@ -169,7 +169,31 @@ systems without a working keychain use a local file fallback with an in-app
 warning. Web OpenPGP keys use IndexedDB. These local
 stores are not uploaded to ProcessOne's push service.
 
-Logout offers a choice to retain or clear local data. Clearing account data
+Logout offers a choice to retain or clear local data. Either way, logout erases
+every remembered password from the system credential store, including those
+earlier versions saved, as does signing in with Remember me unticked. Windows
+cannot list one app's saved passwords, so there Fluux erases those of the
+accounts this device remembers using, and erases an account's password when
+you sign in to another account with Remember me; a password an earlier version
+saved for an account Fluux no longer remembers can remain. The window hands
+each erase to the native part of Fluux, which keeps it. If the store refuses a
+kept erase or does not answer in time, Fluux stops filling in the saved
+password and asks the store again before it next saves or reads a saved
+password, when the sign-in form opens after logout, or at the next logout;
+until then it saves no new password, and says so when you sign in with
+Remember me. Fluux keeps an erase it still owes only while it runs: if it quits
+before the erase succeeds, a saved password can remain until you log out again
+or sign in with Remember me unticked. An erase the native part did not take,
+because it refused it or did not answer in time, or because the window could
+not keep track of it, is not asked for again on a later read, save or reload:
+a saved password can remain until you log out again or sign in with Remember
+me unticked, and a window that cannot keep track of its erases saves no
+password until it can. On macOS, if you refuse the system's request to remove a password an
+earlier version saved, Fluux asks again only after it restarts or when you
+clear local data. When Fluux could not make sure a saved password was removed,
+the sign-in form, or the chat view after you sign in with Remember me unticked,
+says a saved password may remain and how to try again; the store can refuse
+again. Clearing account data
 does not erase every shared avatar/media cache or OpenPGP key; key deletion has
 its own encryption-settings controls. Copies on servers or recipients' devices
 are outside local cleanup.

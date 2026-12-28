@@ -21,7 +21,8 @@ vi.mock('@/utils/keychain', () => ({
     jid: 'alex@xmpp.fixture.test', password: 'fixture-password', server: 'tls://127.0.0.1:5223',
   }),
   saveCredentials: vi.fn(),
-  deleteCredentials: vi.fn(),
+  deleteCredentials: vi.fn(async () => true),
+  markCredentialErasePending: vi.fn(),
 }))
 vi.mock('@/stores/encryptionSettingsStore', () => ({ isOpenpgpEnabled: () => false }))
 

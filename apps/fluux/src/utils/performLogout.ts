@@ -1,6 +1,6 @@
 import { prepareSearchLogout, chatStore, roomStore, connectionStore, getBareJid, getStorageScopeJid } from '@fluux/sdk'
 import { clearSession } from '@/utils/sessionStorage'
-import { deleteCredentials } from '@/utils/keychain'
+import { deleteCredentials, markCredentialErasePending, type CredentialErase } from '@/utils/keychain'
 import { clearLocalData, clearAutoReconnectCredentials } from '@/utils/clearLocalData'
 import { endPushSession, type PushRegistrar } from '@/hooks/useNativePush'
 import { captureLogoutIntent, logoutPreparation, markConnectActive, markLoggedOut } from '@/utils/reconnectIntent'
@@ -55,10 +55,15 @@ export async function performLogout({ disconnect, push, jid, shouldCleanLocalDat
   // Navigation links still waiting for this account must not replay for the next one.
   clearQueuedDeepLinks()
   let disconnecting: Promise<void>
-  let forgetting: Promise<void> | undefined
+  let erase: CredentialErase | undefined
+  let forgetting: Promise<boolean> | undefined
   const host = platform()
   const androidPush = host.hasAndroidPushBridge
-  if (shouldCleanLocalData) logoutPreparation.setState(true, true)
+  const androidStore = host.shell === 'mobile' && host.os === 'android'
+  // A terminal drop before disconnect opens the login form, whose reload on
+  // desktop would end this page before it hands its keychain erase to the app.
+  const holdLogin = shouldCleanLocalData || (host.nativeKeychain && !androidStore)
+  if (holdLogin) logoutPreparation.setState(true, true)
   try {
     // Android can refuse logout if native revocation cannot be confirmed.
     // Resolve that refusal before committing an irreversible local wipe.
@@ -94,13 +99,20 @@ export async function performLogout({ disconnect, push, jid, shouldCleanLocalDat
     // sign-in form: a sign-in made there saves after this erase in the store's
     // queue, so it can neither cancel this erase nor be removed by it. Waited
     // for below only while this logout is still current.
-    if (host.shell === 'mobile' && host.os === 'android') forgetting = deleteCredentials()
-
+    if (androidStore) {
+      forgetting = deleteCredentials()
+    } else {
+      // Disconnect opens the login form, whose reload on desktop can end this
+      // page before the keychain erase below; the app starts the erase
+      // recorded here itself, and the form runs it again if it failed.
+      erase = await markCredentialErasePending({ force: shouldCleanLocalData })
+      if (!logoutStillCurrent()) return
+    }
     // Disconnect removes the local FAST token synchronously. An automatic
     // reload must wait for that handoff, but not for the server round-trip.
     disconnecting = disconnect({ invalidateFastToken: true })
   } finally {
-    if (shouldCleanLocalData) logoutPreparation.setState(false, true)
+    if (holdLogin) logoutPreparation.setState(false, true)
   }
 
   const disconnectSettled = await Promise.race([
@@ -125,7 +137,9 @@ export async function performLogout({ disconnect, push, jid, shouldCleanLocalDat
   clearSession()
 
   if (shouldCleanLocalData) {
-    await clearLocalData({ accountJid: jid, searchPurgePrepared: true, logoutStillCurrent, credentialsErase: forgetting }).catch(() => {})
+    await clearLocalData({
+      accountJid: jid, searchPurgePrepared: true, logoutStillCurrent, credentialErase: erase, credentialsErase: forgetting,
+    }).catch(() => {})
     return
   }
 
@@ -138,14 +152,14 @@ export async function performLogout({ disconnect, push, jid, shouldCleanLocalDat
 
   if (host.shell === 'desktop' && host.os === 'macos') {
     // Only explicit macOS logout uses the longer authorization deadline.
-    await deleteCredentials({ purpose: 'logout' }).catch(() => {})
+    await deleteCredentials({ purpose: 'logout', recorded: erase }).catch(() => {})
   } else if (forgetting) {
     // Android bounds its own wait for the erase it started above.
     await forgetting
   } else {
     // Preserve the previous outer bound on other platforms, including import/IPC stalls.
     const settled = await Promise.race([
-      deleteCredentials().then(() => 'done' as const).catch(() => 'error' as const),
+      deleteCredentials({ recorded: erase }).then(() => 'done' as const).catch(() => 'error' as const),
       new Promise<'timeout'>(resolve => { setTimeout(() => resolve('timeout'), LOGOUT_KEYCHAIN_TIMEOUT_MS) }),
     ])
     if (settled === 'timeout') console.warn(`[Fluux] Logout: keychain cleanup timed out after ${LOGOUT_KEYCHAIN_TIMEOUT_MS}ms`)

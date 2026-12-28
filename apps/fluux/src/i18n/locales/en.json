@@ -66,6 +66,8 @@
         "staySignedIn": "(stay signed in)",
         "credentialsLoaded": "Credentials loaded from Keychain",
         "keychainSaveFailed": "Your password was not saved because the system keychain is locked or unavailable.",
+        "keychainEarlierErasePending": "Your password was not saved because a password saved earlier could not be removed yet. To try again, log out, quit and reopen Fluux, then sign in with Remember me unticked and allow access if your system asks. After that, Remember me works again.",
+        "keychainEraseNotKept": "Fluux could not make sure your saved password was removed, so it may still be on this device. To try again, log out, or sign in with Remember me unticked.",
         "savedPasswordNotErased": "Your saved password could not be removed from this phone. Fluux will not use it, and tries again the next time you log out or sign in without Remember me. As a last resort, clearing Fluux's storage in Android settings removes the password, but also deletes all of Fluux's data on this phone, including messages you chose to keep.",
         "connecting": "Connecting...",
         "connect": "Connect",

@@ -4,6 +4,11 @@ import { ignoreStore } from '@fluux/sdk/stores'
 import { clearAutoReconnectCredentials, clearLocalData } from './clearLocalData'
 import { readConnectionMinimum, saveConnectionMinimum } from './connectionMinimum'
 import { LAST_LOGIN_JID, loginMinimum, retainPreviousLoginMinimum } from './loginMinimum'
+import { setPlatformForTesting } from '@/platform'
+import { markCredentialErasePending, resetKeychainLaunchStateForTesting, saveCredentials } from '@/utils/keychain'
+
+const mockInvoke = vi.hoisted(() => vi.fn())
+vi.mock('@tauri-apps/api/core', () => ({ invoke: mockInvoke }))
 
 // Exercise real store reset ordering rather than the test setup's connection facade.
 vi.unmock('@fluux/sdk')
@@ -95,6 +100,53 @@ it('forgets only the affected history on account cleanup and all history on a fu
   await clearLocalData({ allAccounts: true })
   expect(loginMinimum(second)).toBeNull()
   expect(readConnectionMinimum(third)).toBe(2)
+})
+
+// FLM-2197: Windows lists no items of this app alone, so a full wipe erases
+// the sign-ins of the accounts the device remembered before the wipe removed
+// the local data naming them.
+it('erases the saved sign-ins of the accounts a full wipe forgets', async () => {
+  localStorage.clear()
+  const restorePlatform = setPlatformForTesting({ shell: 'desktop', os: 'windows' })
+  mockInvoke.mockResolvedValue(undefined)
+  localStorage.setItem(LAST_LOGIN_JID, 'alex@xmpp.fixture.test')
+  retainPreviousLoginMinimum('bea@xmpp.fixture.test')
+  localStorage.setItem(LAST_LOGIN_JID, 'bea@xmpp.fixture.test')
+  try {
+    await clearLocalData({ allAccounts: true })
+  } finally { restorePlatform() }
+
+  expect(localStorage.getItem(LAST_LOGIN_JID)).toBeNull()
+  expect(loginMinimum('alex@xmpp.fixture.test')).toBeNull()
+  const commands = mockInvoke.mock.calls.map(([command]) => command)
+  expect(commands.indexOf('record_credential_erase')).toBeLessThan(commands.indexOf('delete_credentials'))
+  const [[, args]] = mockInvoke.mock.calls.filter(([command]) => command === 'record_credential_erase')
+  expect([...args.accounts].sort()).toEqual(['alex@xmpp.fixture.test', 'bea@xmpp.fixture.test'])
+})
+
+// FLM-2197: the --clear-storage wipe is an erase of its own. An earlier
+// logout's erase still pending must not spare a password saved after it.
+it('erases a password saved after a logout whose erase is still pending', async () => {
+  localStorage.clear()
+  resetKeychainLaunchStateForTesting()
+  mockInvoke.mockReset()
+  const restorePlatform = setPlatformForTesting({ shell: 'desktop', os: 'windows' })
+  mockInvoke.mockResolvedValue(true)
+  try {
+    await markCredentialErasePending()
+    await saveCredentials('bea@xmpp.fixture.test', 'fixture-password', null)
+    await clearLocalData({ allAccounts: true })
+  } finally { restorePlatform() }
+
+  const credentialCalls = mockInvoke.mock.calls
+    .filter(([command]) => command.includes('credential'))
+    .map(([command, args]) => [command, args?.explicit ?? args?.jid ?? null])
+  expect(credentialCalls).toEqual([
+    ['record_credential_erase', false],
+    ['save_credentials', 'bea@xmpp.fixture.test'],
+    ['record_credential_erase', true],
+    ['delete_credentials', null],
+  ])
 })
 
 // Source: account erasure must keep working if room-consent coordination is unavailable.

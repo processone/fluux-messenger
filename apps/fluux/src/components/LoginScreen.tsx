@@ -3,7 +3,7 @@ import { withdrawCertificateReview } from '@/utils/certificateTrust'
 import { LoginMinimumConnectionLevel } from './MinimumConnectionLevel'
 import { acceptSavedMinimum, commitConnectionMinimum, holdForMinimumSaves, MINIMUM_STORAGE_ERROR, MINIMUM_STORAGE_UNAVAILABLE, subscribeConnectionMinimum } from '@/utils/connectionMinimum'
 import { availableMinimumLevels, nativeLevelDiscoveryUnconfirmed, useAvailableMinimumLevels, useNativeLevelDiscoveryUnconfirmed, useNativeLevelsPending } from '@/utils/nativeMinimumLevels'
-import { LAST_LOGIN_JID as STORAGE_KEY_JID, loginMinimum, retainPreviousLoginMinimum } from '@/utils/loginMinimum'
+import { LAST_LOGIN_JID as STORAGE_KEY_JID, loginMinimum, retainPreviousLoginMinimum, retainReplacedLogin } from '@/utils/loginMinimum'
 import { prepareNativePushAccount } from '@/hooks/useNativePush'
 import { reportStartupShell, isStartupRecoveryDisconnect } from '@/utils/startupRecovery'
 import { useState, useEffect, useRef, useCallback, useSyncExternalStore } from 'react'
@@ -16,7 +16,10 @@ import { Loader2, KeyRound, Eye, EyeOff, Wrench, AlertTriangle } from 'lucide-re
 import { saveSession } from '@/utils/sessionStorage'
 import { onSignInAccepted } from '@/utils/signInAccepted'
 import { getResource } from '@/utils/xmppResource'
-import { hasSavedCredentials, getCredentials, saveCredentials, deleteCredentials, type StoredCredentials } from '@/utils/keychain'
+import {
+  hasSavedCredentials, getCredentials, saveCredentials, deleteCredentials, markCredentialErasePending, isEarlierErasePending,
+  keepEraseOutcomeAcrossReload, type StoredCredentials,
+} from '@/utils/keychain'
 import { savedPasswordKept } from '@/utils/savedPasswordNotice'
 import { platform } from '@/platform'
 import { getConnectionServerOptions } from '@/config/wellKnownServers'
@@ -101,6 +104,8 @@ export function LoginScreen({ claimConnection }: LoginScreenProps) {
 
     // Clear the flag before reload to prevent infinite reload loop.
     sessionStorage.removeItem('__wry_was_online')
+    // The logout erase the form reports on below may have no answer yet.
+    keepEraseOutcomeAcrossReload()
     console.log('[Fluux] Reloading webview to restore native event delivery after disconnect')
     window.location.reload()
   }, [])
@@ -132,6 +137,9 @@ export function LoginScreen({ claimConnection }: LoginScreenProps) {
   const [showServerField, setShowServerField] = useState(false)
   const passwordInputRef = useRef<HTMLInputElement>(null)
   const [loadedFromKeychain, setLoadedFromKeychain] = useState(false)
+  // The erase of the saved sign-in that the logout opening this form asked
+  // for is not done (see deleteCredentials).
+  const [eraseNotKept, setEraseNotKept] = useState(false)
   const passwordKept = useSyncExternalStore(savedPasswordKept.subscribe, savedPasswordKept.getState)
   // Android: the saved sign-in whose password fills the field, until the
   // person types their own. Another account or server must not be sent it.
@@ -189,6 +197,16 @@ export function LoginScreen({ claimConnection }: LoginScreenProps) {
       }
       const usesKeychain = platform().nativeKeychain
       setUsesKeychain(usesKeychain)
+      // Logout opens this form before its keychain erase runs, and on desktop
+      // the reload above can end the page before that erase is done. This
+      // runs the erase the app still holds, and asks nothing of the keychain
+      // when none is left. Android's logout erase takes its place among its
+      // saves before disconnect, and the app holds none to run again.
+      if (usesKeychain && !usesAndroidSavedSignIn() && getReconnectIntent() === 'logged-out') {
+        void deleteCredentials({ purpose: 'logout' }).then((erased) => {
+          if (!erased) setEraseNotKept(true)
+        })
+      }
 
       // Load remember me preference
       const savedRemember = localStorage.getItem(STORAGE_KEY_REMEMBER)
@@ -223,13 +241,14 @@ export function LoginScreen({ claimConnection }: LoginScreenProps) {
 
       // Try to load credentials from keychain (Tauri only)
       // Only check keychain if we previously saved credentials (avoids prompt on first run)
-      // Android: logout opens this form before its erase runs, and that erase
-      // can fail, so a password it leaves must not reach the form, where the
-      // eye button would show it. A link arriving during the read chooses the
-      // account too, and the record still holds an earlier account or server
-      // when saving the one chosen last failed: neither gets the saved password.
+      // Logout opens this form before its keychain erase runs, and that erase
+      // can fail: a password it leaves must not reach the form, where the eye
+      // button would show it. Android: a link arriving during the read chooses
+      // the account too, and the record still holds an earlier account or
+      // server when saving the one chosen last failed: neither gets the saved
+      // password.
       const android = usesAndroidSavedSignIn()
-      const keepSavedPasswordOut = () => android && (getReconnectIntent() === 'logged-out' || linkOwnsForm())
+      const keepSavedPasswordOut = () => getReconnectIntent() === 'logged-out' || (android && linkOwnsForm())
       const chosenLast = (saved: StoredCredentials) => !android || !savedJid || savedSignInFits(saved, savedJid, savedServer ?? '')
       if (usesKeychain && hasSavedCredentials() && !hasLinkPrefill && !keepSavedPasswordOut()) {
         // Wait for browser to paint the login screen before triggering keychain prompt
@@ -348,8 +367,8 @@ export function LoginScreen({ claimConnection }: LoginScreenProps) {
       hasAutoConnected.current = true
       return
     }
-    // Cancellation keeps credentials, and logout cleanup can leave them behind.
-    // Neither permits automatic startup, but explicit submission remains eligible.
+    // Cancellation keeps credentials but does not permit automatic startup;
+    // explicit submission remains eligible. After logout the form loads none.
     if (!isStartupReconnectAllowed()) return
     // Quitting is not logging out, so the intent above is still 'active' — but
     // a connection opened now is killed by the exit seconds later, leaving a
@@ -457,6 +476,8 @@ export function LoginScreen({ claimConnection }: LoginScreenProps) {
     const serverOptions = getConnectionServerOptions(loginJid, server)
     const actualServer = serverOptions.server
 
+    // Only Windows Credential Manager finds a sign-in by its exact name alone.
+    if (platform().nativeKeychain && platform().os === 'windows') retainReplacedLogin(loginJid)
     if (nativeLogin) retainPreviousLoginMinimum(loginJid)
     // Save JID and server for next time
     // Store the resolved server (not the raw input) so FAST token auto-reconnect
@@ -472,13 +493,15 @@ export function LoginScreen({ claimConnection }: LoginScreenProps) {
     const shouldSaveToKeychain = usesKeychain && rememberMe && (!loadedFromKeychain || credentialsModified)
 
     if (usesKeychain) {
-      // Android erases whether or not this form loaded the password: its
-      // erase shows no prompt, and a password saved earlier may not be loaded.
-      if (!rememberMe && (loadedFromKeychain || usesAndroidSavedSignIn())) {
-        // User unchecked "Remember me" - delete stored credentials
+      if (!rememberMe) {
+        // User unchecked "Remember me" - delete stored credentials, also those
+        // the form did not load (a link chose the account, or logout hid them)
         try {
-          await deleteCredentials()
+          const recorded = await markCredentialErasePending()
+          const erased = await deleteCredentials({ recorded })
           setLoadedFromKeychain(false)
+          // This form is gone once online, so the chat view's toasts say so.
+          if (!erased) useToastStore.getState().addToast('error', { text: t('login.keychainEraseNotKept'), wrap: true }, 0)
         } catch (err) {
           console.error('Failed to delete credentials from keychain:', err)
         }
@@ -509,7 +532,13 @@ export function LoginScreen({ claimConnection }: LoginScreenProps) {
           // Signed in, but the password is not remembered (#1224): say so
           // rather than let Remember me look like it worked. This form is gone
           // once online, so the chat view's toasts show it until dismissed.
-          useToastStore.getState().addToast('error', t('login.keychainSaveFailed'), 0)
+          // No password is saved while an older one waits to be erased, which
+          // a locked keychain does not explain; its steps to try again are
+          // shown whole, not cut to three lines.
+          const message = isEarlierErasePending(err)
+            ? { text: t('login.keychainEarlierErasePending'), wrap: true as const }
+            : t('login.keychainSaveFailed')
+          useToastStore.getState().addToast('error', message, 0)
         }
       }
       // Save the password as soon as the server accepts the sign-in, not once
@@ -752,6 +781,12 @@ export function LoginScreen({ claimConnection }: LoginScreenProps) {
             <div className="flex items-center gap-2 text-xs text-fluux-green">
               <KeyRound className="size-3" />
               {t('login.credentialsLoaded')}
+            </div>
+          )}
+          {eraseNotKept && (
+            <div role="status" className="flex items-start gap-2 text-xs text-fluux-error">
+              <AlertTriangle className="size-3 mt-0.5 shrink-0" />
+              {t('login.keychainEraseNotKept')}
             </div>
           )}
 

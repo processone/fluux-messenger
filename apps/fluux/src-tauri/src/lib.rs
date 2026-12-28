@@ -154,6 +154,7 @@ pub fn run() {
             xmpp_proxy::commands::stop_xmpp_proxy,
             credentials::commands::save_credentials,
             credentials::commands::get_credentials,
+            credentials::commands::record_credential_erase,
             credentials::commands::delete_credentials,
             credentials::commands::get_secret,
             credentials::commands::set_secret,

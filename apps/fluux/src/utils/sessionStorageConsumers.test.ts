@@ -19,6 +19,7 @@ vi.mock('@/hooks/useNativePush', () => ({ endPushSession: async () => {} }))
 vi.mock('@/utils/keychain', () => ({
   deleteCredentials: async () => {},
   getCredentials: async () => null,
+  markCredentialErasePending: () => {},
 }))
 
 describe('session storage consumers without the startup hook', () => {
