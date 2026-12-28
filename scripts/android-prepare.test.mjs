@@ -51,12 +51,31 @@ import android.os.Bundle
 import androidx.activity.enableEdgeToEdge
 
 class MainActivity : TauriActivity() {
-  // Begin Fluux text zoom
+  // Begin Fluux webview callbacks
   private var currentWebView: android.webkit.WebView? = null
+
+  // Tauri's AppPlugin keeps its Back callback and WebView on the first activity, so after a
+  // recreation Back must be handled by this activity's own WebView. The callback stays enabled
+  // and reads canGoBack when Back is pressed, so it never depends on when the WebView updates
+  // its history relative to the history callback.
+  private val backCallback = object : androidx.activity.OnBackPressedCallback(true) {
+    override fun handleOnBackPressed() {
+      val webView = currentWebView
+      if (webView != null && webView.canGoBack()) {
+        webView.goBack()
+      } else {
+        isEnabled = false
+        @Suppress("DEPRECATION")
+        this@MainActivity.onBackPressed()
+        isEnabled = true
+      }
+    }
+  }
 
   override fun onWebViewCreate(webView: android.webkit.WebView) {
     super.onWebViewCreate(webView)
     currentWebView = webView
+    onBackPressedDispatcher.addCallback(this, backCallback)
   }
 
   override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
@@ -64,7 +83,7 @@ class MainActivity : TauriActivity() {
     // Keeping the existing WebView skips the font-scale read it does at creation.
     currentWebView?.settings?.textZoom = Math.round(newConfig.fontScale * 100)
   }
-  // End Fluux text zoom
+  // End Fluux webview callbacks
 
 
   override fun onCreate(savedInstanceState: Bundle?) {

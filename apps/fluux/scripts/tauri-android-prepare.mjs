@@ -15,14 +15,33 @@ function prepareMainActivity(main) {
   const declaration = /^class MainActivity : TauriActivity\(\) \{\r?$/m
   if (!declaration.test(activity)) throw new Error('Unexpected generated Android MainActivity declaration')
   // The markers let preparation replace its own code without changing Tauri's onCreate hook.
-  const managed = /\n  \/\/ Begin Fluux text zoom\r?\n[\s\S]*?\n  \/\/ End Fluux text zoom\r?\n/
+  const managed = /\n  \/\/ Begin Fluux webview callbacks\r?\n[\s\S]*?\n  \/\/ End Fluux webview callbacks\r?\n/
   const callbacks = `
-  // Begin Fluux text zoom
+  // Begin Fluux webview callbacks
   private var currentWebView: android.webkit.WebView? = null
+
+  // Tauri's AppPlugin keeps its Back callback and WebView on the first activity, so after a
+  // recreation Back must be handled by this activity's own WebView. The callback stays enabled
+  // and reads canGoBack when Back is pressed, so it never depends on when the WebView updates
+  // its history relative to the history callback.
+  private val backCallback = object : androidx.activity.OnBackPressedCallback(true) {
+    override fun handleOnBackPressed() {
+      val webView = currentWebView
+      if (webView != null && webView.canGoBack()) {
+        webView.goBack()
+      } else {
+        isEnabled = false
+        @Suppress("DEPRECATION")
+        this@MainActivity.onBackPressed()
+        isEnabled = true
+      }
+    }
+  }
 
   override fun onWebViewCreate(webView: android.webkit.WebView) {
     super.onWebViewCreate(webView)
     currentWebView = webView
+    onBackPressedDispatcher.addCallback(this, backCallback)
   }
 
   override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
@@ -30,7 +49,7 @@ function prepareMainActivity(main) {
     // Keeping the existing WebView skips the font-scale read it does at creation.
     currentWebView?.settings?.textZoom = Math.round(newConfig.fontScale * 100)
   }
-  // End Fluux text zoom
+  // End Fluux webview callbacks
 `
   writeFileSync(source, managed.test(activity)
     ? activity.replace(managed, callbacks)

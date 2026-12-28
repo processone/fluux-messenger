@@ -325,7 +325,25 @@ flags and adds `fontScale` and `assetsPaths` so font size and navigation mode
 changes can keep the current page. On configuration changes, `MainActivity`
 updates the current WebView's text zoom to the system font scale × 100. Display
 density, font weight adjustment and layout direction are not added; Android
-can still recreate the activity for those changes.
+can still recreate the activity for those changes, such as a display size change
+(`adb shell wm density 480`, then `adb shell wm density reset`).
+
+When Android does recreate `MainActivity`, two patches keep one page and a working
+Back button. The vendored `wry` (see `apps/fluux/src-tauri/vendor/wry/FLUUX_PATCH.md`)
+destroys the replaced activity's WebView, so only the new page runs and answers
+commands; without it the old page stayed alive and hidden. Tauri's `AppPlugin` keeps its
+Back callback and WebView on the first activity, so the prepared `MainActivity` registers
+its own: Back goes back in the WebView's history while it can, and otherwise
+the system handles it, which closes Fluux from its first screen.
+
+To check a recreation, forward the WebView DevTools socket
+(`adb forward tcp:9222 localabstract:webview_devtools_remote_<pid>`) and read
+`http://127.0.0.1:9222/json/list`: it lists one page. To count objects, run
+`adb shell am dumpheap -g <pid> /data/local/tmp/h.hprof`, then
+`adb shell dumpsys meminfo net.processone.fluux.debug`. The first activity and its
+destroyed WebView object stay in memory, held by Tauri's plugins (each `Plugin` keeps
+the activity it was loaded with, and `AppPlugin` keeps that activity's WebView). The
+counts stay at two instead of growing with each recreation.
 
 If using the raw Tauri CLI after initialization, run
 `npm run tauri:android:prepare -w @xmpp/fluux` first. The repository's npm

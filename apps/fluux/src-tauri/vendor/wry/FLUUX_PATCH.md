@@ -1,8 +1,9 @@
 # Vendored wry 0.58.2
 
-This is the crates.io release of `wry` 0.58.2 with two modifications: the
-[tauri-apps/wry#1856](https://github.com/tauri-apps/wry/pull/1856) backport and a
-Fluux-only macOS startup termination gate. The copy is selected through
+This is the crates.io release of `wry` 0.58.2 with three modifications: the
+[tauri-apps/wry#1856](https://github.com/tauri-apps/wry/pull/1856) backport, a
+Fluux-only macOS startup termination gate and the
+[tauri-apps/wry#2009](https://github.com/tauri-apps/wry/pull/2009) Android backport. The copy is selected through
 `[patch.crates-io]` in `apps/fluux/src-tauri/Cargo.toml`.
 
 Release base: `wry-v0.58.2`, upstream commit
@@ -50,6 +51,27 @@ that use it: the `mac-proxy` feature and `debug_assertions` or `devtools`. A
 release build without those would otherwise warn about an unused import. Keep
 the import's cfg identical to those branches' cfgs when re-applying this change.
 
+## Android: destroy the WebView of a destroyed activity
+
+The backport is from [tauri-apps/wry#2009](https://github.com/tauri-apps/wry/pull/2009),
+open upstream and unreviewed when copied. It applied unchanged to 0.58.2 as
+the pull request's three commits, `6c242a09160063efdf488e5bb886f1055220a8f3`,
+`c84f8085798c7c3c08d17952937a01620552f6bd` and `c360d04ab0356ddebbaaf56fc44821aa805a1327`
+(the head); only its `.changes/` changefile is left out.
+
+Android recreates `MainActivity` for any change that its manifest `configChanges` does
+not list, such as a display size change. Without the patch, wry built the new activity's
+WebView from saved settings and never destroyed the old one, so the old page kept running
+and Tauri answered commands only in the newest page. `WryActivity.onDestroy` now removes
+the IPC listener, stops loading, removes the `RustWebView` from its parent and destroys it;
+`Ipc.kt` ignores messages from a destroyed WebView; and the Rust side clears the stored WebView
+reference of a destroyed activity (`src/android/binding.rs`, `src/android/main_pipe.rs`).
+`WryActivity` holds its WebView as a nullable field instead of a `lateinit`.
+
+Drop this modification once the Tauri version in use depends on a wry release that contains
+#2009, after checking on an Android emulator that a display size change (`adb shell wm density 480`,
+then `wm density reset`) leaves one page in the WebView DevTools list.
+
 ## Manual macOS check
 
 On a macOS build containing this patch, reload while media or custom-protocol
@@ -79,7 +101,7 @@ to resolve (`wry` does not have the `fluux-startup-recovery` feature) until this
 directory moves to the same release. To move it: unpack the new crates.io
 archive, leave out the files this directory omits (`.cargo/`,
 `.cargo_vcs_info.json`, `.license_template`, `CHANGELOG.md`, `Cargo.lock`,
-`Cargo.toml.orig`, `MOBILE.md`, `SECURITY.md`, `renovate.json`), re-apply both
+`Cargo.toml.orig`, `MOBILE.md`, `SECURITY.md`, `renovate.json`), re-apply all three
 modifications, the `NSObject` import scoping and the `Cargo.toml` changes above, update the release base here
 and the pin, then run the manual macOS check. The Linux `webkit2gtk` dependency
 there is pinned to the version this copy uses (its GTK crates allow one version
@@ -95,5 +117,6 @@ That alone is **not** sufficient to remove this directory now.
 Remove the startup gate only after Tauri exposes an equivalent termination-hook
 integration which preserves the host's retry budget and post-startup behavior.
 Migrate the host off the callback registration/feature and retain native regression
-proof before removing it. Delete this directory and the `[patch.crates-io]`
-entry only after both modifications have become unnecessary.
+proof before removing it. Remove the Android #2009 backport once the wry release in use contains
+it. Delete this directory and the `[patch.crates-io]`
+entry only after all three modifications have become unnecessary.
