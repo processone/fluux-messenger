@@ -142,7 +142,7 @@ function SavedPreview({ entry, index, total, onRemove, onOpen }: {
           </div>
         )}
       </div>
-      <div className="p-3 border-t border-fluux-hover flex items-center justify-between gap-3">
+      <div className="preview-footer px-3 pt-3 pb-safe-3 border-t border-fluux-hover flex items-center justify-between gap-3">
         <div className="flex items-center gap-2 text-fluux-muted min-w-0">
           <Bookmark className="size-4 flex-shrink-0" />
           <span className="text-sm truncate">{t('saved.onlyYou')}</span>
