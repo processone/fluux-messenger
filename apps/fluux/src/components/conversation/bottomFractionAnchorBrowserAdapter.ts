@@ -19,7 +19,8 @@ export interface BottomFractionAnchorBrowserAdapterOptions {
 export class BottomFractionAnchorBrowserAdapter {
   constructor(private readonly options: BottomFractionAnchorBrowserAdapterOptions) {}
 
-  position(anchor: ScrollAnchor, owner?: ScrollWriteOwner): BottomFractionAnchorFrameResult {
+  /** `correction`: the re-pin holds the reader in place after rows changed size, not a restore. */
+  position(anchor: ScrollAnchor, owner?: ScrollWriteOwner, correction = false): BottomFractionAnchorFrameResult {
     const scroller = this.options.getScroller()
     if (!scroller) return { kind: 'unavailable' }
     const virtualizer = this.options.getVirtualizer()
@@ -47,11 +48,11 @@ export class BottomFractionAnchorBrowserAdapter {
       if (rect) {
         const target = rect.top - scroller.getBoundingClientRect().top + scroller.scrollTop +
           anchor.fraction * rect.height - scroller.clientHeight
-        virtualizer.scrollToOffset(Math.max(0, target), { owner })
+        virtualizer.scrollToOffset(Math.max(0, target), correction ? { owner, correction } : { owner })
       } else if (size && start !== null && anchor.fraction < 1) {
         virtualizer.scrollToOffset(
           Math.max(0, start + anchor.fraction * size - scroller.clientHeight),
-          { owner },
+          correction ? { owner, correction } : { owner },
         )
       } else {
         virtualizer.scrollToIndex(index, { align: 'end', owner })

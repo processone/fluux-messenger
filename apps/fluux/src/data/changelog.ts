@@ -100,6 +100,7 @@ export const changelog: ChangelogEntry[] = [
         'In the Android app with three-button navigation, the navigation bar no longer covers the icon rail, the edge of the Send button or a conversation’s More actions button in landscape.',
         'On iPhone, the Share and Close buttons of the image viewer, and the avatar viewer’s Close button, now sit below the status bar instead of under the clock and battery. A tall picture, such as a phone screenshot, also starts below the status bar.',
         'In Android landscape with three-button navigation, touch menus, expanded code, and image and avatar viewers stay clear of the buttons at the side of the screen.',
+        'In Safari and in the macOS and Linux apps, when a message above the one you were reading in a conversation changed height by a fraction of a pixel, Fluux’s scroll correction could move what you were reading by a pixel. The correction now lands on the nearest pixel.',
       ],
     }],
   },
