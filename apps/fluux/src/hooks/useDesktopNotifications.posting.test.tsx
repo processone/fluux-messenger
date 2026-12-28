@@ -780,8 +780,8 @@ describe('useDesktopNotifications posting + guard', () => {
     expect(invoke).toHaveBeenCalledWith(command)
   })
 
-  // FLM-2182: the message can survive process death even when the new chat's metadata does not.
-  it('opens the first Android chat from its durable cached message', async () => {
+  // FLM-2182: the message can survive without chat metadata even after an ordinary launcher start.
+  it.each(['launch', 'warm'])('opens the first Android chat from its durable cached message (%s tap)', async (activation) => {
     restorePlatform()
     restorePlatform = setPlatformForTesting({ shell: 'mobile', os: 'android' })
     mockJid = 'debug@cold.fluux.test'
@@ -793,11 +793,19 @@ describe('useDesktopNotifications posting + guard', () => {
       id: 'first-review', type: 'chat', conversationId: peer, from: peer,
       timestamp: new Date('2026-12-28T15:00:00Z'), isOutgoing: false, body: 'The first review is ready.',
     }
+    const target = { navType: 'conversation', navTarget: peer, accountId: mockJid, messageId: row.id }
     try {
       await saveMessages('chat', [row])
-      invoke.mockResolvedValueOnce({ navType: 'conversation', navTarget: peer, accountId: mockJid, messageId: row.id })
+      if (activation === 'launch') invoke.mockResolvedValueOnce(target)
       const { unmount } = renderHook(() => useDesktopNotifications())
       try {
+        if (activation === 'warm') {
+          await waitFor(() => expect(invoke).toHaveBeenCalledWith('plugin:notification|take_pending_tap'))
+          expect(navigateToConversation).not.toHaveBeenCalled()
+          invoke.mockResolvedValueOnce(target)
+          onAction.mock.calls[0][0]({ actionId: 'tap', inputValue: null,
+            notification: { id: 1, groupSummary: false, data: {}, attachments: [], extra: target } })
+        }
         await waitFor(() => expect(navigateToConversation).toHaveBeenCalledExactlyOnceWith(peer, row.id))
         expect(chatStore.getState().conversations.get(peer)).toMatchObject({
           id: peer, type: 'chat', lastMessage: { id: row.id, body: 'The first review is ready.' },
@@ -857,6 +865,7 @@ describe('useDesktopNotifications posting + guard', () => {
     restorePlatform()
     restorePlatform = setPlatformForTesting({ shell: 'mobile', os: 'android' })
     const command = 'plugin:notification|take_pending_tap'
+    chatStore.getState().addConversation({ id: 'peer@cold.fluux.test', name: 'Peer', type: 'chat', unreadCount: 1 })
     mockConnectionStatus = 'online'
     const { rerender } = renderHook(() => useDesktopNotifications())
     await waitFor(() => expect(invoke).toHaveBeenCalledWith(command))

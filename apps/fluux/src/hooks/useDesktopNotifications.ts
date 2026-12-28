@@ -196,7 +196,7 @@ export function useDesktopNotifications(): void {
           if (!stillCurrent() || (launch && connectionStore.getState().status !== 'online')) return
           const target = await invoke<NotificationTapTarget | null>('plugin:notification|take_pending_tap')
           if (!stillCurrent() || !target) return
-          if (launch && target.navType === 'conversation' && target.accountId === account && target.navTarget) {
+          if (target.navType === 'conversation' && target.accountId === account && target.navTarget) {
             const id = target.navTarget
             const chat = chatStore.getState()
             if (!chat.hasConversation(id)) {
