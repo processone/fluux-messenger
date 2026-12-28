@@ -123,7 +123,7 @@ to a transfer the user directs to a server they chose. Do not pick the narrower
 
 | Flow | Data types | Where it goes | Purpose | Optional? | Deletion |
 | --- | --- | --- | --- | --- | --- |
-| Sign-in | User ID (the XMPP address the user types) and the password, sent to authenticate | The server of the account the user types in | App functionality, account management | Required to use the app | Provider deletes the account; the device is cleared by log out, clearing storage or uninstall |
+| Sign-in | User ID (the XMPP address the user types) and authentication data that depends on the mechanism the server negotiates: a proof with SCRAM, the password itself with SASL PLAIN | The server of the account the user types in | App functionality, account management | Required to use the app | Provider deletes the account; the device is cleared by log out, clearing storage or uninstall |
 | Messages and rooms | Other in-app messages | That server and the servers of contacts and rooms | App functionality, communications | Required | Same; ProcessOne cannot delete server copies |
 | Attachments | Photos and videos, audio, files and documents the user picks or shares in | The HTTP upload service the user's server advertises | App functionality | User's choice, per file | Provider; local copies by clearing storage |
 | Profile | Display name and avatar, if the user sets them | The account server, and contacts and rooms that receive them | App functionality, communications | Optional | Provider; local copy by clearing storage |
