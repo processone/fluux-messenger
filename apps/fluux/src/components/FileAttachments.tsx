@@ -109,18 +109,15 @@ export const ImageAttachment = memo(function ImageAttachment({ attachment, onLoa
   const hasKnownDimensions = width !== undefined && height !== undefined
   const reserveBox = !hasKnownDimensions && decodedSrc !== originalImageSrc
 
-  // Calculate aspect ratio to reserve space and prevent layout shift
-  // Use 4:3 as default for unknown dimensions (common photo ratio)
-  const DEFAULT_ASPECT_RATIO = 4 / 3
-  const ratio = hasKnownDimensions ? width / height : DEFAULT_ASPECT_RATIO
-  // Keep the original operands in CSS. WebKit lays out a 1280 / 800 image
-  // 1/64 px shorter with 1.6 than its placeholder, then truncates the
-  // virtualizer's compensating scroll write by a whole pixel on reopen.
-  const aspectRatio = hasKnownDimensions ? `${width} / ${height}` : DEFAULT_ASPECT_RATIO
+  // Keep both operands in CSS, including for the default 4:3 box. On WebKit
+  // a decimal ratio can shrink the decoded image by 1/64 px relative to the
+  // placeholder and turn the virtualizer's correction into a full pixel.
+  const aspectRatio = hasKnownDimensions ? `${width} / ${height}` : '4 / 3'
 
   // Give wide screenshots more room for text, up to 640px at 7:1.
   // Cap the loading box at the source width too, so small strips don't shrink on decode.
   const DEFAULT_MAX_WIDTH = 384
+  const ratio = hasKnownDimensions ? width / height : 4 / 3
   const isWide = hasKnownDimensions && ratio > 3
   const maxWidthPx = isWide
     ? Math.min(width, 640, Math.round(DEFAULT_MAX_WIDTH + (ratio - 3) * 64))

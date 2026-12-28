@@ -318,6 +318,24 @@ for (const mode of ['images-with-size', 'images-without-size', 'text-only'] as M
     if (mode !== 'text-only') {
       expect(summary['up-cold'].decodesAbove, 'no image decoded above the viewport during up-cold').toBeGreaterThan(0)
     }
+    // These unsized fixtures fill the default 4:3 box. A shrink of even 1/64 px
+    // can cause a whole-pixel scroll correction on WebKit, depending on wheel timing.
+    if (mode === 'images-without-size') {
+      const reserved = new Map<string, number>()
+      const shifts = new Map<string, { before: number; after: number }>()
+      let checked = 0
+      for (const frame of data.frames) {
+        for (const [id, , height, state] of frame.rows) {
+          if (state === 'spinner' || state === 'img-pending') reserved.set(id, height)
+          const before = reserved.get(id)
+          if (state !== 'decoded' || before === undefined) continue
+          checked++
+          if (height !== before) shifts.set(id, { before, after: height })
+        }
+      }
+      expect(checked, 'no unsized image observed before and after decode').toBeGreaterThan(0)
+      expect(shifts, 'unsized image rows changed height on decode').toEqual(new Map())
+    }
     // No frame moves the content the reader is looking at by 1px or more other than through
     // their own scroll.
     for (const phase of Object.keys(summary)) {

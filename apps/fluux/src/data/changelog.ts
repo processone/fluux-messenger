@@ -65,6 +65,7 @@ export const changelog: ChangelogEntry[] = [
         'In landscape on Android, the account menu and other pop-up menus stay below the status bar. The account menu started under the clock, which covered Help & info.',
         'Removing a room while it is opening now cancels the jump to that room, even if you add it again right away.',
         'When you jump to two messages in quick succession, finishing the first jump no longer cancels the second in chats or rooms.',
+        'In WebKit, scrolling back through images sent without dimensions no longer shifts the text by a pixel as the images load.',
         'In one-to-one chats and when sharing, Enter, Tab and the arrow keys stay with your input method while it is still composing text, such as Korean or Chinese, as they already did in rooms. They no longer send the message or pick an emoji suggestion before you finish.',
         'Fluux now fetches an automatic link preview in a one-to-one chat only after it confirms the message was sent without end-to-end encryption, whichever encryption method is on.',
         'In one-to-one chats, encrypted messages now ignore unencrypted link previews, reactions and deletions, because a server could have forged them. Reactions and deletions still work with contacts whose app supports only legacy OMEMO',
