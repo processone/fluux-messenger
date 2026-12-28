@@ -199,8 +199,9 @@ height difference cannot identify the keyboard. The existing WebView padding and
 inset consumption are unchanged.
 
 Page-load completion requests a fresh inset dispatch, and activity resume follows
-the current content view. Conversation footers alone omit their extra safe-area
-term while docked; focused narrow touch cards also remove Send's bottom margin.
+the current content view. Conversation footers and the Search result preview's
+bottom strip alone omit their extra safe-area term while docked; focused narrow
+touch cards also remove Send's bottom margin.
 Base gaps, editor size and touch targets are preserved.
 
 The plugin also publishes the visible navigation-bar bottom inset in density-independent
@@ -212,7 +213,9 @@ focus alone does not identify whether the keyboard is visible.
 
 The sidebar account footer also uses the larger value when the keyboard is closed,
 keeping the account button above the navigation area without widening the gap twice.
-When the keyboard is docked, the footer keeps its ordinary WebView spacing. The icon
+The Search result preview's bottom strip does the same, so Go to message stays clear of
+the three-button navigation bar. When the keyboard is docked, the account footer keeps
+its ordinary WebView spacing, while the preview strip keeps only its own gap. The icon
 rail and other sidebar surfaces do not use the native fallback.
 
 ## Status bar
