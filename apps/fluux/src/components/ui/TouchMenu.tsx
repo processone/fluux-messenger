@@ -141,7 +141,12 @@ export function TouchMenu({ open, onClose, anchor, ariaLabel, title, onBack, vie
       ref={boundsRef}
       data-modal="true"
       className="fixed-below-titlebar z-50"
-      style={{ paddingTop: 'max(12px, env(safe-area-inset-top))', paddingBottom: 'max(12px, env(safe-area-inset-bottom))', paddingLeft: 'max(12px, env(safe-area-inset-left))', paddingRight: 'max(12px, env(safe-area-inset-right))' }}
+      style={{
+        paddingTop: 'max(12px, var(--fluux-safe-area-inset-top))',
+        paddingBottom: 'max(12px, env(safe-area-inset-bottom))',
+        paddingLeft: 'max(12px, env(safe-area-inset-left))',
+        paddingRight: 'max(12px, env(safe-area-inset-right))',
+      }}
       onClick={(event) => event.stopPropagation()}
     >
       <div aria-hidden="true" onClick={onClose} className="absolute inset-0 bg-black/20" />
