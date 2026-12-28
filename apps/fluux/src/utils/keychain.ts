@@ -42,6 +42,13 @@ export interface CredentialErase {
 export interface CredentialEraseOptions {
   /** A full wipe: on macOS, its erase also retries a cached startup denial once. */
   force?: boolean
+  /**
+   * Whether Windows may sweep, once per PC, the passwords earlier versions
+   * left for accounts nothing names, which takes a listing of every saved
+   * credential. A logout or a sign-in with Remember me unticked may (the
+   * default); the full wipe `--clear-storage` asks for at startup does not.
+   */
+  sweep?: boolean
 }
 
 // Flag to track if credentials exist without triggering keychain prompt
@@ -435,11 +442,13 @@ export async function markCredentialErasePending(options: CredentialEraseOptions
   const record = {
     explicit: options.force === true,
     // A keychain that cannot list its items (Windows) finds the sign-ins of
-    // these accounts, which a full wipe removes from local data next.
+    // these accounts, which a full wipe removes from local data next; its
+    // one sweep of what earlier versions left does not replace them.
     accounts: knownLoginAccounts(),
     page,
     seq: asked,
     earlier: pages,
+    sweep: options.sweep ?? true,
   }
   const answered = import('@tauri-apps/api/core')
     .then(({ invoke }) => invoke('record_credential_erase', record))

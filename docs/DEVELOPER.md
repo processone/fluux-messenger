@@ -802,15 +802,19 @@ item and per-item copies, and lists a migration backup, recovery copy or staged 
 account it copies: erasing that account erases its copies, so an erase that left only a copy finds
 it again. iOS lists the accounts of its service's generic passwords. Windows Credential Manager
 offers no listing of one service's items, since `CredEnumerateW` filters only by a target prefix
-and `keyring` targets are `<jid>.<service>`, which it matches only as spelled when saved. Until an
-erase that removed everything records `earlier-sign-ins-swept` in the app data folder
-(`SecretStore::erased_listed`), the Windows `names` lists every credential of the Windows user
-with `CredEnumerateW` and keeps each target of the form `<account>.<service>` whose user name is
-that account, ignoring case, so the erase finds the entries earlier versions left for accounts
-nothing else names; a service whose name ends with this one gives none. Credential Manager returns
-each credential's secret too: none is read, and each is zeroed before the list is freed. A failed
-listing or delete leaves the mark unwritten, so the next erase lists again, and startup, which
-reads only `last_user` and its entry, never lists. Besides what that listing finds, the
+and `keyring` targets are `<jid>.<service>`, which it matches only as spelled when saved. Until a
+sweep succeeds on the PC, the first run of an erase that a logout or a sign-in with Remember me
+unticked recorded sweeps (`SecretStore::sweep_earlier`): it lists every credential of the Windows
+user with `CredEnumerateW`, keeps each target of the form `<account>.<service>` whose user name is
+that account, ignoring case, and deletes each one holding credentials under that exact target, so
+the erase removes the entries earlier versions left for accounts nothing else names; a service
+whose name ends with this one gives none. Credential Manager returns each credential's secret too:
+none is read, and each is zeroed before the list is freed. A sweep that succeeded writes
+`earlier-sign-ins-swept` in the local app data folder, and the app keeps it for the rest of its run
+should that write fail; a failed listing or delete leaves it unwritten, so the next such erase sweeps
+again. While that record cannot be read or written, nothing is listed. A later run of the same
+erase, such as before a save or a read, the full wipe `--clear-storage` asks for at startup, and
+startup, which reads only `last_user` and its entry, never list. Besides what that sweep finds, the
 erase deletes the account `last_user` names and the accounts the webview passes in
 (`knownLoginAccounts` in `loginMinimum.ts`: the login prefill, a login another account replaced,
 saved minimums, and per-account local and session data, each as stored and in canonical form, and

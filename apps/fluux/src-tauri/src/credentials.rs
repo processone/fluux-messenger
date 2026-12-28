@@ -31,20 +31,21 @@ pub trait SecretStore {
     fn delete(&self, account: &str) -> Result<(), String>;
     /// The account names of every item in this store, read from item
     /// attributes without decrypting a secret. A store that offers no listing
-    /// of this app's items alone answers none, or (Windows) answers from a
-    /// listing of every app's items only until `erased_listed`.
+    /// of this app's items alone answers none.
     fn names(&self) -> Result<Vec<String>, String> {
         Ok(Vec::new())
     }
-    /// Hears that an erase removed every sign-in `names` listed and every
-    /// other one it reached. Windows can find the sign-ins an earlier version
-    /// left for accounts nothing names only by listing every app's
-    /// credentials, secrets included, so it does that once: a save already
-    /// removes the entry of the account it replaces, so no new one builds up.
-    fn erased_listed(&self) {}
-    /// Whether `names` always lists this app's items. A store that does not
-    /// (Windows) finds an entry by the exact name a pointer or the webview
-    /// holds.
+    /// Windows: erases the sign-ins an earlier version left for accounts
+    /// nothing names, which only a listing of every app's credentials finds,
+    /// until one such sweep succeeds on this PC. Only the first run of an
+    /// erase a logout or a sign-in with Remember me unticked recorded sweeps.
+    /// The other stores list their own items in `names`.
+    fn sweep_earlier(&self) -> Result<(), String> {
+        Ok(())
+    }
+    /// Whether `names` lists this app's items. A store that cannot (Windows)
+    /// finds an entry only by the exact name a pointer or the webview holds,
+    /// apart from what its sweep finds.
     fn lists_items(&self) -> bool {
         false
     }
@@ -104,7 +105,7 @@ pub trait SecretStore {
 /// Whether an item holds credentials: it is named by a bare JID. The other
 /// secrets kept beside them are named `<kind>:<JID>` or carry no JID, and an
 /// XMPP local part cannot contain ':' (RFC 7622), so none of them matches.
-fn holds_credentials(name: &str) -> bool {
+pub(crate) fn holds_credentials(name: &str) -> bool {
     name.split_once('@').is_some_and(|(local, domain)| {
         !local.is_empty() && !local.contains(':') && !domain.is_empty() && !domain.contains('/')
     })
@@ -138,26 +139,28 @@ pub fn load(store: &impl SecretStore) -> Result<Option<StoredCredentials>, Strin
 /// `Coordinator::erase` outside `COORDINATOR`, for a fixture.
 #[cfg(test)]
 pub fn delete(store: &impl SecretStore) -> Result<(), String> {
-    erase(store, &[])
+    erase(store, &[], false)
 }
 
 /// An explicit `Coordinator::erase` outside `COORDINATOR`, for a fixture.
 #[cfg(test)]
 pub fn delete_explicit(store: &impl SecretStore) -> Result<(), String> {
     store.retry_denied_access(LAST_USER)?;
-    erase(store, &[])
+    erase(store, &[], false)
 }
 
 /// Erases each item holding credentials, whichever account and app version
 /// saved it, and the pointer's account even when the store cannot list its
 /// items. `known` adds accounts the app remembers using on this device, for a
-/// store that does not always list its items (Windows); it can name only an
-/// item holding credentials. Every account is tried after one fails; one that
-/// survives is found again by the next erase, and the store hears of an
-/// erase only once nothing failed. macOS may report an old-copy cleanup
-/// failure after it already erased the entry itself.
-fn erase(store: &impl SecretStore, known: &[String]) -> Result<(), String> {
+/// store that cannot list its items (Windows); it can name only an item
+/// holding credentials. `sweep` first lets such a store erase what an earlier
+/// version left under names nothing holds (`SecretStore::sweep_earlier`).
+/// Every account is tried after one fails; one that survives is found again
+/// by the next erase. macOS may report an old-copy cleanup failure after it
+/// already erased the entry itself.
+fn erase(store: &impl SecretStore, known: &[String], sweep: bool) -> Result<(), String> {
     let pointer = store.get(LAST_USER);
+    let swept = if sweep { store.sweep_earlier() } else { Ok(()) };
     let listing = store.names();
     let pointer_listed = lists_pointer(&listing);
     let mut accounts: BTreeSet<String> = match &listing {
@@ -167,7 +170,7 @@ fn erase(store: &impl SecretStore, known: &[String]) -> Result<(), String> {
     accounts.extend(known.iter().cloned());
     accounts.retain(|name| holds_credentials(name));
     accounts.extend(pointer.as_ref().ok().and_then(Option::as_ref).cloned());
-    let mut first_error = listing.err();
+    let mut first_error = swept.err().or(listing.err());
     if let (Err(error), false) = (&pointer, pointer_listed) {
         first_error.get_or_insert(error.clone());
     }
@@ -193,21 +196,15 @@ fn erase(store: &impl SecretStore, known: &[String]) -> Result<(), String> {
             first_error.get_or_insert(error);
         }
     }
-    match first_error {
-        Some(error) => Err(error),
-        None => {
-            store.erased_listed();
-            Ok(())
-        }
-    }
+    first_error.map_or(Ok(()), Err)
 }
 
 
 /// Whether the store's own listing names the pointer, and so every entry the
 /// pointer could name: then an unreadable pointer may go. A store that lists
 /// nothing (Windows) finds an entry only by the spelling its pointer holds,
-/// so a save or an erase that cannot read the pointer keeps it and fails, to
-/// try again.
+/// outside its one sweep of what earlier versions left, so a save or an erase
+/// that cannot read the pointer keeps it and fails, to try again.
 fn lists_pointer(listing: &Result<Vec<String>, String>) -> bool {
     listing.as_ref().is_ok_and(|names| names.iter().any(|name| name == LAST_USER))
 }
@@ -251,6 +248,11 @@ struct PendingErase {
     /// by the erase's next run: a later run, such as the next read of the
     /// saved sign-in, keeps a refusal the person repeated.
     explicit: bool,
+    /// The one sweep of a logout's erase, or a sign-in's with Remember me
+    /// unticked, used by the erase's next run: a later run, such as the
+    /// next read of the saved sign-in, does not sweep, and the next such
+    /// erase sweeps again.
+    sweep: bool,
     /// The accounts the device remembered when the erase was asked for.
     accounts: BTreeSet<String>,
     /// Which recording it holds, so a run leaves one recorded while it ran
@@ -317,10 +319,9 @@ impl Coordinator {
             }
         }
         self.run_erase(store).map_err(|error| format!("{EARLIER_ERASE_PENDING_PREFIX}{error}"))?;
-        // A store that does not always list its items (Windows) finds an
-        // entry only by the spelling a pointer or the device's accounts hold:
-        // the entry of the account this save replaces goes before the pointer
-        // moves off it.
+        // A store that lists nothing (Windows) finds an entry only by the
+        // spelling a pointer or the device's accounts hold: the entry of the
+        // account this save replaces goes before the pointer moves off it.
         if !store.lists_items() {
             if let Some(replaced) = store.get(LAST_USER)?.filter(|replaced| holds_credentials(replaced)) {
                 if !store.same_item(&replaced, &credentials.jid)? {
@@ -334,13 +335,14 @@ impl Coordinator {
 
     /// Records an erase of every saved sign-in, the request `seq` of page
     /// `page`, whose window loaded the pages `earlier` before it, without
-    /// touching the store. An erase still pending gains its accounts and a
-    /// full wipe's retry. A request its page already sent, or one asked for
+    /// touching the store. An erase still pending gains its accounts, a full
+    /// wipe's retry and, for a logout or a sign-in with Remember me unticked
+    /// (`sweep`), a sweep. A request its page already sent, or one asked for
     /// before an erase its page recorded, records nothing and answers true: it
     /// would erase a sign-in saved after it. One from a page a later page of
     /// its window named records nothing and answers false: its page is gone,
     /// and that later page may have saved a sign-in since.
-    pub fn record(&self, explicit: bool, accounts: &[String], page: String, seq: u64, earlier: &[String]) -> bool {
+    pub fn record(&self, explicit: bool, accounts: &[String], page: String, seq: u64, earlier: &[String], sweep: bool) -> bool {
         let mut state = lock(&self.state);
         if !state.admit(&page, earlier) {
             return false;
@@ -353,6 +355,7 @@ impl Coordinator {
         let recording = state.recorded;
         let pending = state.pending.get_or_insert_with(PendingErase::default);
         pending.explicit |= explicit;
+        pending.sweep |= sweep;
         pending.accounts.extend(accounts.iter().filter(|account| holds_credentials(account)).cloned());
         pending.recording = recording;
         true
@@ -363,6 +366,7 @@ impl Coordinator {
     /// reached the app before this request found nothing to erase. The erase
     /// goes on after this returns. A request from a page that is gone records
     /// and starts nothing, and fails.
+    #[allow(clippy::too_many_arguments)]
     pub fn record_and_start(
         &'static self,
         explicit: bool,
@@ -370,9 +374,10 @@ impl Coordinator {
         page: String,
         seq: u64,
         earlier: &[String],
+        sweep: bool,
         erase: impl FnOnce(&'static Coordinator) -> Result<(), String> + Send + 'static,
     ) -> Result<tauri::async_runtime::JoinHandle<()>, String> {
-        if !self.record(explicit, accounts, page, seq, earlier) {
+        if !self.record(explicit, accounts, page, seq, earlier, sweep) {
             return Err("The erase came from a page this window has since reloaded".into());
         }
         Ok(tauri::async_runtime::spawn_blocking(move || {
@@ -392,13 +397,13 @@ impl Coordinator {
 
     /// `erase`, with the store already held.
     fn run_erase(&self, store: &impl SecretStore) -> Result<(), String> {
-        let (recording, known, retry) = {
+        let (recording, known, retry, sweep) = {
             let mut state = lock(&self.state);
             let Some(pending) = state.pending.as_mut() else {
                 return Ok(());
             };
             let known: Vec<String> = pending.accounts.iter().cloned().collect();
-            (pending.recording, known, std::mem::take(&mut pending.explicit))
+            (pending.recording, known, std::mem::take(&mut pending.explicit), std::mem::take(&mut pending.sweep))
         };
         #[cfg(any(target_os = "macos", test))]
         if retry {
@@ -406,7 +411,7 @@ impl Coordinator {
         }
         #[cfg(not(any(target_os = "macos", test)))]
         let _ = retry;
-        erase(store, &known)?;
+        erase(store, &known, sweep)?;
         let mut state = lock(&self.state);
         if state.pending.as_ref().is_some_and(|still| still.recording == recording) {
             state.pending = None;
@@ -489,6 +494,7 @@ pub mod commands {
 
     /// Records a logout's erase without waiting for the keychain, then
     /// starts it: a delete that reached the app first found nothing to erase.
+    /// The keychain lists its own items, so `sweep` changes nothing here.
     #[tauri::command]
     pub fn record_credential_erase(
         explicit: bool,
@@ -496,9 +502,10 @@ pub mod commands {
         page: String,
         seq: u64,
         earlier: Vec<String>,
+        sweep: bool,
     ) -> Result<(), String> {
         COORDINATOR
-            .record_and_start(explicit, &accounts, page, seq, &earlier, |coordinator| coordinator.erase(&IosKeychain))
+            .record_and_start(explicit, &accounts, page, seq, &earlier, sweep, |coordinator| coordinator.erase(&IosKeychain))
             .map(drop)
     }
 
@@ -607,7 +614,7 @@ mod tests {
             coordinator.save(store, credentials, self.id, self.ask(), &[])
         }
         fn record(&self, coordinator: &Coordinator, explicit: bool, accounts: &[String]) {
-            assert!(coordinator.record(explicit, accounts, self.id.to_string(), self.ask(), &[]));
+            assert!(coordinator.record(explicit, accounts, self.id.to_string(), self.ask(), &[], true));
         }
     }
 
@@ -815,8 +822,7 @@ mod tests {
         assert!(left(&store).is_empty(), "{:?}", left(&store));
     }
 
-    /// A store that offers no listing of this app's items, as on Windows
-    /// once its sweep is recorded.
+    /// A store that offers no listing of this app's items, as on Windows.
     struct Unlisted(FakeStore);
     impl SecretStore for Unlisted {
         fn get(&self, a: &str) -> Result<Option<String>, String> {
@@ -1007,7 +1013,7 @@ mod tests {
         let next = Page::new("next");
         assert!(coordinator.save(&store, &bob(), next.id, next.ask(), &["old".to_string()]).unwrap());
 
-        assert!(coordinator.record_and_start(false, &[], "old".into(), late_logout, &[], |_| Ok(())).is_err());
+        assert!(coordinator.record_and_start(false, &[], "old".into(), late_logout, &[], true, |_| Ok(())).is_err());
         assert!(!coordinator.save(&store, &alice(), old.id, late_save, &[]).unwrap());
         coordinator.erase(&store).unwrap();
         assert_eq!(left(&store), ["alice@example.com", "bob@example.com", "last_user"]);
@@ -1091,8 +1097,7 @@ mod tests {
 
     // FLM-2197: a logout recorded while a save is writing its entry, after
     // the save found no erase to wait for, still erases that entry, which a
-    // store that lists nothing (Windows after its sweep) finds by the pointer
-    // the save wrote.
+    // store that lists nothing (Windows) finds by the pointer the save wrote.
     #[test]
     fn erases_a_sign_in_whose_save_was_writing_when_the_logout_was_recorded() {
         struct LogoutDuringWrite<'a> {
@@ -1322,14 +1327,14 @@ mod tests {
         let store = Retries { store: FakeStore { failing_delete: Some("alice@example.com"), ..FakeStore::default() }, retried: 0.into() };
         assert!(page.save(&coordinator, &store, &alice()).unwrap());
         let wipe_1 = page.ask();
-        assert!(coordinator.record(true, &[], page.id.to_string(), wipe_1, &[]));
+        assert!(coordinator.record(true, &[], page.id.to_string(), wipe_1, &[], true));
         assert_eq!(coordinator.erase(&store).unwrap_err(), "denied");
         assert_eq!(store.retried.get(), 1);
 
         assert_eq!(coordinator.load(&store).unwrap_err(), "denied");
         assert_eq!(store.retried.get(), 1);
 
-        assert!(coordinator.record(true, &[], page.id.to_string(), wipe_1, &[]));
+        assert!(coordinator.record(true, &[], page.id.to_string(), wipe_1, &[], true));
         assert_eq!(coordinator.erase(&store).unwrap_err(), "denied");
         assert_eq!(store.retried.get(), 1);
 
@@ -1369,10 +1374,10 @@ mod tests {
         let page = Page::new("p");
         assert!(page.save(&coordinator, &store, &alice()).unwrap());
         let logout = page.ask();
-        assert!(coordinator.record(false, &[], page.id.to_string(), logout, &[]));
+        assert!(coordinator.record(false, &[], page.id.to_string(), logout, &[], true));
         assert!(page.save(&coordinator, &store, &bob()).unwrap());
 
-        assert!(coordinator.record(false, &[], page.id.to_string(), logout, &[]));
+        assert!(coordinator.record(false, &[], page.id.to_string(), logout, &[], true));
         coordinator.erase(&store).unwrap();
         assert_eq!(left(&store), ["bob@example.com", "last_user"]);
 
@@ -1394,18 +1399,17 @@ mod tests {
 
         let shared = store.clone();
         let erasing = coordinator
-            .record_and_start(false, &[], page.id.to_string(), page.ask(), &[], move |coordinator| coordinator.erase(&*lock(&shared)))
+            .record_and_start(false, &[], page.id.to_string(), page.ask(), &[], true, move |coordinator| coordinator.erase(&*lock(&shared)))
             .unwrap();
         tauri::async_runtime::block_on(erasing).unwrap();
 
         assert!(left(&lock(&store)).is_empty(), "{:?}", left(&lock(&store)));
     }
 
-    // FLM-2197 review: Windows after its sweep lists nothing, so the pointer
-    // an earlier version left may hold the only exact name of its sign-in.
-    // While that pointer cannot be read, a save writes nothing and an erase
-    // keeps it and fails, to try again; once it reads, the erase reaches that
-    // sign-in.
+    // FLM-2197 review: Windows lists nothing, so the pointer an earlier
+    // version left may hold the only exact name of its sign-in. While that
+    // pointer cannot be read, a save writes nothing and an erase keeps it and
+    // fails, to try again; once it reads, the erase reaches that sign-in.
     #[test]
     fn keeps_an_unreadable_pointer_a_store_does_not_list() {
         struct Unreadable {
@@ -1458,18 +1462,18 @@ mod tests {
         assert_eq!(left(&store), ["bob@example.com", "last_user"]);
     }
 
-    /// A Credential Manager as Windows offers it: reads only by exact name,
-    /// and a listing of every app's items, which `names` makes only until
-    /// the store hears that an erase removed everything it listed.
+    /// Windows as the coordinator sees it: no listing of this app's items,
+    /// and a sweep of what earlier versions left, counted, which erases every
+    /// sign-in the store holds and can fail.
     #[derive(Default)]
-    struct ListsUntilSwept {
+    struct Sweeping {
         store: FakeStore,
-        swept: Cell<bool>,
-        listings: Cell<u32>,
-        listing_fails: Cell<bool>,
+        sweeps: Cell<u32>,
+        sweep_fails: Cell<bool>,
+        failing_delete: Cell<Option<&'static str>>,
     }
 
-    impl SecretStore for ListsUntilSwept {
+    impl SecretStore for Sweeping {
         fn get(&self, a: &str) -> Result<Option<String>, String> {
             self.store.get(a)
         }
@@ -1477,20 +1481,18 @@ mod tests {
             self.store.set(a, s)
         }
         fn delete(&self, a: &str) -> Result<(), String> {
+            if self.failing_delete.get() == Some(a) {
+                return Err("denied".into());
+            }
             self.store.delete(a)
         }
-        fn names(&self) -> Result<Vec<String>, String> {
-            if self.swept.get() {
-                return Ok(Vec::new());
-            }
-            self.listings.set(self.listings.get() + 1);
-            if self.listing_fails.get() {
+        fn sweep_earlier(&self) -> Result<(), String> {
+            self.sweeps.set(self.sweeps.get() + 1);
+            if self.sweep_fails.get() {
                 return Err("listing failed".into());
             }
-            self.store.names()
-        }
-        fn erased_listed(&self) {
-            self.swept.set(true);
+            let found: Vec<String> = self.store.items.borrow().keys().filter(|name| holds_credentials(name)).cloned().collect();
+            found.iter().try_for_each(|name| self.delete(name))
         }
     }
 
@@ -1498,71 +1500,64 @@ mod tests {
         store.set(jid, &format!(r#"{{"jid":"{jid}","password":"earlier","server":null}}"#)).unwrap();
     }
 
-    // FLM-2206: on Windows an earlier version's switch left a sign-in that
-    // no pointer and no device hint names. The first logout after updating
-    // lists Credential Manager to erase it, and later logouts do not list.
+    // FLM-2206 review: a logout's erase sweeps what an earlier version left
+    // on its first run only. Running it again, from a delete, a save or a
+    // read, does not list Credential Manager; the next logout sweeps again.
     #[test]
-    fn a_windows_sweep_erases_what_an_earlier_version_left_and_lists_once() {
-        let store = ListsUntilSwept::default();
+    fn sweeps_once_per_logout_and_not_when_its_erase_runs_again() {
+        let store = Sweeping::default();
         earlier_version_entry(&store, "carol@example.net");
         store.set("openpgp_passphrase:carol@example.net", "kept").unwrap();
-        store.set("mcp-token", "kept").unwrap();
         let coordinator = Coordinator::new();
         let page = Page::new("p");
         assert!(page.save(&coordinator, &store, &bob()).unwrap());
+        store.sweep_fails.set(true);
+        store.failing_delete.set(Some("bob@example.com"));
+
+        page.record(&coordinator, false, &[]);
+        assert_eq!(coordinator.erase(&store).unwrap_err(), "listing failed");
+        assert_eq!(coordinator.erase(&store).unwrap_err(), "denied");
+        assert!(page.save(&coordinator, &store, &alice()).is_err());
+        assert!(coordinator.load(&store).is_err());
+        assert_eq!(store.sweeps.get(), 1);
+
+        store.sweep_fails.set(false);
+        store.failing_delete.set(None);
+        assert!(coordinator.load(&store).unwrap().is_none());
+        assert_eq!(left(&store.store), ["carol@example.net", "openpgp_passphrase:carol@example.net"]);
+        assert_eq!(store.sweeps.get(), 1);
 
         page.record(&coordinator, false, &[]);
         coordinator.erase(&store).unwrap();
-        assert_eq!(left(&store.store), ["mcp-token", "openpgp_passphrase:carol@example.net"]);
-        assert_eq!(store.listings.get(), 1);
-
-        earlier_version_entry(&store, "dave@example.org");
-        assert!(page.save(&coordinator, &store, &alice()).unwrap());
-        page.record(&coordinator, false, &[]);
-        coordinator.erase(&store).unwrap();
-        assert_eq!(left(&store.store), ["dave@example.org", "mcp-token", "openpgp_passphrase:carol@example.net"]);
-        assert_eq!(store.listings.get(), 1);
+        assert_eq!(left(&store.store), ["openpgp_passphrase:carol@example.net"]);
+        assert_eq!(store.sweeps.get(), 2);
     }
 
-    // FLM-2206: a sweep whose listing or one of whose deletes fails is not
-    // recorded, so the next erase lists again and finds what is left.
+    // FLM-2206 review: the full wipe --clear-storage asks for at startup
+    // erases the sign-ins it names without listing Credential Manager.
     #[test]
-    fn keeps_sweeping_until_a_sweep_erases_everything() {
-        let store = ListsUntilSwept {
-            store: FakeStore { failing_delete: Some("carol@example.net"), ..FakeStore::default() },
-            ..ListsUntilSwept::default()
-        };
+    fn erases_a_startup_wipe_without_sweeping() {
+        let store = Sweeping::default();
         earlier_version_entry(&store, "carol@example.net");
-        earlier_version_entry(&store, "dave@example.org");
-        store.listing_fails.set(true);
+        save(&store, &bob()).unwrap();
         let coordinator = Coordinator::new();
-        Page::new("p").record(&coordinator, false, &[]);
 
-        assert_eq!(coordinator.erase(&store).unwrap_err(), "listing failed");
-        assert_eq!(left(&store.store), ["carol@example.net", "dave@example.org"]);
-        store.listing_fails.set(false);
-        assert_eq!(coordinator.erase(&store).unwrap_err(), "denied");
-        assert_eq!(left(&store.store), ["carol@example.net"]);
-        assert!(!store.swept.get());
-
-        let store = ListsUntilSwept { store: FakeStore { items: store.store.items, ..FakeStore::default() }, ..store };
+        assert!(coordinator.record(true, &[], "p".into(), 1, &[], false));
         coordinator.erase(&store).unwrap();
-        assert!(left(&store.store).is_empty(), "{:?}", left(&store.store));
-        assert_eq!(store.listings.get(), 3);
-        assert!(store.swept.get());
+
+        assert_eq!(left(&store.store), ["carol@example.net"]);
+        assert_eq!(store.sweeps.get(), 0);
     }
 
     // FLM-2206: ordinary startup reads the saved sign-in; it must not list
     // Credential Manager, nor ask any keychain for more than before.
     #[test]
-    fn reads_the_saved_sign_in_without_listing_the_store() {
-        let store = ListsUntilSwept::default();
+    fn reads_the_saved_sign_in_without_sweeping() {
+        let store = Sweeping::default();
         save(&store, &bob()).unwrap();
-        let coordinator = Coordinator::new();
 
-        assert_eq!(coordinator.load(&store).unwrap().unwrap().jid, "bob@example.com");
+        assert_eq!(Coordinator::new().load(&store).unwrap().unwrap().jid, "bob@example.com");
 
-        assert_eq!(store.listings.get(), 0);
-        assert!(!store.swept.get());
+        assert_eq!(store.sweeps.get(), 0);
     }
 }

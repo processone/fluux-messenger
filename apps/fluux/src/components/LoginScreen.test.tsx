@@ -1415,7 +1415,7 @@ describe('LoginScreen credential validation', () => {
         fireEvent.change(container.querySelector('#password')!, { target: { value: 'typed-secret' } })
         fireEvent.click(screen.getByRole('button', { name: 'login.connect' }))
         await waitFor(() => expect(mockNativeDelete).toHaveBeenCalledOnce())
-        expect(mockNativeRecord).toHaveBeenCalledExactlyOnceWith({ explicit: false, accounts: expect.any(Array), page: expect.any(String), seq: expect.any(Number), earlier: [] })
+        expect(mockNativeRecord).toHaveBeenCalledExactlyOnceWith({ explicit: false, accounts: expect.any(Array), page: expect.any(String), seq: expect.any(Number), earlier: [], sweep: true })
         expect(mockNativeRecord.mock.invocationCallOrder[0]).toBeLessThan(mockNativeDelete.mock.invocationCallOrder[0])
         await act(() => new Promise(resolve => setTimeout(resolve, 0)))
         expect(mockConnect).not.toHaveBeenCalled()
@@ -1428,7 +1428,8 @@ describe('LoginScreen credential validation', () => {
     })
     // FLM-2197: an earlier version can leave a saved password while the
     // webview's saved-credentials flag is gone; unticking Remember me still
-    // asks the keychain to erase it before signing in.
+    // asks the keychain to erase it before signing in. FLM-2206: that erase
+    // may sweep what earlier versions left for accounts nothing names.
     it('erases a password an earlier version left when Remember me is unticked', async () => {
         setTestPlatform('desktop', 'windows')
         mockHasSavedCredentials.mockReturnValue(false)
@@ -1444,7 +1445,7 @@ describe('LoginScreen credential validation', () => {
         fireEvent.click(screen.getByRole('button', { name: 'login.connect' }))
 
         await waitFor(() => expect(mockConnect).toHaveBeenCalledOnce())
-        expect(mockNativeRecord).toHaveBeenCalledExactlyOnceWith({ explicit: false, accounts: expect.any(Array), page: expect.any(String), seq: expect.any(Number), earlier: [] })
+        expect(mockNativeRecord).toHaveBeenCalledExactlyOnceWith({ explicit: false, accounts: expect.any(Array), page: expect.any(String), seq: expect.any(Number), earlier: [], sweep: true })
         expect(mockNativeDelete).toHaveBeenCalledOnce()
     })
     // FLM-2197 review: an unticked sign-in's erase that the app did not

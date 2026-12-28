@@ -172,13 +172,15 @@ stores are not uploaded to ProcessOne's push service.
 Logout offers a choice to retain or clear local data. Either way, logout erases
 every remembered password from the system credential store, including those
 earlier versions saved, as does signing in with Remember me unticked. Windows
-cannot list one app's saved passwords alone, so at the first such erase after
-updating, Fluux lists every credential saved in your Windows account once, to
-find the passwords earlier versions saved. Windows returns each credential
-with its secret: Fluux keeps only the names of its own sign-ins, reads no
-secret, and clears the list from its memory at once. When that erase removed
-everything it found, Fluux records it on the device and does not list again;
-if it failed, the next erase lists again. From then on, Fluux erases the
+cannot list one app's saved passwords alone, so at the first logout or sign-in
+with Remember me unticked after updating, Fluux lists every credential saved in
+your Windows account once, to find the passwords earlier versions saved.
+Windows returns each credential with its secret: Fluux keeps only the names of
+its own sign-ins, reads no secret, and clears the list from its memory at once.
+When that listing and the erases it led to succeeded, Fluux records it on this
+PC and does not list again; if they failed, the next logout or sign-in with
+Remember me unticked lists again. If Fluux cannot keep that record, it does
+not list. From then on, Fluux erases the
 passwords of the accounts this device remembers using, and erases an account's
 password when you sign in to another account with Remember me. The window hands
 each erase to the native part of Fluux, which keeps it. If the store refuses a
