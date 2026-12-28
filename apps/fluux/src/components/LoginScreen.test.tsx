@@ -115,7 +115,8 @@ vi.mock('@/hooks', () => ({
 
 // Mock session storage
 const { mockSaveSession } = vi.hoisted(() => ({ mockSaveSession: vi.fn() }))
-vi.mock('@/utils/sessionStorage', () => ({
+vi.mock('@/utils/sessionStorage', async (original) => ({
+    ...(await original<typeof import('@/utils/sessionStorage')>()),
     saveSession: mockSaveSession,
 }))
 
@@ -890,14 +891,12 @@ describe('LoginScreen Remember me opt-out with a saved sign-in the form did not 
     })
 })
 
-// FLM-2167 review on Android, and FLM-2205 on iPhone, macOS, Windows and
-// Linux: the saved password fills the form only for the account entered last,
-// and never travels with a change to another account.
+// A saved password fills the form only for the account and server entered
+// last, and never travels with a change to another one. Android keeps its own
+// store; iPhone and macOS stand for the other keychains, which share this code.
 describe.each([
     { name: 'iPhone', shell: 'mobile', os: 'ios' },
     { name: 'macOS', shell: 'desktop', os: 'macos' },
-    { name: 'Windows', shell: 'desktop', os: 'windows' },
-    { name: 'Linux', shell: 'desktop', os: 'linux' },
     { name: 'Android', shell: 'mobile', os: 'android' },
 ] as const)('LoginScreen saved password on $name', ({ shell, os }) => {
     // As the form saves it: the server is the target the empty field resolved to.
@@ -906,6 +905,7 @@ describe.each([
     beforeEach(() => {
         vi.clearAllMocks()
         localStorage.clear()
+        sessionStorage.clear()
         useLoginPrefillStore.getState().clearPrefill()
         mockGetDomainFromJid.mockImplementation((jid: string) => jid.split('@')[1] ?? null)
         // The sign-in that saved it, the last one entered.
@@ -926,12 +926,12 @@ describe.each([
         mockGetCredentials.mockReset()
         useLoginPrefillStore.getState().clearPrefill()
         localStorage.clear()
+        sessionStorage.clear()
     })
 
     const field = (container: HTMLElement, id: 'jid' | 'password' | 'server') => container.querySelector(`#${id}`) as HTMLInputElement
 
-    // FLM-2167 review, and the captain's choice for the server (FLM-2205 on
-    // the other platforms): a saved password is bound to its account and server.
+    // Another server than the one it was saved for asks for the password again too.
     it.each([
         ['account', LAST_LOGIN_JID, 'second@example.com', 'jid'],
         ['server', 'xmpp-last-server', 'other.example.net', 'server'],
@@ -1000,6 +1000,39 @@ describe.each([
         await waitFor(() => expect(mockConnect).toHaveBeenCalledWith(
             expect.objectContaining({ jid: 'first@example.com', password: 'first-secret' }),
         ))
+    })
+
+    // A reload restores the tab's session before it reads the keychain: once
+    // the person signs in to another account or server, the session they
+    // replaced must not reopen it.
+    it.each([
+        ['account', 'jid', 'second@example.com'],
+        ['server', 'server', 'other.example.net'],
+    ] as const)('retires the tab session of the replaced %s even when the new sign-in fails', async (_, id, value) => {
+        const { saveSession, getSession } = await vi.importActual<typeof import('@/utils/sessionStorage')>('@/utils/sessionStorage')
+        saveSession(saved.jid, saved.password, saved.server)
+        mockConnect.mockRejectedValue(new Error('not-authorized'))
+        const { container } = render(<LoginScreen />)
+        await waitFor(() => expect(field(container, 'password')).toHaveValue('first-secret'))
+
+        fireEvent.change(field(container, id), { target: { value } })
+        fireEvent.change(field(container, 'password'), { target: { value: 'second-secret' } })
+        fireEvent.click(screen.getByRole('button', { name: 'login.connect' }))
+
+        await waitFor(() => expect(mockConnect).toHaveBeenCalledWith(expect.objectContaining({ password: 'second-secret' })))
+        expect(getSession()).toBeNull()
+    })
+
+    it('keeps the tab session when the person signs in to the same account again', async () => {
+        const { saveSession, getSession } = await vi.importActual<typeof import('@/utils/sessionStorage')>('@/utils/sessionStorage')
+        saveSession(saved.jid, saved.password, saved.server)
+        const { container } = render(<LoginScreen />)
+        await waitFor(() => expect(field(container, 'password')).toHaveValue('first-secret'))
+
+        fireEvent.click(screen.getByRole('button', { name: 'login.connect' }))
+
+        await waitFor(() => expect(mockConnect).toHaveBeenCalled())
+        expect(getSession()).toEqual({ jid: saved.jid, password: saved.password, server: saved.server })
     })
 
     it('leaves the saved password out when a link chooses the account during the read', async () => {

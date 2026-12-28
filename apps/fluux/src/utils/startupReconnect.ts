@@ -30,6 +30,15 @@ export function standaloneStartupReconnect(): StandaloneStartupReconnect | null 
   return null
 }
 
+// A host name ignores case (DNS); the scheme is lowercase already, and a port,
+// path or query stays as written, since it can lead somewhere else.
+const TARGET_HOST = /^((?:tcp|tls|wss?):\/\/)?(\[[^\]]*\]|[^/:?#@]*)(?=[/:?#]|$)/
+
+function connectionTarget(jid: string, server: string): string {
+  return getConnectionServerOptions(jid.trim(), server).server
+    .replace(TARGET_HOST, (_, scheme: string | undefined, host: string) => (scheme ?? '') + host.toLowerCase())
+}
+
 /**
  * Whether a saved sign-in may sign in to the account and server given. A saved
  * password is bound to the account and the server it was saved for, servers
@@ -38,5 +47,5 @@ export function standaloneStartupReconnect(): StandaloneStartupReconnect | null 
  */
 export function savedSignInFits(saved: { jid: string; server: string | null }, jid: string, server: string): boolean {
   if (getBareJid(saved.jid.trim()) !== getBareJid(jid.trim())) return false
-  return getConnectionServerOptions(saved.jid.trim(), saved.server || '').server === getConnectionServerOptions(jid.trim(), server).server
+  return connectionTarget(saved.jid, saved.server || '') === connectionTarget(jid, server)
 }

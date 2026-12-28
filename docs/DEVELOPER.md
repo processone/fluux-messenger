@@ -925,14 +925,19 @@ app still owed, so a Remember me save after it would not ask again. Unticking Re
 saved sign-ins even when the form did not load them, such as when a link chose the account, and the
 sign-in waits for that erase.
 
-A saved password belongs to the account and server it was saved for (`savedSignInFits`), servers
-compared as the connection targets both resolve to, on every keychain. The sign-in form, startup, the
-FAST fallback and the keychain retry use it only for the account and server last entered in the form
-(`xmpp-last-jid` and `xmpp-last-server`), which the form writes before its save: a save that failed
-leaves an earlier account's password in the keychain, and that account is not reopened. The form
-leaves the saved password out when a link chooses the account while it reads the keychain, and
-empties the password field when the account or server changes, by typing or a link, unless the
-person typed the password.
+A saved password belongs to the account and server it was saved for (`savedSignInFits`), on every
+keychain. Servers are compared as the connection targets both resolve to, with the host name in any
+case but the route kind, port, path and query as written. The sign-in form and the keychain startup
+use it only for the account and server last entered in the form (`xmpp-last-jid` and
+`xmpp-last-server`), which the form writes before its save: a save that failed leaves an earlier
+account's password in the keychain, and that account is not reopened. When no account was entered
+yet (`xmpp-last-jid` is absent), they take the keychain record as it is. The FAST fallback and the
+keychain retry run only when an account was entered, and only with a password saved for that account
+and server. The form leaves the saved password out when a link chooses the account while it reads the
+keychain, and empties the password field when the account or server changes, by typing or a link,
+unless the person typed the password. On a keychain platform, a sign-in to another account or server
+than the tab session's also removes that session, which a reload, such as the desktop one after a long
+sleep, would otherwise restore before reading the keychain.
 
 The keychain service name stays `com.processone.fluux`. On macOS, `macos_secrets.rs` packs
 remembered credentials, `last_user`, OpenPGP passphrases (including inactive accounts), and the MCP token

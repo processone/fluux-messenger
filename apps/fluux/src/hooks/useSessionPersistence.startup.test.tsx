@@ -91,12 +91,11 @@ vi.mock('@fluux/sdk/react', () => ({
 }))
 
 const JID = 'user@example.com'
-// The platforms that remember a password in a native store.
+// Android keeps its own store; iPhone and macOS stand for the other keychains,
+// which share this code.
 const SAVED_PASSWORD_PLATFORMS = [
   { name: 'iPhone', shell: 'mobile', os: 'ios' },
   { name: 'macOS', shell: 'desktop', os: 'macos' },
-  { name: 'Windows', shell: 'desktop', os: 'windows' },
-  { name: 'Linux', shell: 'desktop', os: 'linux' },
   { name: 'Android', shell: 'mobile', os: 'android' },
 ] as const
 const LOGIN_LINK = 'xmpp:alice@other.example?connect;server=wss://other.example/ws'
@@ -344,9 +343,8 @@ describe('useSessionPersistence — startup owner', () => {
       expect(localStorage.getItem(`fluux:fast-token:${JID}`)).toBeNull()
     })
 
-    // FLM-2167 review, the captain's choice, and FLM-2205 on the other
-    // platforms: a password saved for another server is not sent to the server
-    // chosen since.
+    // A password saved for another server is not sent to the server chosen
+    // since: the person types it again.
     it.each(SAVED_PASSWORD_PLATFORMS)('offers no fallback password on $name when it was saved for another server', async ({ shell, os }) => {
       setPlatformForTesting({ shell, os })
       seedFastToken(JID, 'other.example.net')
@@ -501,9 +499,8 @@ describe('useSessionPersistence — startup owner', () => {
       expect(getSession()).toBeNull()
     })
 
-    // FLM-2167 review on Android, FLM-2205 on the other platforms: the
-    // keychain still holds an earlier account when the account entered last
-    // was not saved; startup must not reopen it.
+    // The keychain still holds an earlier account when the account entered
+    // last was not saved: startup must not reopen it.
     it.each(SAVED_PASSWORD_PLATFORMS)('does not reopen on $name a saved sign-in for another account than the last one entered', async ({ shell, os }) => {
       setPlatformForTesting({ shell, os })
       seedKeychain('second@example.com')
@@ -516,9 +513,8 @@ describe('useSessionPersistence — startup owner', () => {
       expect(mockConnect).not.toHaveBeenCalled()
     })
 
-    // FLM-2167 review, the captain's choice, and FLM-2205 on the other
-    // platforms: the saved password is bound to its server too, so a server
-    // chosen since asks for the password again.
+    // The saved password is bound to its server too: a server chosen since
+    // asks for the password again.
     it.each(SAVED_PASSWORD_PLATFORMS)('does not reopen on $name a saved sign-in for another server than the last one entered', async ({ shell, os }) => {
       setPlatformForTesting({ shell, os })
       seedKeychain(JID, 'other.example.net')

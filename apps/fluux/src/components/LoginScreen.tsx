@@ -13,7 +13,7 @@ import { BrandMark } from './brand/BrandMark'
 import { detectRenderLoop } from '@/utils/renderLoopDetector'
 import { useConnectionStatus, useConnectionActions, useXMPPContext, deleteFastToken, classifyConnectionError, validateBareJid, connectionStore } from '@fluux/sdk'
 import { Loader2, KeyRound, Eye, EyeOff, Wrench, AlertTriangle } from 'lucide-react'
-import { saveSession } from '@/utils/sessionStorage'
+import { clearSession, getSession, saveSession } from '@/utils/sessionStorage'
 import { onSignInAccepted } from '@/utils/signInAccepted'
 import { getResource } from '@/utils/xmppResource'
 import {
@@ -489,6 +489,11 @@ export function LoginScreen({ claimConnection }: LoginScreenProps) {
     // can use it even when the server field was left empty (hidden by default).
     localStorage.setItem(STORAGE_KEY_JID, loginJid)
     localStorage.setItem(STORAGE_KEY_SERVER, actualServer || server)
+    // A reload restores this tab's session before it reads the keychain: one
+    // another account or server left must not reopen it once the person chose
+    // this one, even if this sign-in fails.
+    const heldSession = platform().nativeKeychain ? getSession() : null
+    if (heldSession && !savedSignInFits(heldSession, loginJid, server)) clearSession()
 
     // Save remember me preference
     localStorage.setItem(STORAGE_KEY_REMEMBER, rememberMe ? 'true' : 'false')
