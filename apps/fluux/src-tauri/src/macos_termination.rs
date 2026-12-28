@@ -85,16 +85,16 @@ pub(super) fn install(
         if !ffi::class_getInstanceMethod(class, selector).is_null() {
             return false;
         }
-        let method: unsafe extern "C-unwind" fn(
+        type ShouldTerminate = unsafe extern "C-unwind" fn(
             &AnyObject,
             Sel,
             &NSApplication,
-        ) -> NSApplicationTerminateReply = should_terminate;
+        ) -> NSApplicationTerminateReply;
         // NSApplicationTerminateReply is NSUInteger on the supported 64-bit targets.
         ffi::class_addMethod(
             class.cast_mut(),
             selector,
-            mem::transmute::<_, Imp>(method),
+            mem::transmute::<ShouldTerminate, Imp>(should_terminate),
             c"Q@:@".as_ptr(),
         )
         .as_bool()
