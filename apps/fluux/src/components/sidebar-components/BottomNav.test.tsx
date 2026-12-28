@@ -158,7 +158,7 @@ describe('BottomNav (FLM-757: thumb-friendly phone navigation, Saved in the bar)
 describe('MoreList', () => {
   const renderMore = (props: Partial<ComponentProps<typeof MoreList>> = {}) => {
     const onNavigate = vi.fn()
-    render(<MoreList onNavigate={onNavigate} isAdmin={false} pendingRequests={0} account={<button>Account row</button>} {...props} />)
+    render(<MoreList onNavigate={onNavigate} isAdmin={false} pendingRequests={0} account={<button type="button">Account row</button>} {...props} />)
     return onNavigate
   }
 
@@ -199,7 +199,7 @@ describe('MoreList', () => {
   it('class guard: the account wrapper size selector matches the real Avatar presence indicator and nothing else in it', () => {
     renderMore({
       account: (
-        <button data-testid="account-row">
+        <button type="button" data-testid="account-row">
           <Avatar identifier="you@example.org" name="you" presence="online" size="header" fallbackColor="#336699" />
         </button>
       ),
