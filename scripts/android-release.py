@@ -49,13 +49,8 @@ def run(*command, signing=False):
     return result.stdout.strip()
 
 
-def configure(tag, commit, config):
-    name, code = version(tag)
-    if not re.fullmatch(r"[0-9a-f]{40}", commit):
-        raise ValueError("Expected the full release commit SHA")
-    target = run("git", "rev-parse", "--verify", f"refs/tags/{tag}^{{commit}}")
-    if target != commit or run("git", "rev-parse", "HEAD") != commit:
-        raise ValueError("Release tag, expected commit and checkout must match")
+def require_clean_checkout():
+    """Shared by the APK and Play AAB lanes: packaging starts from a clean checkout with no local overrides."""
     if run("git", "status", "--porcelain") or PROJECT.exists() or PROJECT.is_symlink():
         raise ValueError("Release packaging requires a clean checkout without a generated Android project")
     if run("git", "ls-files", "--others", "--ignored", "--exclude-standard", "--",
@@ -64,13 +59,27 @@ def configure(tag, commit, config):
         for name in os.environ
     ):
         raise ValueError("Release packaging does not accept local frontend environment overrides")
-    overlay = {
+
+
+def tauri_overlay(name, code):
+    return {
         "productName": LABEL,
         "identifier": PACKAGE,
         "version": name,
         "app": {"windows": [{"title": LABEL, "useHttpsScheme": False}]},
         "bundle": {"android": {"minSdkVersion": MIN_SDK, "versionCode": code, "autoIncrementVersionCode": False}},
     }
+
+
+def configure(tag, commit, config):
+    name, code = version(tag)
+    if not re.fullmatch(r"[0-9a-f]{40}", commit):
+        raise ValueError("Expected the full release commit SHA")
+    target = run("git", "rev-parse", "--verify", f"refs/tags/{tag}^{{commit}}")
+    if target != commit or run("git", "rev-parse", "HEAD") != commit:
+        raise ValueError("Release tag, expected commit and checkout must match")
+    require_clean_checkout()
+    overlay = tauri_overlay(name, code)
     with config.open("x", encoding="utf-8") as output:
         json.dump(overlay, output, indent=2)
         output.write("\n")
