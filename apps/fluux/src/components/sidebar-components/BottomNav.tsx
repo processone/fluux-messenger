@@ -64,7 +64,7 @@ export function BottomNav({ current, onNavigate, unreadChats, roomTone, roomMent
       aria-label={opts.name ?? label}
       aria-current={active ? 'page' : undefined}
       onClick={() => onNavigate(view)}
-      className={`relative flex min-h-[48px] min-w-0 flex-1 basis-0 flex-col items-center justify-start gap-0.5 px-0 py-1 text-center text-[length:clamp(11px,0.75rem,12px)] leading-[1.15] transition-colors ${active ? 'text-fluux-brand font-medium' : 'text-fluux-muted'}`}
+      className={`relative flex min-h-[48px] min-w-0 flex-1 basis-0 flex-col items-center justify-start gap-0.5 px-0 py-1 text-center text-[length:clamp(11px,0.75rem,5.4vw)] leading-[1.15] transition-colors ${active ? 'text-fluux-brand font-medium' : 'text-fluux-muted'}`}
     >
       <span className={`relative flex h-[32px] w-full max-w-14 items-center justify-center rounded-full transition-colors ${active ? 'bg-fluux-brand/15' : ''}`}>
         <span className="relative flex">

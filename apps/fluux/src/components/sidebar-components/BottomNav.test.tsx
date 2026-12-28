@@ -125,11 +125,11 @@ describe('BottomNav (FLM-757: thumb-friendly phone navigation, Saved in the bar)
 
   // FLM-760 native proof at the largest text: five labels broke inside words and the icons sat at
   // different heights. Class guard: labels break a word only when it cannot fit (break-word, not
-  // anywhere), scale within a pixel range, and the icon pill is top-aligned in every tab.
-  it('class guard: tab labels wrap at word boundaries, scale within a pixel range and align icons at the top', () => {
+  // anywhere), scale with the root size up to a share of the width, and the icon pill is top-aligned in every tab.
+  it('class guard: tab labels wrap at word boundaries, scale with the root size up to a share of the width and align icons at the top', () => {
     renderNav()
     for (const tab of screen.getAllByRole('button')) {
-      expect(tab.className).toMatch(/text-\[length:clamp\(\d+px,[\d.]+rem,\d+px\)\]/)
+      expect(tab.className).toMatch(/text-\[length:clamp\(\d+px,[\d.]+rem,[\d.]+vw\)\]/)
       expect(tab.className).toMatch(/\bjustify-start\b/)
       const label = tab.querySelector(':scope > span:last-child') as HTMLElement
       expect(label.className).toContain('[overflow-wrap:break-word]')
