@@ -468,7 +468,7 @@ describe('performLogout', () => {
 
       await performLogout({ disconnect, jid: JID, shouldCleanLocalData })
 
-      expect(vi.mocked(deleteCredentials).mock.calls).toEqual([[], [{ ...options, recorded }]])
+      expect(vi.mocked(deleteCredentials).mock.calls).toEqual([[], [expect.objectContaining({ ...options, recorded })]])
     } finally { restore() }
   })
 

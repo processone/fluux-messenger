@@ -1,12 +1,14 @@
 /**
  * Keychain utilities for storing credentials securely
- * Uses the native OS keychain through Tauri commands (macOS and iOS Keychain, Windows Credential Manager, etc.)
+ * Uses the native OS keychain through Tauri commands (macOS and iOS Keychain, Windows Credential Manager,
+ * a file sealed with an Android Keystore key, etc.)
  */
 
 // Note: invoke is imported dynamically inside functions to avoid loading Tauri APIs in web mode
 
 import { platform } from '@/platform'
 import { knownLoginAccounts } from '@/utils/loginMinimum'
+import { savedPasswordKept } from '@/utils/savedPasswordNotice'
 
 export interface StoredCredentials {
   jid: string
@@ -22,6 +24,11 @@ export interface DeleteCredentialsOptions {
    * the two hold that action no longer than the deadline.
    */
   recorded?: CredentialErase
+  /**
+   * Android: a full wipe's erase. Elsewhere a full wipe says so when it
+   * records its erase (CredentialEraseOptions).
+   */
+  force?: boolean
 }
 
 /** What recording an erase came to. */
@@ -46,7 +53,8 @@ const MACOS_LOGOUT_AUTHORIZATION_TIMEOUT_MS = 120_000
  * Starts a native credential error raised because the keychain could not be
  * reached: locked, its unlock prompt dismissed, or (Linux) no Secret Service
  * running. Set by the desktop credential commands outside macOS
- * (`credential_error` in `src-tauri/src/main.rs`).
+ * (`credential_error` in `src-tauri/src/main.rs`), and by Android's credential
+ * plugin for any read that fails short of finding nothing saved.
  */
 const KEYCHAIN_UNAVAILABLE_PREFIX = 'keychain-unavailable:'
 
@@ -90,17 +98,6 @@ let latestRecord: Promise<unknown> = Promise.resolve()
 // for. Until it does, that erase may never run.
 let latestRecordKept = true
 
-/** Reset the per-launch keychain state between tests. */
-export function resetKeychainLaunchStateForTesting(): void {
-  keychainUnavailableThisLaunch = false
-  latestSave = Promise.resolve()
-  page = drawPageId()
-  asked = 0
-  erasesAsked = 0
-  latestRecord = Promise.resolve()
-  latestRecordKept = true
-}
-
 function withinDeadline<T>(work: Promise<T>, timeoutMs: number, late: T): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined
   const deadline = new Promise<T>((resolve) => { timer = setTimeout(() => resolve(late), timeoutMs) })
@@ -129,11 +126,47 @@ export function isEarlierErasePending(error: unknown): boolean {
  * This allows showing the login form immediately on first run
  */
 export function hasSavedCredentials(): boolean {
-  return localStorage.getItem(STORAGE_KEY_HAS_CREDENTIALS) === 'true'
+  if (localStorage.getItem(STORAGE_KEY_HAS_CREDENTIALS) !== 'true') return false
+  // Android: a save asked before an unticked Remember me sign-in can land after
+  // that sign-in's erase gave up waiting, and set the flag again. The choice
+  // the sign-in form saved (xmpp-remember-me) still says not to use it.
+  return !usesAndroidCredentialStore() || localStorage.getItem('xmpp-remember-me') === 'true'
+}
+
+// Android's store (CredentialStorePlugin.kt) erases without a prompt and
+// confirms each erase, unlike a keychain; deleteCredentials relies on both.
+function usesAndroidCredentialStore(): boolean {
+  const host = platform()
+  return host.shell === 'mobile' && host.os === 'android'
+}
+
+// Android's saves and erases, each settled either way, chained in the order
+// they were asked: an erase then lands after every earlier save and before
+// every later one. Each one sets the erase notice (savedPasswordNotice.ts) when
+// it finishes, so the notice follows the latest change the store made.
+let androidStoreQueue: Promise<unknown> = Promise.resolve()
+
+function inAndroidStoreOrder<T>(task: () => Promise<T>): Promise<T> {
+  const turn = androidStoreQueue.then(task)
+  androidStoreQueue = turn.catch(() => {})
+  return turn
 }
 
 // The latest keychain save, settled either way (see credentialSaveSettled).
 let latestSave: Promise<unknown> = Promise.resolve()
+
+/** Reset the per-launch keychain state between tests. */
+export function resetKeychainLaunchStateForTesting(): void {
+  keychainUnavailableThisLaunch = false
+  androidStoreQueue = Promise.resolve()
+  latestSave = Promise.resolve()
+  savedPasswordKept.setState(false, true)
+  page = drawPageId()
+  asked = 0
+  erasesAsked = 0
+  latestRecord = Promise.resolve()
+  latestRecordKept = true
+}
 
 /**
  * Resolves once the latest keychain save has finished, whether it worked or
@@ -156,7 +189,9 @@ export function saveCredentials(
   password: string,
   server: string | null
 ): Promise<void> {
-  const save = writeCredentials(jid, password, server)
+  const save = usesAndroidCredentialStore()
+    ? inAndroidStoreOrder(() => writeCredentials(jid, password, server))
+    : writeCredentials(jid, password, server)
   latestSave = save.catch(() => {})
   return save
 }
@@ -170,6 +205,7 @@ async function writeCredentials(
     console.warn('Keychain storage is only available in the native apps')
     return
   }
+  if (usesAndroidCredentialStore()) return writeAndroidCredentials(jid, password, server)
 
   const erasesBefore = erasesAsked
   const recordBefore = latestRecord
@@ -187,6 +223,23 @@ async function writeCredentials(
   if (saved && erasesAsked === erasesBefore) localStorage.setItem(STORAGE_KEY_HAS_CREDENTIALS, 'true')
   keychainUnavailableThisLaunch = false
   console.log(saved ? '[Fluux] Keychain: credentials saved' : '[Fluux] Keychain: save overtaken by a later erase')
+}
+
+// Android orders its saves and erases itself (androidStoreQueue), so the app
+// gets no page id or place for them.
+async function writeAndroidCredentials(
+  jid: string,
+  password: string,
+  server: string | null
+): Promise<void> {
+  console.log('[Fluux] Keychain: saving credentials')
+  const { invoke } = await import('@tauri-apps/api/core')
+  await invoke('save_credentials', { jid, password, server })
+  // Set flag so we know to check keychain on next launch
+  localStorage.setItem(STORAGE_KEY_HAS_CREDENTIALS, 'true')
+  keychainUnavailableThisLaunch = false
+  savedPasswordKept.setState(false, true)
+  console.log('[Fluux] Keychain: credentials saved')
 }
 
 /**
@@ -250,10 +303,11 @@ export async function getCredentials(): Promise<StoredCredentials | null> {
  * reaches the app. The keychain is reached even when this page knows of no
  * save, since an earlier version may have left one. Waits, within the
  * keychain deadline, for the app to answer; the deleteCredentials of the same
- * action takes that wait off its own deadline.
+ * action takes that wait off its own deadline. Android records nothing: its
+ * erase takes its place among its saves in androidStoreQueue instead.
  */
 export async function markCredentialErasePending(options: CredentialEraseOptions = {}): Promise<CredentialErase> {
-  if (!platform().nativeKeychain) return { kept: true, waitedMs: 0 }
+  if (!platform().nativeKeychain || usesAndroidCredentialStore()) return { kept: true, waitedMs: 0 }
   // Elapsed time on a clock no correction of the date moves, so one deadline holds.
   const started = performance.now()
   asked += 1
@@ -297,10 +351,12 @@ export async function markCredentialErasePending(options: CredentialEraseOptions
  * sign-in, runs it. Its native call goes on after the deadline. Resolves,
  * once this attempt is over, to whether the latest erase this page asked for
  * is done; when it is not, a password it removes may stay until a later
- * attempt.
+ * attempt. Android erases its store whatever the flag says, since its erase
+ * shows no prompt and the flag lags a save still running, and resolves true:
+ * its erase notice (savedPasswordNotice.ts) shows a failure.
  */
 export async function deleteCredentials(options: DeleteCredentialsOptions = {}): Promise<boolean> {
-  const { purpose, recorded } = options
+  const { purpose, recorded, force = false } = options
   const host = platform()
   const deadlineMs = purpose === 'logout' && host.shell === 'desktop' && host.os === 'macos'
     ? MACOS_LOGOUT_AUTHORIZATION_TIMEOUT_MS
@@ -310,6 +366,10 @@ export async function deleteCredentials(options: DeleteCredentialsOptions = {}):
   if (!host.nativeKeychain) {
     localStorage.removeItem(STORAGE_KEY_HAS_CREDENTIALS)
     console.log('[Fluux] Keychain: delete skipped (no native keychain)')
+    return true
+  }
+  if (usesAndroidCredentialStore()) {
+    await eraseAndroidCredentials(force, timeoutMs)
     return true
   }
   // Without its record, the app has no erase to run: asking it to would
@@ -334,4 +394,36 @@ export async function deleteCredentials(options: DeleteCredentialsOptions = {}):
     console.error('[Fluux] Keychain: failed to delete credentials; the next erase tries again:', error)
   }
   return erased && latestRecordKept
+}
+
+async function eraseAndroidCredentials(force: boolean, timeoutMs: number): Promise<void> {
+  try {
+    console.log('[Fluux] Keychain: deleting credentials')
+    // Queued before any await, so a save asked after this call waits for it.
+    // The flag follows the queue too: a save that finishes after the deadline
+    // below sets it again, and this erase clears it after that save. The
+    // notice is set when the erase itself finishes, not at that deadline,
+    // which an earlier save still running can outlast.
+    const native = inAndroidStoreOrder(async () => {
+      try {
+        const { invoke } = await import('@tauri-apps/api/core')
+        await (force ? invoke('delete_credentials', { force: true }) : invoke('delete_credentials'))
+        savedPasswordKept.setState(false, true)
+      } catch (error) {
+        savedPasswordKept.setState(true, true)
+        throw error
+      } finally {
+        localStorage.removeItem(STORAGE_KEY_HAS_CREDENTIALS)
+      }
+    })
+    const settled = await withinDeadline(native.then(() => true), timeoutMs, false)
+    if (!settled) throw new Error(`delete_credentials timed out after ${timeoutMs}ms`)
+    console.log('[Fluux] Keychain: credentials deleted')
+  } catch (error) {
+    console.error('[Fluux] Keychain: failed to delete credentials:', error)
+  } finally {
+    // Clear the local flag even when native keychain access fails/times out.
+    // This prevents the app from repeatedly waiting on a broken keychain backend.
+    localStorage.removeItem(STORAGE_KEY_HAS_CREDENTIALS)
+  }
 }

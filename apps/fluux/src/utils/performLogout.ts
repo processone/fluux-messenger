@@ -56,7 +56,9 @@ export async function performLogout({ disconnect, push, jid, shouldCleanLocalDat
   clearQueuedDeepLinks()
   let disconnecting: Promise<void>
   let erase: CredentialErase | undefined
-  const androidPush = platform().hasAndroidPushBridge
+  let forgetting: Promise<boolean> | undefined
+  const host = platform()
+  const androidPush = host.hasAndroidPushBridge
   if (shouldCleanLocalData) logoutPreparation.setState(true, true)
   try {
     // Android can refuse logout if native revocation cannot be confirmed.
@@ -89,12 +91,19 @@ export async function performLogout({ disconnect, push, jid, shouldCleanLocalDat
     if (!androidPush) await endPushSession(push)
     if (!logoutStillCurrent()) return
     if (jid) void clearCachedPassphrase(getBareJid(jid))
-
-    // Disconnect opens the login form, whose reload on desktop can end this
-    // page before the keychain erase below; the app starts the erase recorded
-    // here itself, and the form runs it again if it failed.
-    erase = await markCredentialErasePending({ force: shouldCleanLocalData })
-    if (!logoutStillCurrent()) return
+    // Android erases its saved sign-in here, before disconnect opens the
+    // sign-in form: a sign-in made there saves after this erase in the store's
+    // queue, so it can neither cancel this erase nor be removed by it. Waited
+    // for below only while this logout is still current.
+    if (host.shell === 'mobile' && host.os === 'android') {
+      forgetting = deleteCredentials()
+    } else {
+      // Disconnect opens the login form, whose reload on desktop can end this
+      // page before the keychain erase below; the app starts the erase
+      // recorded here itself, and the form runs it again if it failed.
+      erase = await markCredentialErasePending({ force: shouldCleanLocalData })
+      if (!logoutStillCurrent()) return
+    }
     // Disconnect removes the local FAST token synchronously. An automatic
     // reload must wait for that handoff, but not for the server round-trip.
     disconnecting = disconnect({ invalidateFastToken: true })
@@ -124,7 +133,9 @@ export async function performLogout({ disconnect, push, jid, shouldCleanLocalDat
   clearSession()
 
   if (shouldCleanLocalData) {
-    await clearLocalData({ accountJid: jid, searchPurgePrepared: true, logoutStillCurrent, credentialErase: erase }).catch(() => {})
+    await clearLocalData({
+      accountJid: jid, searchPurgePrepared: true, logoutStillCurrent, credentialErase: erase, credentialsErase: forgetting,
+    }).catch(() => {})
     return
   }
 
@@ -135,10 +146,12 @@ export async function performLogout({ disconnect, push, jid, shouldCleanLocalDat
   clearAutoReconnectCredentials(jid)
   connectionStore.getState().reset()
 
-  const host = platform()
   if (host.shell === 'desktop' && host.os === 'macos') {
     // Only explicit macOS logout uses the longer authorization deadline.
     await deleteCredentials({ purpose: 'logout', recorded: erase }).catch(() => {})
+  } else if (forgetting) {
+    // Android bounds its own wait for the erase it started above.
+    await forgetting
   } else {
     // Preserve the previous outer bound on other platforms, including import/IPC stalls.
     const settled = await Promise.race([

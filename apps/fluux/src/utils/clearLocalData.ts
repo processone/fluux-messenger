@@ -64,6 +64,11 @@ interface ClearLocalDataOptions {
   /** The keychain erase the logout recorded before disconnecting. */
   credentialErase?: CredentialErase
   /**
+   * Android logout's erase, started before disconnect. Waited for instead of
+   * erasing again, which could remove a sign-in saved since.
+   */
+  credentialsErase?: Promise<unknown>
+  /**
    * When true, clears all local account data.
    * Use for CLI --clear-storage and explicit full wipes only.
    */
@@ -152,8 +157,9 @@ export async function clearLocalData(options: ClearLocalDataOptions = {}): Promi
     if (allAccounts) clearNotifiedEventMemory()
     else if (scopedJid) clearNotifiedEventMemory(scopedJid)
 
-    // 5. Delete OS keychain credentials (desktop only, no-op on web)
-    if (mayClearActiveLogin()) await deleteCredentials({ recorded: credentialErase })
+    // 5. Delete saved credentials from the native store (desktop, iOS, Android; no-op on web)
+    // Force deletion even if localStorage flags were already cleared above.
+    if (mayClearActiveLogin()) await (options.credentialsErase ?? deleteCredentials({ force: true, recorded: credentialErase }))
     console.log('[Fluux] clearLocalData: keychain done')
 
     // 6. Clear avatar cache only for explicit full wipe.

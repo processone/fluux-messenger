@@ -3,6 +3,7 @@ import { render, waitFor } from '@testing-library/react'
 import { LoginScreen } from './LoginScreen'
 import { markLoggedOut, markConnectActive } from '@/utils/reconnectIntent'
 import { deleteCredentials, getCredentials, markCredentialErasePending } from '@/utils/keychain'
+import { LAUNCH_LINK_WAIT_MS } from '@/utils/deepLinkRouter'
 
 const mockConnect = vi.fn().mockResolvedValue(undefined)
 
@@ -105,5 +106,64 @@ describe('LoginScreen — keychain auto-connect respects reconnect intent', () =
     await new Promise((r) => setTimeout(r, 50))
     expect(getCredentials).not.toHaveBeenCalled()
     expect((container.querySelector('#password') as HTMLInputElement).value).toBe('')
+  })
+
+  // Android's logout erase takes its place among its saves before disconnect,
+  // and its app holds no erase for the form to run again.
+  it('runs no erase again when the form opens after logout on Android', async () => {
+    restorePlatform?.()
+    restorePlatform = setPlatformForTesting({ shell: 'mobile', os: 'android' })
+    markLoggedOut()
+
+    const { container } = render(<LoginScreen />)
+
+    await waitFor(() => expect(container.querySelector('#jid')).toBeEnabled())
+    expect(deleteCredentials).not.toHaveBeenCalled()
+  })
+})
+
+// FLM-2167 review, FLM-2197: logout opens the form before its erase runs, and
+// the erase can fail; the eye button would show a password loaded meanwhile,
+// on Android as on desktop.
+describe.each([
+  ['mobile', 'android', ''],
+  ['desktop', 'macos', ''],
+] as const)('LoginScreen — saved password after logout on %s %s', (shell, os, shown) => {
+  beforeEach(() => {
+    localStorage.clear()
+    sessionStorage.clear()
+    mockConnect.mockClear()
+    vi.mocked(getCredentials).mockClear()
+    restorePlatform?.()
+    restorePlatform = setPlatformForTesting({ shell, os })
+  })
+
+  // Desktop first waits for a link that opened the app.
+  const formReady = (container: HTMLElement) =>
+    waitFor(() => expect(container.querySelector('#jid')).toBeEnabled(), { timeout: LAUNCH_LINK_WAIT_MS + 1000 })
+
+  it(`shows "${shown}" in the password field when the form opens after logout`, async () => {
+    markLoggedOut()
+
+    const { container } = render(<LoginScreen />)
+    await formReady(container)
+
+    expect(getCredentials).toHaveBeenCalledTimes(shown ? 1 : 0)
+    expect(container.querySelector('#password')).toHaveValue(shown)
+  })
+
+  it(`shows "${shown}" for a saved password that arrives after logout began`, async () => {
+    markConnectActive()
+    let answer!: (credentials: Awaited<ReturnType<typeof getCredentials>>) => void
+    vi.mocked(getCredentials).mockImplementationOnce(() => new Promise((resolve) => { answer = resolve }))
+
+    const { container } = render(<LoginScreen />)
+    await waitFor(() => expect(getCredentials).toHaveBeenCalled(), { timeout: LAUNCH_LINK_WAIT_MS + 1000 })
+    markLoggedOut()
+    answer({ jid: 'user@example.com', password: 'secret', server: 'wss://example.com/ws' })
+    await formReady(container)
+
+    expect(container.querySelector('#password')).toHaveValue(shown)
+    expect(mockConnect).not.toHaveBeenCalled()
   })
 })
