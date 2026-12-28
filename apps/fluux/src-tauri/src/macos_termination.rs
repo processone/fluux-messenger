@@ -4,20 +4,24 @@ use std::{
         atomic::{AtomicU8, Ordering},
         Arc, OnceLock,
     },
-    time::{Duration, Instant},
+    time::Instant,
 };
 
-use block2::RcBlock;
-use core_foundation::runloop::{CFRunLoopGetMain, CFRunLoopWakeUp};
+use block2::{DynBlock, RcBlock};
+use core_foundation::{
+    base::{CFTypeRef, TCFType},
+    runloop::{CFRunLoop, CFRunLoopRef, CFRunLoopWakeUp},
+};
 use objc2::{
     ffi,
+    rc::autoreleasepool,
     runtime::{AnyObject, Imp, Sel},
     sel, MainThreadMarker,
 };
 use objc2_app_kit::{NSApplication, NSApplicationTerminateReply, NSModalPanelRunLoopMode};
-use objc2_foundation::{NSArray, NSRunLoop, NSRunLoopCommonModes, NSTimer};
+use objc2_foundation::{NSArray, NSRunLoopCommonModes};
 
-use super::GRACEFUL_SHUTDOWN_TIMEOUT;
+use super::{run_at_shutdown_deadline, GRACEFUL_SHUTDOWN_TIMEOUT};
 
 const IDLE: u8 = 0;
 const WAITING: u8 = 1;
@@ -127,13 +131,9 @@ unsafe extern "C-unwind" fn should_terminate(
         let deadline = Instant::now() + GRACEFUL_SHUTDOWN_TIMEOUT;
         let first = shutdown.deadline.set(deadline).is_ok();
         let deadline = shutdown.deadline.get().copied().unwrap_or(deadline);
-        arm_fallback(
-            &NSRunLoop::currentRunLoop(),
-            deadline.saturating_duration_since(Instant::now()),
-            || {
-                reply_to_appkit("fallback");
-            },
-        );
+        // Run-loop timers can be coalesced. Use Tauri's monotonic watchdog to
+        // wake AppKit at the shared deadline, independent of its timer schedule.
+        run_at_shutdown_deadline(deadline, || schedule_appkit_reply("fallback"));
         tracing::debug!("AppKit termination deferred for graceful shutdown");
         if first {
             (shutdown.begin)();
@@ -141,20 +141,30 @@ unsafe extern "C-unwind" fn should_terminate(
     })
 }
 
-fn arm_fallback(
-    run_loop: &NSRunLoop,
-    remaining: Duration,
-    expire: impl Fn() + Send + Sync + 'static,
-) {
-    let block = RcBlock::new(move |_| expire());
-    // AppKit runs a modal loop after NSTerminateLater. Tao's ordinary event
-    // queue must not be required for the watchdog or the affirmative reply.
-    unsafe {
-        let timer =
-            NSTimer::timerWithTimeInterval_repeats_block(remaining.as_secs_f64(), false, &block);
-        run_loop.addTimer_forMode(&timer, NSRunLoopCommonModes);
-        run_loop.addTimer_forMode(&timer, NSModalPanelRunLoopMode);
-    }
+extern "C-unwind" {
+    fn CFRunLoopPerformBlock(run_loop: CFRunLoopRef, modes: CFTypeRef, block: &DynBlock<dyn Fn()>);
+}
+
+fn queue_in_termination_modes(run_loop: &CFRunLoop, finish: impl Fn() + Send + Sync + 'static) {
+    let block = RcBlock::new(finish);
+    // AppKit may run a modal loop after NSTerminateLater. Core Foundation can
+    // post to that loop from the watchdog thread; NSRunLoop is thread-bound.
+    autoreleasepool(|_| unsafe {
+        let modes = NSArray::from_slice(&[NSRunLoopCommonModes, NSModalPanelRunLoopMode]);
+        // NSArray bridges to CFArray; CFRunLoopPerformBlock copies the block.
+        CFRunLoopPerformBlock(
+            run_loop.as_concrete_TypeRef(),
+            std::ptr::from_ref(&*modes).cast(),
+            &block,
+        );
+        CFRunLoopWakeUp(run_loop.as_concrete_TypeRef());
+    });
+}
+
+fn schedule_appkit_reply(reason: &'static str) {
+    // Keep the reply outside the delegate and IPC callbacks, even when they
+    // already run on the main thread.
+    queue_in_termination_modes(&CFRunLoop::get_main(), move || reply_to_appkit(reason));
 }
 
 pub(super) fn owns_exit() -> bool {
@@ -165,14 +175,7 @@ pub(super) fn complete_pending() -> bool {
     if !owns_exit() {
         return false;
     }
-    // Queue the reply on AppKit's thread, after any in-flight delegate or IPC
-    // callback returns. It must also be serviced in the modal termination mode.
-    let block = RcBlock::new(|| reply_to_appkit("frontend acknowledgement"));
-    unsafe {
-        let modes = NSArray::from_slice(&[NSRunLoopCommonModes, NSModalPanelRunLoopMode]);
-        NSRunLoop::mainRunLoop().performInModes_block(&modes, &block);
-        CFRunLoopWakeUp(CFRunLoopGetMain());
-    }
+    schedule_appkit_reply("frontend acknowledgement");
     true
 }
 
@@ -189,9 +192,8 @@ fn reply_to_appkit(reason: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use objc2::rc::autoreleasepool;
-    use objc2_foundation::NSDate;
-    use std::{cell::Cell, sync::atomic::AtomicBool};
+    use objc2_foundation::{NSDate, NSPort, NSRunLoop};
+    use std::{cell::Cell, sync::mpsc};
 
     #[test]
     fn system_quit_starts_once_and_only_replies_after_cleanup_or_fallback() {
@@ -225,20 +227,31 @@ mod tests {
     }
 
     #[test]
-    fn native_quit_fallback_fires_in_appkits_termination_mode() {
+    fn native_quit_reply_runs_in_appkits_termination_mode() {
         autoreleasepool(|_| {
             let run_loop = NSRunLoop::currentRunLoop();
-            let expired = Arc::new(AtomicBool::new(false));
-            let fired = expired.clone();
-            arm_fallback(&run_loop, Duration::ZERO, move || {
-                fired.store(true, Ordering::Relaxed)
+            let modal_mode = unsafe { NSModalPanelRunLoopMode };
+            // AppKit's modal loop normally has input sources. Add a port so
+            // this isolated modal mode can run without opening any windows.
+            let port = NSPort::port();
+            unsafe { run_loop.addPort_forMode(&port, modal_mode) };
+            let (send, receive) = mpsc::channel();
+            let target = CFRunLoop::get_current();
+            std::thread::scope(|scope| {
+                scope.spawn(move || {
+                    queue_in_termination_modes(&target, move || {
+                        let current = CFRunLoop::get_current();
+                        let _ = send.send(current.current_mode());
+                        current.stop();
+                    });
+                });
+                run_loop.runMode_beforeDate(modal_mode, &NSDate::dateWithTimeIntervalSinceNow(1.0));
             });
-            let limit = NSDate::dateWithTimeIntervalSinceNow(1.0);
-            while !expired.load(Ordering::Relaxed)
-                && run_loop.runMode_beforeDate(unsafe { NSModalPanelRunLoopMode }, &limit)
-                && limit.timeIntervalSinceNow() > 0.0
-            {}
-            assert!(expired.load(Ordering::Relaxed));
+            unsafe { run_loop.removePort_forMode(&port, modal_mode) };
+            assert_eq!(
+                receive.try_recv().ok().flatten().as_deref(),
+                Some(modal_mode.to_string().as_str())
+            );
         });
     }
 }
