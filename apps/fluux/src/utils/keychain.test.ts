@@ -735,11 +735,12 @@ describe('keychain utilities', () => {
       } finally { restoreLoaded() }
     })
 
-    // FLM-2207 review: a sessionStorage that fills up after the page added
-    // itself still lets the page remove its settled mark before an erase
-    // record, so the page a reload loads reports an erase the app never
-    // answered as not done and saves nothing.
-    it('reports an unanswered erase after a reload when sessionStorage refuses new writes', async () => {
+    // FLM-2207 review: a sessionStorage that refuses writes after the page
+    // added itself still lets the page remove its settled mark before an
+    // erase record, so the page a reload loads, once sessionStorage takes
+    // writes again, reports an erase the app never answered as not done and
+    // saves nothing.
+    it('reports an unanswered erase after a reload when sessionStorage refused writes at logout', async () => {
       vi.useFakeTimers()
       const warnings = vi.spyOn(console, 'warn').mockImplementation(() => {})
       const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
@@ -756,6 +757,7 @@ describe('keychain utilities', () => {
         await vi.dynamicImportSettled()
         await vi.advanceTimersByTimeAsync(2500)
         expect((await logout).kept).toBe(false)
+        refusing.mockRestore()
 
         vi.resetModules()
         const loadedPlatform = await import('@/platform')
