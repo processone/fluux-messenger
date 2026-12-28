@@ -179,7 +179,9 @@ Windows returns each credential with its secret: Fluux keeps only the names of
 its own sign-ins, reads no secret, and clears the list from its memory at once.
 When that listing and the erases it led to succeeded, Fluux records it on this
 PC and does not list again; if saving that record fails, the next logout saves
-it without listing. If the listing or an erase failed, or Fluux cannot read or
+it without listing. If Fluux quits during that listing or before saving its
+record, it does not list again either: the next logout or sign-in with
+Remember me unticked says a saved password may remain. If the listing or an erase failed, or Fluux cannot read or
 write that record, in which case it does not list, the erase counts as refused,
 as described below, until the next logout or sign-in with Remember me unticked
 lists again. From then on, Fluux erases the

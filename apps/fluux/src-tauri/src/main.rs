@@ -528,7 +528,8 @@ static CREDENTIALS_SWEPT: std::sync::atomic::AtomicBool = std::sync::atomic::Ato
 const CREDENTIAL_SWEEP_FILE: &str = "earlier-sign-ins-swept";
 
 /// What the sweep mark holds once a sweep succeeded. A mark written before
-/// the listing holds nothing, which a later sweep runs past.
+/// the listing holds nothing until the sweep records how it ended: a failed
+/// sweep removes it, so the next one lists again.
 #[cfg(any(windows, test))]
 const SWEPT: &[u8] = b"swept";
 
@@ -541,7 +542,11 @@ const SWEPT: &[u8] = b"swept";
 /// spelling. While the mark cannot be read or written, nothing is listed and
 /// the sweep fails, so the logout's notice shows it. A sweep that succeeded
 /// stays recorded in `swept` for this run, and each later sweep saves its
-/// mark again, without listing, until that write succeeds.
+/// mark again, without listing, until that write succeeds. An empty mark at
+/// the start of a run's first sweep belongs to a sweep that never recorded
+/// how it ended, as when the app quit before saving its mark: it may have
+/// succeeded, so nothing is listed again; the sweep fails once, so the
+/// logout's notice says a saved password may remain, and is then recorded.
 #[cfg(any(windows, test))]
 fn sweep_once(
     mark: Option<&std::path::Path>,
@@ -555,7 +560,12 @@ fn sweep_once(
     if !swept.load(Ordering::Acquire) {
         match std::fs::read(mark) {
             Ok(state) if state == SWEPT => return Ok(()),
-            Ok(_) => {}
+            Ok(_) => {
+                return Err(match std::fs::write(mark, SWEPT) {
+                    Ok(()) => "Keychain: an earlier sweep of earlier sign-ins did not record how it ended, so none was made again; a saved password may remain".into(),
+                    Err(e) => format!("Keychain: an earlier sweep of earlier sign-ins did not record how it ended, and its record cannot be written, so none was made: {e}"),
+                });
+            }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
             Err(e) => return Err(format!("Keychain: the sweep of earlier sign-ins cannot read its record, so none was made: {e}")),
         }
@@ -567,12 +577,20 @@ fn sweep_once(
             service_account(target, user, service).filter(|account| credentials::holds_credentials(account))
         };
         let mut first_error = None;
-        for (target, account) in listing(&accept)? {
-            if let Err(error) = delete(&target, &account) {
-                first_error.get_or_insert(error);
+        match listing(&accept) {
+            Ok(sign_ins) => {
+                for (target, account) in sign_ins {
+                    if let Err(error) = delete(&target, &account) {
+                        first_error.get_or_insert(error);
+                    }
+                }
             }
+            Err(error) => first_error = Some(error),
         }
         if let Some(error) = first_error {
+            if let Err(e) = std::fs::remove_file(mark) {
+                tracing::error!("Keychain: the failed sweep of earlier sign-ins could not clear its record; the next logout reports it without listing: {e}");
+            }
             return Err(error);
         }
         swept.store(true, Ordering::Release);
@@ -3612,8 +3630,37 @@ mod tests {
         sweep_once(Some(&mark), &next_run, "com.processone.fluux", not_listed, |_, _| Ok(())).unwrap();
     }
 
+    // FLM-2206 review: a sweep that succeeded but whose record was not saved
+    // before the app quit leaves the empty record it wrote before listing.
+    // After a restart, the next logout does not list again, since that sweep
+    // may have succeeded, but fails, so its notice says a saved password may
+    // remain; the sweep is then recorded, and a later logout neither lists
+    // nor fails.
+    #[test]
+    fn reports_without_listing_when_a_restart_lost_the_record_of_a_sweep() {
+        use std::sync::atomic::AtomicBool;
+        let scratch = ScratchFolder(std::env::temp_dir().join(format!("fluux-sweep-restart-{}", std::process::id())));
+        let mark = scratch.0.join(CREDENTIAL_SWEEP_FILE);
+        let rows = [("carol@example.net.com.processone.fluux", "carol@example.net")];
+        let before_restart = AtomicBool::new(false);
+        sweep_once(Some(&mark), &before_restart, "com.processone.fluux", listed(&rows), |_, _| {
+            std::fs::remove_file(&mark).unwrap();
+            std::fs::create_dir(&mark).unwrap();
+            Ok(())
+        })
+        .unwrap();
+        std::fs::remove_dir(&mark).unwrap();
+        std::fs::write(&mark, b"").unwrap();
+        let after_restart = AtomicBool::new(false);
+        assert!(sweep_once(Some(&mark), &after_restart, "com.processone.fluux", not_listed, |_, _| Ok(())).is_err());
+        assert_eq!(std::fs::read(&mark).unwrap(), b"swept");
+        let next_run = AtomicBool::new(false);
+        sweep_once(Some(&mark), &next_run, "com.processone.fluux", not_listed, |_, _| Ok(())).unwrap();
+    }
+
     // FLM-2206 review: a sweep whose listing or a delete failed is not
-    // recorded, so the next logout lists again.
+    // recorded and clears the record it wrote before listing, so the next
+    // logout lists again.
     #[test]
     fn records_no_sweep_when_its_listing_or_a_delete_fails() {
         use std::sync::atomic::{AtomicBool, Ordering};

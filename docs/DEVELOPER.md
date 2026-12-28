@@ -812,9 +812,13 @@ the erase removes the entries earlier versions left for accounts nothing else na
 whose name ends with this one gives none. Credential Manager returns each credential's secret too:
 none is read, and each is zeroed before the list is freed. A sweep that succeeded writes
 `earlier-sign-ins-swept` in the local app data folder; should that write fail, the app keeps the
-sweep for the rest of its run, and each later sweep writes the record again without listing. A
-failed listing or delete leaves the record unwritten, and while it cannot be read or written,
-nothing is listed: either way the sweep fails, and each later run of that erase fails with it, so
+sweep for the rest of its run, and each later sweep writes the record again without listing. The
+sweep writes the record empty before it lists. An empty record that a later run of the app finds
+belongs to a sweep that never recorded how it ended, such as one that succeeded before the app
+quit with its record unsaved: that sweep may have succeeded, so nothing is listed again, and the
+sweep fails once and then records itself done. A failed listing or delete removes the record, so
+the next such erase lists again, and while the record cannot be read or written, nothing is
+listed: either way the sweep fails, and each later run of that erase fails with it, so
 the logout's notice shows it and no save goes through, until the next such erase sweeps again. A
 later run of the same erase, such as before a save or a read, the full wipe `--clear-storage` asks for at startup, and
 startup, which reads only `last_user` and its entry, never list. Besides what that sweep finds, the
