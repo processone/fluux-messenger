@@ -228,7 +228,9 @@ and WebView values because both describe the same edge. A hidden status bar repo
 
 The app root, touch menu bounds and full-screen code use the shared inset. Toasts
 without a conversation header use it in their fixed top offset. Conversation toasts
-follow the already-inset header without adding the inset again.
+follow the already-inset header without adding the inset again. Menus and pop-ups
+placed in script, such as the account menu, start below the root's resolved top
+padding, so they clear the status bar wherever the root does.
 
 Fluux's background extends under the transparent status bar, and its headers
 start below it, so the status bar's icons sit over that background. The generated
