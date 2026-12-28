@@ -245,7 +245,6 @@ test.describe('Android status bar inset in landscape menus', () => {
     const box = (await menu.boundingBox())!
     expect(box.y).toBe(STATUS_BAR + MENU_MARGIN)
     expect(box.y + box.height).toBeLessThanOrEqual(page.viewportSize()!.height - MENU_MARGIN)
-    // The shorter menu scrolls to its lower items; Playwright scrolls Away into view before it clicks.
     await menu.getByRole('menuitemradio', { name: 'Away', exact: true }).click()
     await expect(menu).toBeHidden()
     await expect(page.getByTestId('account-row')).toContainText('Away')
@@ -307,8 +306,8 @@ test.describe('Android status bar inset in landscape menus with a mouse', () => 
       await expect(menu).toBeHidden()
     }
 
-    // Without the native value, the list is taller than the window and pins to the window's top
-    // margin, where the status bar was drawn over its first row.
+    // Without the native value, the list is taller than the window less its two margins and pins
+    // to the window's top margin, where the status bar was drawn over its first row.
     await openMenu()
     expect((await menu.boundingBox())!.y).toBe(MENU_MARGIN)
     await closeMenu()
@@ -320,14 +319,20 @@ test.describe('Android status bar inset in landscape menus with a mouse', () => 
     expect(box.y).toBe(STATUS_BAR + MENU_MARGIN)
     expect(box.y + box.height).toBeLessThanOrEqual(page.viewportSize()!.height - MENU_MARGIN)
     // The first and last rows are each hit where they are drawn: nothing covers them, and the
-    // shorter menu scrolls to the last one.
+    // shorter list starts with its last row cut off, which the mouse wheel brings into view.
     const rowIsHit = (row: Locator) => row.evaluate((element) => {
       const rect = element.getBoundingClientRect()
       return element.contains(document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2))
     })
     expect(await rowIsHit(menu.getByRole('menuitem').first())).toBe(true)
     const lastRow = menu.getByRole('menuitem').last()
-    await lastRow.scrollIntoViewIfNeeded()
+    const cutOff = (await lastRow.boundingBox())!
+    expect(cutOff.y + cutOff.height).toBeGreaterThan(box.y + box.height)
+    const scrollRemaining = () => menu.evaluate((element) => element.scrollHeight - element.clientHeight - element.scrollTop)
+    await menu.hover()
+    await page.mouse.wheel(0, box.height)
+    await expect.poll(scrollRemaining).toBeLessThanOrEqual(1)
+    expect(await menu.evaluate((element) => element.scrollTop)).toBeGreaterThan(0)
     const lastBox = (await lastRow.boundingBox())!
     expect(lastBox.y).toBeGreaterThanOrEqual(STATUS_BAR + MENU_MARGIN)
     expect(lastBox.y + lastBox.height).toBeLessThanOrEqual(box.y + box.height)
