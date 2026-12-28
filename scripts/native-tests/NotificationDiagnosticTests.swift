@@ -1,15 +1,83 @@
 import Foundation
+import SQLite3
 
 /// FLM-31 approved privacy, retention, logout and concurrent app/extension intent.
 @main struct DiagnosticChecks {
+    // A paired-device reader uses the exact App Group path, not the app's export API.
+    static func libraryJournal(root: URL, version: String) throws {
+        let files = FileManager.default
+        let priorRoot = root.appendingPathComponent("prior-install", isDirectory: true)
+        do {
+            let prior = try NotificationDiagnostic(root: priorRoot)
+            try prior.activate()
+            try prior.append(.init(version: version, time: Date().timeIntervalSince1970, correlation: UUID(),
+                                   decision: .previewsOff, durationMs: nil), session: prior.session()!)
+        }
+        let legacy = root.appendingPathComponent("NotificationDiagnostic.sqlite")
+        try files.moveItem(at: NotificationDiagnostic.databaseURL(root: priorRoot), to: legacy)
+        NotificationDiagnostic.clean(root: root)
+
+        let readablePath = root.appendingPathComponent("Library/NotificationDiagnostic.sqlite")
+        func onDiskDecisions() -> [String] {
+            var reader: OpaquePointer?
+            defer { sqlite3_close(reader) }
+            precondition(sqlite3_open_v2(readablePath.path, &reader, SQLITE_OPEN_READONLY, nil) == SQLITE_OK,
+                         "A read-only SQLite reader must open Library/NotificationDiagnostic.sqlite")
+            var rows: OpaquePointer?
+            defer { sqlite3_finalize(rows) }
+            precondition(sqlite3_prepare_v2(reader, "SELECT json_extract(CAST(data AS TEXT), '$.decision') FROM entries ORDER BY id",
+                                         -1, &rows, nil) == SQLITE_OK)
+            var decisions: [String] = []
+            while true {
+                switch sqlite3_step(rows) {
+                case SQLITE_ROW: decisions.append(String(cString: sqlite3_column_text(rows, 0)))
+                case SQLITE_DONE: return decisions
+                default: preconditionFailure("The standalone SQLite journal must be readable")
+                }
+            }
+        }
+        precondition(onDiskDecisions().isEmpty, "The old journal must not be copied to the newly readable path")
+        precondition(!files.fileExists(atPath: legacy.path), "Launch cleanup must retire the root journal")
+
+        let account = "juliet@capulet.example"
+        let publication = UUID().uuidString
+        let names = root.appendingPathComponent("NotificationNames.json")
+        let owner = root.appendingPathComponent("NotificationOwner")
+        try JSONEncoder().encode(["account": account, "publication": publication]).write(to: names)
+        try Data(publication.utf8).write(to: owner)
+        NotificationDiagnostic.published(root: root, account: account, changed: true)
+        let record = PreviewTrace.recorder(root: root)
+        record(.received, nil)
+        record(.droppedQuietRoom, nil)
+        let decisions = onDiskDecisions()
+        precondition(decisions == ["received", "droppedQuietRoom"], "The extension recorder must reach the Library journal")
+        let exported = try NotificationDiagnostic(root: root).export()
+        let entries = try JSONDecoder().decode([NotificationDiagnostic.Entry].self, from: exported)
+        precondition(entries.map(\.decision) == [.received, .droppedQuietRoom], "The app export must read the same journal")
+        precondition(!files.fileExists(atPath: legacy.path), "Recording must not recreate the root journal")
+        print("Library/NotificationDiagnostic.sqlite (read-only SQLite): \(decisions.joined(separator: ", ")); app export agrees")
+
+        let signedOut = UUID().uuidString
+        try JSONEncoder().encode(["publication": signedOut]).write(to: names)
+        try Data(signedOut.utf8).write(to: owner)
+        NotificationDiagnostic.published(root: root, account: nil, changed: true)
+        record(.preview, nil)
+        let afterLogout = onDiskDecisions()
+        precondition(afterLogout.isEmpty, "Logout and a late writer must leave the readable file empty")
+        print("Library/NotificationDiagnostic.sqlite after logout and a late writer: \(afterLogout.count) rows; root journal retired")
+    }
+
     static func main() throws {
+        let version = CommandLine.arguments[1]
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let libraryFixture = root.appendingPathComponent("library-path-fixture", isDirectory: true)
+        try FileManager.default.createDirectory(at: libraryFixture, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
+        try libraryJournal(root: libraryFixture, version: version)
+        if CommandLine.arguments.dropFirst(2).first == "library" { return }
         let store = try NotificationDiagnostic(root: root)
         func check(_ value: Bool) { assert(value) }
         let now = Date().timeIntervalSince1970
-        let version = CommandLine.arguments[1]
         try store.activate()
         let session = try store.session()!
         let correlation = UUID()

@@ -67,6 +67,36 @@ skips before that step (`groupChat`, `notEncrypted`, `noSender`, `previewsOff`,
 that one preview decision only, never a trailing `noEngineResult`. Widget decisions
 recorded for the same push are separate and share its correlation.
 
+## Read from a paired development device
+
+The app and extension share one `Library/NotificationDiagnostic.sqlite` in the
+Fluux App Group. On upgrade from a build that stored the journal at the group
+root, the app starts a fresh journal and removes the old database and its rollback
+journal on cleanup. It does not copy the old history to the device-readable location.
+
+With authorized access to a paired, unlocked iPhone running a development build,
+first let Fluux publish the current account and record a controlled notification
+or widget decision. When journal writes are idle, use the App Group domain to
+copy just the database; no Settings export is needed:
+
+```bash
+scratch="$(mktemp -d)"
+trap 'rm -rf "$scratch"' EXIT
+xcrun devicectl device copy from --device "$DEVICE_ID" \
+  --domain-type appGroupDataContainer \
+  --domain-identifier group.net.processone.fluux.share \
+  --source Library/NotificationDiagnostic.sqlite \
+  --destination "$scratch/NotificationDiagnostic.sqlite"
+sqlite3 -readonly "$scratch/NotificationDiagnostic.sqlite" \
+  "SELECT time, json_extract(CAST(data AS TEXT), '$.decision') FROM entries ORDER BY id;"
+```
+
+This reads the stored decisions, not the share sheet's current widget snapshot.
+A raw copy does not run the app's account or expiry checks; the app still applies
+them when it records, cleans and exports. Keep only the decisions needed for the
+check and discard the copied database. An empty result does not establish that the
+extension never ran.
+
 ## Lookup outcome
 
 When Rust returns a lookup result that still belongs to the current preview
