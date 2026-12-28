@@ -1429,7 +1429,7 @@ html, body {
   --bottom-safe-area: max(env(safe-area-inset-bottom, 0px), var(--android-navigation-inset-bottom, 0px));
 }
 
-/* The docked keyboard covers that edge even when env() stays non-zero, so the preview footer keeps only its own gap. */
+/* The docked keyboard covers that edge even when env() stays non-zero, so preview footers keep only their own gap. */
 :root[data-keyboard-docked="true"] .preview-footer {
   --bottom-safe-area: 0px;
 }
@@ -1764,7 +1764,7 @@ html, body {
 }
 
 /* The native keyboard covers the gesture edge even when the safe-area value stays non-zero.
- * The Search preview footer drops its inset the same way (.preview-footer above); other bottom bars keep their ordinary inset. */
+ * Preview footers drop their inset the same way (.preview-footer above); other bottom bars keep their ordinary inset. */
 [data-keyboard-docked="true"] [data-conversation-tail] .composer-form.pb-safe {
   padding-bottom: 1rem;
 }

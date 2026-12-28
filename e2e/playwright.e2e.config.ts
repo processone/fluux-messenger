@@ -53,6 +53,7 @@ const previewCommand = isolatedPort === null
 const SUITES = [
   { name: 'search-filters', testMatch: 'search-filters.ts' },
   { name: 'search-preview-inset', testMatch: 'search-preview-inset.ts' },
+  { name: 'preview-strip-inset', testMatch: 'preview-strip-inset.ts' },
   { name: 'ui-polish', testMatch: 'ui-polish.ts' },
   { name: 'sidebar-name-priority', testMatch: 'sidebar-name-priority.ts' },
   { name: 'focus-ring', testMatch: 'focus-ring.ts' },
