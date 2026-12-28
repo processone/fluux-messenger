@@ -60,7 +60,7 @@ npm run tauri:android:build -- --debug --target aarch64 \
 #    notifications), and grant POST_NOTIFICATIONS so no permission dialog covers the app.
 # 3. Per language (Settings -> Language & Region; set the time format too: 12-hour for
 #    English, 24-hour for French), capture with `adb -s <emulator serial> exec-out screencap -p`:
-#    Chats list; Emma Ward chat at the live edge; Rooms -> Launch Crew scrolled so the
+#    Chats list; Emma Ward chat one short swipe above the live edge; Rooms -> Launch Crew scrolled so the
 #    whole poll and the mention with its quoted reply are visible; Emma Ward chat scrolled
 #    up one screen so the whole poster shows under the date pill.
 # 4. Play rejects screenshots with an alpha channel, and adb writes RGBA. Convert them to
@@ -72,9 +72,7 @@ docs/store/google-play/graphics/build-graphics.sh
 ```
 
 Take each shot where no floating date pill covers text and no Android control is hidden,
-and check it by eye. Known limit: the quote-reply screenshot sits at the live edge of the
-thread, so the poster above it is cut under the header; the attachment screenshot shows
-the poster whole, and the feature graphic uses that one.
+and check it by eye. The quote-reply screenshot is taken one short swipe above the live edge, so the whole poster title, the quote and the reply show with the composer and header visible.
 
 `npm run play:screenshots` is a Chromium fallback that needs no emulator. It starts its
 own dev server and writes to `test-results/play-screenshots`, never over these files; it

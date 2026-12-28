@@ -73,4 +73,4 @@ if __name__ == '__main__':
     if len(sys.argv) < 3 or sys.argv[1] not in ('rgb', 'rgba'):
         sys.exit(__doc__)
     for path in sys.argv[2:]:
-        write(path, *read(path)[:2], *read(path)[2:], sys.argv[1])
+        write(path, *read(path), sys.argv[1])
