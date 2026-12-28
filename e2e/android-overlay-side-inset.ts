@@ -95,6 +95,8 @@ for (const layout of ['compact', 'centred'] as const) {
     const copy = panel.getByTitle('Copy code', { exact: true })
     const title = panel.getByRole('heading', { name: 'typescript', exact: true })
     await expect(panel.locator('pre')).toContainText('return conversation.archive.fetchMessages')
+    // WebKit can still report the opening transform at a nearly zero animation duration.
+    await panel.evaluate(el => Promise.all(el.getAnimations().map(animation => animation.finished)))
     const original = await bounds(panel)
 
     for (const side of ['left', 'right'] as const) {
@@ -104,11 +106,13 @@ for (const layout of ['compact', 'centred'] as const) {
       }
     }
     expect(await bounds(overlay)).toEqual({ left: 0, right: page.viewportSize()!.width })
+    await nativeBar(page, null)
+    await expect.poll(() => bounds(panel), { message: 'removing the side inset restores the panel bounds' }).toEqual(original)
+
+    await nativeBar(page, 'right')
     const wrapped = await wrap.getAttribute('aria-pressed')
     await wrap.tap()
     await expect(wrap).toHaveAttribute('aria-pressed', wrapped === 'true' ? 'false' : 'true')
-    await nativeBar(page, null)
-    await expect.poll(() => bounds(panel)).toEqual(original)
     await close.tap()
     await expect(panel).toBeHidden()
   })
