@@ -15,9 +15,10 @@ export function generatedIdentityCorpus() {
       const uid = 'u-' + next(), reused = token(), mutation = next() % 2 ? 'edit' : 'outerEdit'
       const original = { uid, id: reused, kind: 'newMessage', body: 'old' }
       const metadata = { uid: 'm-' + next(), id: 'metadata', kind: 'metadata', target: reused }
+      // The LCG's low bit is fixed at this draw; use its high bit without shifting later draws.
       const batches = next() % 3 === 0
         ? [[original], [{ ...metadata, mutation, text: "private updated" }], [{ ...metadata, uid: metadata.uid + "-retract", mutation: "retraction" }]]
-        : next() % 2
+        : next() >>> 31
         ? [[{ ...metadata, mutation, text: 'updated' }, original]]
         : [[original], [{ ...metadata, mutation: 'retraction' }], [{ ...original, uid: uid + '-next', body: 'fresh' }]]
       return { messages: [], target: '', batches }
