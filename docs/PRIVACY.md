@@ -4,10 +4,11 @@
 
 Effective date: **5 November 2026**
 
-This policy covers Fluux Messenger for iOS, desktop and the web. Fluux is an
-XMPP client developed by ProcessOne. You choose your XMPP account and server;
-ProcessOne does not operate that server as part of Fluux. ProcessOne operates
-the optional iOS push notification service described below.
+This policy covers Fluux Messenger for Android, iOS, desktop and the web, including
+the Android app distributed through Google Play. Fluux is an XMPP client developed
+by ProcessOne. You choose your XMPP account and server; ProcessOne does not operate
+that server as part of Fluux. ProcessOne operates the optional iOS push notification
+service described below. The Android app has no ProcessOne service of its own.
 
 Policy operator: **ProcessOne SAS, 168, rue Saint-Denis, 75002 Paris (France)**.
 
@@ -117,6 +118,35 @@ the lock screen after the first unlock; **Never** skips preview decryption.
 Missing credentials or keys, or failed verification/fetching, can leave a
 generic notification. Preview text is handed to iOS for notification display.
 
+## Android and Google Play
+
+The Android app (application ID `net.processone.fluux`) connects directly from your
+phone to the XMPP server of the account you sign in with, over TLS. Fluux does not
+create XMPP accounts and has no sign-up screen: you need an account that you already
+hold with an XMPP provider, and that provider handles any account deletion
+(see [Deleting your data](#deleting-your-data)). ProcessOne does not receive your
+messages, contacts, files, address or any Fluux usage data from the Android app.
+
+- **Permissions:** Internet and network state, to connect and to read the current
+  network's DNS servers, and notifications, which Android asks you to allow. Fluux
+  asks for no contacts, location, camera, microphone, phone or storage permission.
+  Files you attach come from Android's own file picker, and the system share sheet
+  can hand Fluux one link or file (up to 20 MiB), which Fluux copies to private app
+  storage until you send or delete it.
+- **Notifications:** this release uses local notifications while Fluux is running.
+  It uses no Firebase Cloud Messaging and no other Google or ProcessOne push
+  service, so a closed app is not woken by a message and ProcessOne holds no device
+  token for Android. The connection closes about 20 seconds after the app leaves
+  the foreground and resumes when you return.
+- **No advertising or analytics:** the Android app contains no advertising, analytics,
+  crash-reporting or Firebase library, and sends no automatic diagnostics. Google
+  Play itself reports installation and crash data to the developer under Google's own
+  terms, independently of Fluux.
+- **Updates:** Google Play delivers updates for installs made through it. The app does
+  not check for updates itself on Android.
+- **Cleartext traffic:** Android blocks unencrypted network traffic for Fluux, except
+  to the phone itself.
+
 ## Data kept on your device
 
 Fluux keeps preferences, drafts, account/session information, contact and room
@@ -132,8 +162,8 @@ generates and never exports. The file is left out of cloud backups and device
 transfers. Logging out or signing in without Remember me deletes it; when
 Android reports that the deletion failed, the app says so and no longer uses the
 password.
-Clearing Fluux's storage in Android settings deletes it together with all other
-local Fluux data. Session credentials also use session storage. Native OpenPGP
+Clearing Fluux's storage or uninstalling the app in Android settings deletes it
+together with all other local Fluux data. Session credentials also use session storage. Native OpenPGP
 keys use app files and keychain protection where available; some desktop
 systems without a working keychain use a local file fallback with an in-app
 warning. Web OpenPGP keys use IndexedDB. These local
@@ -188,14 +218,37 @@ receives the existing notification preview.
 ## Analytics, advertising and privacy requests
 
 Fluux includes no advertising or analytics service, remote telemetry reporting,
-or automatic crash-reporting integration. It does keep local diagnostic logs
-and an XMPP console, which can contain account or communication information.
-You can export diagnostic information yourself; review it before sharing. The
-desktop apps' Save diagnostics export writes a text file you choose, holding
-your system details and the last seven days of the log with chat and server
-addresses replaced; it uploads nothing. Room names, nicknames and other text a
-log line carries can remain.
+or automatic crash-reporting integration. On Android it contains no Firebase or
+Google services library. It does keep local diagnostic logs and an XMPP console,
+which can contain account or communication information. You can export diagnostic
+information yourself; review it before sharing. The desktop apps' Save diagnostics
+export writes a text file you choose, holding your system details and the last seven
+days of the log with chat and server addresses replaced; it uploads nothing. Room
+names, nicknames and other text a log line carries can remain.
 
 For requests concerning ProcessOne's push-service data, contact the privacy
 address above. For messages, uploads or account records held by your chosen
 providers, contact those providers.
+
+## Deleting your data
+
+- **On your device:** log out and choose to clear local data, or clear the app's
+  storage or uninstall it in your system settings. Android removes everything Fluux
+  stored, including the remembered login.
+- **Your XMPP account and its server copies:** only your XMPP provider can delete
+  them. Fluux cannot delete an account or other people's copies of your messages.
+  Ask your provider, or use its own deletion page.
+- **ProcessOne's iOS push record:** contact the privacy address above. Android
+  keeps no such record.
+
+## Abuse and safety
+
+Fluux does not host conversations: your XMPP provider and the operators of the rooms
+you join do, and they set and enforce the rules there. In a one-to-one chat you can
+block a contact from the chat or their profile, and in a room you can ignore a participant, a
+choice saved to your own XMPP account. These controls act on your own account and view. Fluux does not yet offer a
+report button, and ProcessOne cannot remove content held by other operators. Report
+abuse to the operator of the room or server, or email
+[privacy@process-one.net](mailto:privacy@process-one.net) to tell ProcessOne about
+abusive use of Fluux itself, including content involving minors. Fluux is meant for
+adults, aged 18 and over, and is not directed at children.

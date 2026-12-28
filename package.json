@@ -84,6 +84,7 @@
     "docs": "npm run ts-docs -w @fluux/sdk",
     "docs:watch": "npm run docs:watch -w @fluux/sdk",
     "screenshots": "npx playwright test --config e2e/playwright.screenshots.config.ts",
+    "play:screenshots": "npx playwright test --config e2e/playwright.play-store.config.ts",
     "ux:audit": "npx playwright test --config e2e/playwright.ux.config.ts",
     "demo:video": "npx playwright test --config e2e/playwright.video.config.ts",
     "demo:video:reel": "npx playwright test --config e2e/playwright.video.config.ts --grep reel",

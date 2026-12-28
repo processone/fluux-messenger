@@ -4,15 +4,16 @@
 
 Date d'entrée en vigueur : **5 novembre 2026**
 
-Cette politique couvre Fluux Messenger pour iOS, les ordinateurs et le web.
-Fluux est un client XMPP développé par ProcessOne. Vous choisissez votre compte
-et votre serveur XMPP ; ProcessOne n'exploite pas ce serveur dans le cadre de
-Fluux. ProcessOne exploite le service facultatif de notifications push iOS
-décrit ci-dessous.
+Cette politique couvre Fluux Messenger pour Android, iOS, les ordinateurs et le
+web, y compris l'application Android distribuée par Google Play. Fluux est un
+client XMPP développé par ProcessOne. Vous choisissez votre compte et votre
+serveur XMPP ; ProcessOne n'exploite pas ce serveur dans le cadre de Fluux.
+ProcessOne exploite le service facultatif de notifications push iOS décrit
+ci-dessous. L'application Android n'a pas de service ProcessOne propre.
 
 Responsable de la politique : **ProcessOne SAS, 168, rue Saint-Denis, 75002 Paris
 (France)**. Contact confidentialité :
-**[contact@process-one.net](mailto:contact@process-one.net)**.
+**[privacy@process-one.net](mailto:privacy@process-one.net)**.
 
 ## Votre compte et vos communications
 
@@ -34,12 +35,15 @@ XMPP.
 
 ## Positions de lecture facultatives dans les salons
 
-Le partage de votre position de lecture est désactivé par défaut pour chaque
-compte sur cet appareil. Choisissez chaque salon séparément dans ses informations,
-sans réglage supplémentaire dans Confidentialité. Seul l'affichage de
-messages entrants non chiffrés dans la fenêtre active peut partager une position,
-dans les salons vérifiés, non répertoriés, réservés aux membres et non anonymes,
-avec moins de 20 occupants. Les conversations individuelles et les messages
+Le partage de la position de lecture dans les salons est désactivé tant qu'un
+choix privé n'a pas été confirmé sur le serveur. Choisissez chaque salon
+séparément dans ses informations ; aucun réglage supplémentaire dans
+Confidentialité n'est nécessaire. Ce choix, propre au compte, suit vos clients
+à jour. Les anciens accords locaux à un appareil ne sont pas envoyés. Les
+anciennes applications peuvent encore utiliser leurs propres choix locaux. Seul
+l'affichage actif de messages entrants non chiffrés, dans des salons vérifiés,
+non répertoriés, réservés aux membres et non anonymes de moins de 20 occupants,
+peut partager une position. Les conversations individuelles et les messages
 privés à un occupant du salon ne partagent pas ces marqueurs.
 
 Un marqueur identifie votre occupant dans le salon et le message jusqu'auquel
@@ -47,8 +51,13 @@ vous avez lu. Le salon et ses occupants peuvent voir ces métadonnées, et ses
 archives peuvent les conserver. Désactiver le partage arrête les nouvelles mises
 à jour sans effacer les marqueurs déjà conservés par le serveur ou les autres
 participants. Fluux masque les marqueurs des autres personnes lorsque votre
-propre partage est désactivé dans ce salon. Cette fonction est distincte de la
-synchronisation privée de lecture entre vos propres appareils. Voir les
+propre partage est désactivé dans ce salon. Si l'enregistrement sur le serveur
+échoue, Fluux garde « Désactivé » localement et avertit que d'autres appareils
+peuvent encore partager ; si l'enregistrement local échoue, il avertit qu'une
+réouverture peut perdre ce masquage. Le serveur ne stocke que le choix privé
+salon/clé/activé-désactivé, jamais de position de message dans cet élément de
+préférence. La synchronisation privée de la lecture entre vos propres appareils
+reste distincte. Voir les
 [détails sur les positions de lecture](ROOM_READ_MARKERS.md) (en anglais).
 
 ## Notifications push iOS facultatives
@@ -133,6 +142,40 @@ d'identifiants ou de clés, ou un échec de vérification ou de récupération,
 peuvent laisser une notification générique. Le texte de l'aperçu est remis à
 iOS pour l'affichage de la notification.
 
+## Android et Google Play
+
+L'application Android (identifiant d'application `net.processone.fluux`) se
+connecte directement depuis votre téléphone, en TLS, au serveur XMPP du compte
+avec lequel vous vous connectez. Fluux ne crée pas de comptes XMPP et n'a pas
+d'écran d'inscription : il faut un compte que vous détenez déjà chez un
+fournisseur XMPP, et ce fournisseur gère toute suppression de compte (voir
+[Supprimer vos données](#supprimer-vos-données)). ProcessOne ne reçoit de
+l'application Android ni vos messages, contacts ou fichiers, ni votre adresse,
+ni aucune donnée d'usage de Fluux.
+
+- **Autorisations :** Internet et état du réseau, pour se connecter et lire les
+  serveurs DNS du réseau actif, et notifications, qu'Android vous demande
+  d'autoriser. Fluux ne demande ni contacts, ni position, ni appareil photo, ni
+  microphone, ni téléphone, ni stockage. Les fichiers joints proviennent du
+  sélecteur de fichiers d'Android, et le partage du système peut remettre à
+  Fluux un lien ou un fichier (jusqu'à 20 Mio), que Fluux copie dans son
+  stockage privé jusqu'à son envoi ou sa suppression.
+- **Notifications :** cette version utilise des notifications locales pendant que
+  Fluux fonctionne. Elle n'utilise ni Firebase Cloud Messaging ni aucun autre
+  service push de Google ou de ProcessOne : une application fermée n'est pas
+  réveillée par un message et ProcessOne ne conserve aucun jeton d'appareil
+  Android. La connexion se ferme environ 20 secondes après que l'application
+  quitte l'avant-plan et reprend à votre retour.
+- **Ni publicité ni analyse d'usage :** l'application Android ne contient aucune
+  bibliothèque de publicité, d'analyse, de rapport de plantage ou Firebase, et
+  n'envoie aucun diagnostic automatique. Google Play transmet lui-même au
+  développeur des données d'installation et de plantage selon les conditions de
+  Google, indépendamment de Fluux.
+- **Mises à jour :** Google Play fournit les mises à jour des installations qu'il
+  a faites. L'application ne vérifie pas elle-même les mises à jour sur Android.
+- **Trafic non chiffré :** Android bloque pour Fluux le trafic réseau non
+  chiffré, sauf vers le téléphone lui-même.
+
 ## Données conservées sur votre appareil
 
 Fluux conserve les préférences, brouillons, informations de compte et de session,
@@ -150,8 +193,8 @@ une clé que le Keystore Android génère et n'exporte jamais. Ce fichier est ex
 des sauvegardes dans le cloud et des transferts d'appareil. La déconnexion ou
 une connexion sans « Se souvenir de moi » le supprime ; si Android signale
 l'échec de la suppression, l'application le signale et n'utilise plus le mot de
-passe. Effacer le stockage de Fluux dans les paramètres Android le supprime avec
-toutes les autres données locales de Fluux. Les identifiants de session
+passe. Effacer le stockage de Fluux ou désinstaller l'application dans les
+paramètres Android le supprime avec toutes les autres données locales de Fluux. Les identifiants de session
 utilisent aussi le stockage de session.
 Les clés OpenPGP natives utilisent les fichiers de l'application et la
 protection du trousseau lorsqu'elle est disponible ; certains ordinateurs sans
@@ -210,11 +253,44 @@ Concentration ; le système reçoit toujours l'aperçu de notification existant.
 
 Fluux n'intègre aucun service publicitaire ou d'analyse d'usage, aucune remontée
 de télémétrie à distance, ni intégration de signalement automatique des plantages.
+Sur Android, il ne contient aucune bibliothèque Firebase ni services Google.
 L'application conserve des journaux de diagnostic locaux et une console XMPP,
 qui peuvent contenir des informations de compte ou de communication. Vous
 pouvez exporter vous-même ces diagnostics ; relisez-les avant de les partager.
+L'export « Enregistrer les diagnostics » des applications pour ordinateur écrit
+un fichier texte que vous choisissez, contenant les informations système et les
+sept derniers jours du journal, avec les adresses de conversation et de serveur
+remplacées ; il n'envoie rien. Les noms de salons, pseudonymes et autres textes
+portés par une ligne de journal peuvent subsister.
 
 Pour les demandes concernant les données du service push de ProcessOne,
 contactez l'adresse de confidentialité ci-dessus. Pour les messages, fichiers
 ou comptes conservés par les fournisseurs de votre choix, contactez ces
 fournisseurs.
+
+## Supprimer vos données
+
+- **Sur votre appareil :** déconnectez-vous en choisissant d'effacer les données
+  locales, ou effacez le stockage de l'application ou désinstallez-la dans les
+  réglages du système. Android supprime tout ce que Fluux a enregistré, y compris
+  la connexion mémorisée.
+- **Votre compte XMPP et ses copies sur les serveurs :** seul votre fournisseur
+  XMPP peut les supprimer. Fluux ne peut supprimer ni un compte ni les copies de
+  vos messages chez d'autres personnes. Adressez-vous à votre fournisseur ou à sa
+  propre page de suppression.
+- **Enregistrement push iOS de ProcessOne :** contactez l'adresse de
+  confidentialité ci-dessus. Android ne conserve aucun enregistrement de ce type.
+
+## Abus et sécurité
+
+Fluux n'héberge pas les conversations : votre fournisseur XMPP et les
+opérateurs des salons que vous rejoignez le font, et ils y fixent et appliquent
+les règles. Dans une conversation individuelle, vous pouvez bloquer un contact
+depuis la conversation ou son profil ; dans un salon, vous pouvez ignorer un participant, choix
+enregistré sur votre propre compte XMPP. Ces commandes agissent sur votre
+compte et votre affichage. Fluux ne propose pas encore de bouton de signalement,
+et ProcessOne ne peut pas retirer un contenu hébergé par d'autres opérateurs.
+Signalez un abus à l'opérateur du salon ou du serveur, ou écrivez à
+[privacy@process-one.net](mailto:privacy@process-one.net) pour signaler un usage
+abusif de Fluux lui-même, y compris un contenu impliquant des mineurs. Fluux
+s'adresse aux adultes de 18 ans et plus et ne vise pas les enfants.
