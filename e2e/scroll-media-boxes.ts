@@ -14,7 +14,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { bootDemo } from './harness/demoBoot'
-import { activateChat, getScrollTop, navigateToStressRoom, settle, STRESS_ROOM_JID } from './harness/scrollHarness'
+import { activateChat, CLEAR_OF_BOTTOM_PX, getScrollTop, navigateToStressRoom, settle, STRESS_ROOM_JID, wheelAwayFromBottom } from './harness/scrollHarness'
 
 const FIXTURE_DIR = fileURLToPath(new URL('./fixtures/media', import.meta.url))
 const FIXTURES = [
@@ -90,24 +90,32 @@ async function installRecorder(page: Page) {
     const read = () => desc.get!.call(s) as number
     const rec = {
       on: false, phase: '', frames: [] as unknown[], writes: [] as unknown[], wheel: [] as unknown[],
-      pending: 0, pendingWrites: [] as string[],
+      pending: 0, pendingWrites: [] as string[], pendingRecords: [] as unknown[],
     }
     ;(window as any).__mediaScroll = rec
-    const note = (kind: string, before: number) => {
+    // `req` is the position the app asked for, `after` the browser's read-back.
+    const note = (kind: string, before: number, req: number) => {
       const after = read()
       if (!rec.on) return
       rec.pending += after - before
       rec.pendingWrites.push(`${kind}:${(after - before).toFixed(1)}`)
-      rec.writes.push({ t: performance.now(), kind, before, after, phase: rec.phase })
+      const record = { t: performance.now(), kind, req, before, after, max: s.scrollHeight - s.clientHeight, phase: rec.phase }
+      rec.pendingRecords.push(record)
+      rec.writes.push(record)
     }
     Object.defineProperty(s, 'scrollTop', {
       configurable: true,
       get() { return read() },
-      set(v: number) { const b = read(); desc.set!.call(s, v); note('scrollTop', b) },
+      set(v: number) { const b = read(); desc.set!.call(s, v); note('scrollTop', b, v) },
     })
     for (const m of ['scrollTo', 'scrollBy', 'scroll'] as const) {
       const orig = (s as any)[m].bind(s)
-      ;(s as any)[m] = (...args: unknown[]) => { const b = read(); orig(...args); note(m, b) }
+      ;(s as any)[m] = (...args: any[]) => {
+        const b = read()
+        const top = typeof args[0] === 'object' ? args[0]?.top : args[1]
+        orig(...args)
+        note(m, b, m === 'scrollBy' ? b + (top ?? 0) : top)
+      }
     }
     s.addEventListener('wheel', e => { if (rec.on) rec.wheel.push({ t: performance.now(), dy: e.deltaY, phase: rec.phase }) }, { passive: true, capture: true })
     const sample = (ts: number) => {
@@ -124,9 +132,10 @@ async function installRecorder(page: Page) {
             : msg?.dataset.messageId?.includes('::media-') && Number(msg.dataset.messageId.split('media-')[1]) % 2 === 0 ? 'other' : 'text'
           rows.push([msg?.dataset.messageId ?? `idx${el.dataset.index}`, +(r.top - sr.top + st).toFixed(2), +r.height.toFixed(2), state])
         }
-        rec.frames.push({ ts, st, h: s.clientHeight, comp: rec.pending, writes: rec.pendingWrites, phase: rec.phase, rows })
+        rec.frames.push({ ts, st, h: s.clientHeight, comp: rec.pending, writes: rec.pendingWrites, records: rec.pendingRecords, phase: rec.phase, rows })
         rec.pending = 0
         rec.pendingWrites = []
+        rec.pendingRecords = []
       }
       requestAnimationFrame(sample)
     }
@@ -146,10 +155,11 @@ async function growAboveReader(page: Page, px: number) {
     const grow = above[above.length - 1]
     if (!anchor || !grow) throw new Error('no reader row or no row above the viewport')
     const anchorBefore = anchor.getBoundingClientRect().top - sr.top
+    const scrollTopBefore = s.scrollTop
     grow.style.height = `${grow.getBoundingClientRect().height + px}px`
     const resizeAt = performance.now()
     ;(window as any).__mediaScroll.resizeAt = resizeAt
-    return { anchorIndex: anchor.dataset.index!, anchorBefore, growIndex: grow.dataset.index!, resizeAt }
+    return { anchorIndex: anchor.dataset.index!, anchorBefore, scrollTopBefore, growIndex: grow.dataset.index!, resizeAt }
   }, px)
 }
 
@@ -247,8 +257,15 @@ async function wheelPass(page: Page, phase: string, direction: -1 | 1, isWebKit:
 
 interface Jump { writes: string[]; st: number[]; phase: string; frame: number; jump: number; tracked: string; resized: string[] }
 
+// A frame's scroll writes beside the position that would have kept the tracked row where it was: where
+// the first write started plus how far layout moved the row in content. `req` is what the app asked
+// for and `readBack` where the browser put it, so a write rounded the wrong way shows up here even when
+// the frame's jump stays under its limit. Out of range, the browser clamps the write.
+interface Correction { t: number; phase: string; frame: number; target: number; req: number[]; readBack: number; missPx: number; inRange: boolean }
+
 function analyse(frames: any[]) {
   const jumps: Jump[] = []
+  const corrections: Correction[] = []
   const byPhase: Record<string, { frames: number; jumps1: number; jumps4: number; max: number; sumAbs: number; userPx: number; longFrames: number; intervals: number[]; tracked: number; decodesAbove: number; scrolled: number }> = {}
   for (let k = 1; k < frames.length; k++) {
     const a = frames[k - 1], b = frames[k]
@@ -280,6 +297,14 @@ function analyse(frames: any[]) {
     ph.tracked++
     const p = prev.get(best[0])!
     const jump = (best[1] - p[1]) - b.comp
+    if (b.records.length) {
+      const first = b.records[0], last = b.records[b.records.length - 1]
+      const target = first.before + (best[1] - p[1])
+      corrections.push({
+        t: +first.t.toFixed(1), phase: b.phase, frame: k, target: +target.toFixed(4), req: b.records.map((w: any) => w.req),
+        readBack: last.after, missPx: +(last.after - target).toFixed(4), inRange: target >= 0 && target <= last.max,
+      })
+    }
     if (Math.abs(jump) >= 1) {
       ph.jumps1++
       const resized: string[] = []
@@ -304,7 +329,7 @@ function analyse(frames: any[]) {
       longFrames: v.longFrames, p95FrameMs: +(sorted[Math.floor(sorted.length * 0.95)] ?? 0).toFixed(1),
     }]
   }))
-  return { summary, jumps }
+  return { summary, jumps, corrections }
 }
 
 for (const mode of ['images-with-size', 'images-without-size', 'text-only'] as Mode[]) {
@@ -325,10 +350,10 @@ for (const mode of ['images-with-size', 'images-without-size', 'text-only'] as M
       'up-warm': await wheelPass(page, 'up-warm', -1, isWebKit),
     }
     const data = await page.evaluate(() => { const r = (window as any).__mediaScroll; return { frames: r.frames, writes: r.writes, wheel: r.wheel } })
-    const { summary, jumps } = analyse(data.frames)
+    const { summary, jumps, corrections } = analyse(data.frames)
     const wheelPx = Object.fromEntries(['up-cold', 'down-warm', 'up-warm'].map(p =>
       [p, Math.round(data.wheel.filter((w: any) => w.phase === p).reduce((s: number, w: any) => s + Math.abs(w.dy), 0))]))
-    const report = { browserName, mode, summary, wheelPx, inputTiming, writes: data.writes.length, jumps: jumps.slice(0, 80) }
+    const report = { browserName, mode, summary, wheelPx, inputTiming, writes: data.writes.length, jumps: jumps.slice(0, 80), corrections }
     await testInfo.attach('media-report', { body: JSON.stringify(report, null, 1), contentType: 'application/json' })
     // The list must actually have moved and been tracked, or a still page would pass.
     for (const phase of ['up-cold', 'down-warm', 'up-warm']) {
@@ -458,42 +483,77 @@ test('a row resized above the viewport during a WebKit wheel burst is compensate
 })
 
 // Rows keep fractional heights, so the list's corrections are fractional too, and WebKit truncates a
-// fractional scroll write toward zero. A correction a fraction of a pixel below a whole position then
-// moved the content a whole pixel: the 1 px jumps the unsized-image test above saw on Ubuntu WebKit
-// when a held correction of about -1/64 px was written as the wheel settled. A quarter-pixel shrink
-// above the reader is corrected at once at rest, and inside a WebKit wheel burst once the wheel settles.
-// Either way no frame may move the content the reader is looking at by half a pixel or more, the most
-// a write rounded to the nearest pixel leaves; the truncated write moved it three quarters of a pixel.
+// fractional scroll write toward zero: the 1 px jumps the unsized-image test above saw on Ubuntu WebKit
+// came from a held correction of about -1/64 px landing a whole pixel low as the wheel settled. Here a
+// row above the reader shrinks, then grows, by three quarters of a pixel, at rest and inside a WebKit
+// wheel burst. The list must write each correction, at rest once the resize is delivered and in a burst
+// only once the wheel has been quiet for 150 ms, and the browser must read back the whole pixel nearest
+// the position that keeps the reader's row in place, a pixel away. A missing correction misses it by
+// three quarters of a pixel, and so does truncating the growth or rounding up the shrink. Nor may any
+// frame move the reader's row half a pixel.
 for (const when of ['at rest', 'once a WebKit wheel burst settles'] as const) {
-  test(`a quarter-pixel shrink above the reader moves the content less than half a pixel ${when}`, async ({ page, browserName }) => {
+  test(`a sub-pixel resize above the reader is corrected to the nearest pixel ${when}`, async ({ page, browserName }, testInfo) => {
     test.skip(when !== 'at rest' && browserName !== 'webkit', 'the WebKit wheel hold does not run in Chromium')
-    const SHRINK_PX = -0.25
+    const HOLD_MS = 150
+    const burst = when !== 'at rest'
     await bootDemo(page, '/demo.html?tutorial=false&virt=1&stress=rooms:1,messages:40,msgStep:0')
     await recordResizeDeliveries(page)
     await seedRoom(page, 'text-only')
     await navigateToStressRoom(page)
     await settle(page)
     await installRecorder(page)
-    await page.locator('[data-message-list]').first().hover()
-    await wheelPass(page, 'warm', -1, true)
+    await wheelAwayFromBottom(page, CLEAR_OF_BOTTOM_PX)
     await settle(page)
 
-    const burst = when !== 'at rest'
-    const phase = burst ? 'burst' : 'rest'
-    if (burst) await startWheelBurst(page, phase)
-    else await page.evaluate(p => { const r = (window as any).__mediaScroll; r.phase = p; r.on = true }, phase)
-    const resized = await growAboveReader(page, SHRINK_PX)
-    await waitForDelivery(page, resized.growIndex, resized.resizeAt)
-    if (burst) {
-      await stopWheelBurst(page)
-      // The hold keeps the correction unwritten until the wheel has been quiet for 150 ms.
-      await page.waitForFunction(after => (window as any).__mediaScroll.writes.some((w: any) => w.t > after), resized.resizeAt)
+    for (const px of [-0.75, 0.75]) {
+      const phase = `${burst ? 'burst' : 'rest'} ${px}`
+      if (burst) await startWheelBurst(page, phase)
+      else await page.evaluate(p => { const r = (window as any).__mediaScroll; r.phase = p; r.on = true }, phase)
+      // A frame from before the resize, so the frame that shows it is compared with one that does not.
+      await page.waitForFunction(p => (window as any).__mediaScroll.frames.some((f: any) => f.phase === p), phase)
+      const resized = await growAboveReader(page, px)
+      await waitForDelivery(page, resized.growIndex, resized.resizeAt)
+      if (burst) await stopWheelBurst(page)
+      const timing = await page.evaluate(({ phase, index, resizeAt }) => {
+        const wheels = (window as any).__mediaScroll.wheel.filter((w: any) => w.phase === phase).map((w: any) => w.t)
+        const deliveredAt = (window as any).__roDeliveries.find((d: any) => d.index === index && d.t > resizeAt).t
+        return { deliveredAt, lastWheel: wheels.length ? Math.max(...wheels) : null }
+      }, { phase, index: resized.growIndex, resizeAt: resized.resizeAt })
+      const writableAt = burst ? timing.lastWheel! + HOLD_MS : timing.deliveredAt
+      await expect.poll(() => page.evaluate(after => (window as any).__mediaScroll.writes.some((w: any) => w.t >= after), writableAt),
+        { message: 'no correction was written after the resize' }).toBe(true)
+      await settle(page)
+      const after = await page.evaluate(({ phase, index }) => {
+        const r = (window as any).__mediaScroll
+        r.on = false
+        const s = document.querySelector('[data-message-list]') as HTMLElement
+        const anchor = s.querySelector(`[data-index="${index}"]`) as HTMLElement
+        return {
+          anchorTop: anchor.getBoundingClientRect().top - s.getBoundingClientRect().top,
+          scrollTop: s.scrollTop,
+          writes: r.writes.filter((w: any) => w.phase === phase),
+          frames: r.frames.filter((f: any) => f.phase === phase),
+        }
+      }, { phase, index: resized.anchorIndex })
+      // Where the browser would have to scroll to keep the reader's row where it was, from layout alone.
+      const shift = (after.anchorTop + after.scrollTop) - (resized.anchorBefore + resized.scrollTopBefore)
+      const target = resized.scrollTopBefore + shift
+      const early = after.writes.filter((w: any) => w.t > resized.resizeAt && w.t < writableAt)
+      const correction = after.writes.find((w: any) => w.t >= writableAt)
+      const { summary } = analyse(after.frames)
+      const reading = { px, phase, ...timing, resizeAt: resized.resizeAt, writableAt, scrollTopBefore: resized.scrollTopBefore, shift, target, correction, early, finalScrollTop: after.scrollTop, frames: summary[phase] }
+      await testInfo.attach(`correction ${phase}`, { body: JSON.stringify(reading, null, 1), contentType: 'application/json' })
+
+      expect(Math.abs(shift - px), 'the resize did not move the reader\'s row by its own size').toBeLessThan(0.05)
+      if (burst) {
+        expect(timing.deliveredAt, 'the resize was not delivered inside the wheel hold').toBeLessThan(writableAt)
+        expect(early, 'a correction was written before the wheel settled').toEqual([])
+      }
+      expect(Math.abs(correction.after - target), `the correction did not land on the pixel nearest ${target}`).toBeLessThan(0.5)
+      expect(after.scrollTop, 'the list moved after the correction').toBe(correction.after)
+      expect(summary[phase].trackedFrames, 'no frames tracked').toBeGreaterThan(0)
+      expect(summary[phase].maxJumpPx, 'a frame moved the content the reader is looking at').toBeLessThan(0.5)
     }
-    await settle(page)
-    const frames = await page.evaluate(() => { const r = (window as any).__mediaScroll; r.on = false; return r.frames })
-    const { summary } = analyse(frames)
-    expect(summary[phase].trackedFrames, 'no frames tracked').toBeGreaterThan(0)
-    expect(summary[phase].maxJumpPx, 'a frame moved the content the reader is looking at').toBeLessThan(0.5)
   })
 }
 

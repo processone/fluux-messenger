@@ -162,18 +162,30 @@ function readerOffset(layoutOffset: number, owed: ClampedWrite | null): number {
 }
 
 /**
- * Writes a scroll position the library asked for at the nearest whole pixel. The library works in
- * fractional layout offsets, since rows keep fractional heights, but the element holds whole
- * pixels, and engines disagree on the fraction: Chromium rounds a fractional write to the nearest
- * pixel, WebKit truncates it toward zero. In WebKit a correction just below a whole position, such
- * as a held wheel correction of -1/64 px written at quiet, then lands a whole pixel lower and moves
- * the reader's row 1 px on screen. Rounding first makes WebKit land where Chromium does.
+ * WebKit holds a scroll position in whole CSS pixels and truncates a fractional write toward zero;
+ * jsdom and HappyDOM only borrow its user agent. Chromium keeps the fraction its zoom level can show,
+ * so an unchanged fractional position written back stays where it is there.
+ */
+const truncatesScrollWrites = typeof navigator !== 'undefined'
+  && /AppleWebKit/.test(navigator.userAgent)
+  && !/Chrome|Chromium|Android|jsdom|HappyDOM/.test(navigator.userAgent)
+
+/**
+ * Writes a scroll position the library asked for. The library works in fractional layout offsets,
+ * since rows keep fractional heights. In WebKit a correction just below a whole position, such as a
+ * held wheel correction of -1/64 px written at quiet, would land a whole pixel lower and move the
+ * reader's row 1 px on screen, so WebKit gets the nearest whole pixel, where Chromium lands at 100%
+ * zoom. Other engines get the fractional position unchanged.
  */
 function writeScroll(
   offset: number,
   options: { adjustments?: number; behavior?: ScrollBehavior },
   instance: Virtualizer<HTMLElement, Element>,
 ): void {
+  if (!truncatesScrollWrites) {
+    elementScroll(offset, options, instance)
+    return
+  }
   elementScroll(Math.round(offset + (options.adjustments ?? 0)), { behavior: options.behavior }, instance)
 }
 
