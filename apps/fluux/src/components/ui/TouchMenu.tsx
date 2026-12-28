@@ -32,6 +32,7 @@ export function TouchMenu({ open, onClose, anchor, ariaLabel, title, onBack, vie
   const reactionsRef = useRef<HTMLDivElement>(null)
   const panelRef = useRef<HTMLDivElement>(null)
   const boundsRef = useRef<HTMLDivElement>(null)
+  const sideInsetProbeRef = useRef<HTMLSpanElement>(null)
   useFocusTrap(panelRef, { active: open, includeShadowRoots: true })
   useCloseOnEscape(onBack ?? onClose, open, boundsRef)
 
@@ -44,7 +45,8 @@ export function TouchMenu({ open, onClose, anchor, ariaLabel, title, onBack, vie
   useLayoutEffect(() => {
     const panel = panelRef.current
     const bounds = boundsRef.current
-    if (!open || !panel || !bounds) return
+    const sideInsetProbe = sideInsetProbeRef.current
+    if (!open || !panel || !bounds || !sideInsetProbe) return
     const viewport = window.visualViewport
     const place = () => {
       const width = viewport?.width ?? window.innerWidth
@@ -53,8 +55,9 @@ export function TouchMenu({ open, onClose, anchor, ariaLabel, title, onBack, vie
       const top = viewport?.offsetTop ?? 0
       const safe = getComputedStyle(bounds)
       const contentTop = Math.max(top, parseFloat(safe.top) || 0)
-      const insetLeft = parseFloat(safe.paddingLeft) || 12
-      const insetRight = parseFloat(safe.paddingRight) || 12
+      const sideInsets = sideInsetProbe.getBoundingClientRect()
+      const insetLeft = Math.max(12, sideInsets.width)
+      const insetRight = Math.max(12, sideInsets.height)
       const insetTop = parseFloat(safe.paddingTop) || 12
       const insetBottom = parseFloat(safe.paddingBottom) || 12
       const availableWidth = Math.max(0, width - insetLeft - insetRight)
@@ -108,6 +111,8 @@ export function TouchMenu({ open, onClose, anchor, ariaLabel, title, onBack, vie
     place()
     const observer = new ResizeObserver(place)
     observer.observe(bounds)
+    // Observe the two insets independently: a side swap can leave the available width unchanged.
+    observer.observe(sideInsetProbe)
     observer.observe(panel)
     if (previewRef.current?.firstElementChild) observer.observe(previewRef.current.firstElementChild)
     if (reactionsRef.current) observer.observe(reactionsRef.current)
@@ -144,11 +149,15 @@ export function TouchMenu({ open, onClose, anchor, ariaLabel, title, onBack, vie
       style={{
         paddingTop: 'max(12px, var(--fluux-safe-area-inset-top))',
         paddingBottom: 'max(12px, env(safe-area-inset-bottom))',
-        paddingLeft: 'max(12px, env(safe-area-inset-left))',
-        paddingRight: 'max(12px, env(safe-area-inset-right))',
       }}
       onClick={(event) => event.stopPropagation()}
     >
+      <span
+        ref={sideInsetProbeRef}
+        aria-hidden="true"
+        className="invisible pointer-events-none absolute top-0 left-0"
+        style={{ width: 'var(--fluux-safe-area-left)', height: 'var(--fluux-safe-area-right)' }}
+      />
       <div aria-hidden="true" onClick={onClose} className="absolute inset-0 bg-black/20" />
       <div
         ref={panelRef}
