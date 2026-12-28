@@ -508,6 +508,22 @@ impl DesktopKeyring {
     fn entry(&self, account: &str) -> Result<Entry, String> {
         Entry::new(self.0, account).map_err(|e| format!("Failed to create keyring entry: {e}"))
     }
+
+    /// The target of the Credential Manager entry that reading `account`
+    /// finds, which may be stored under another spelling.
+    #[cfg(windows)]
+    fn stored_target(&self, account: &str) -> Result<Option<String>, String> {
+        let entry = self.entry(account)?;
+        let credential = entry
+            .get_credential()
+            .downcast_ref::<keyring::windows::WinCredential>()
+            .ok_or_else(|| "The keyring entry is not a Windows credential".to_string())?;
+        match credential.get_credential() {
+            Ok(found) => Ok(Some(found.target_name)),
+            Err(keyring::Error::NoEntry) => Ok(None),
+            Err(e) => Err(credential_error(&e, "read")),
+        }
+    }
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -526,11 +542,36 @@ impl credentials::SecretStore for DesktopKeyring {
             .map_err(|e| credential_error(&e, "save"))
     }
 
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(not(any(target_os = "linux", windows)))]
     fn delete(&self, account: &str) -> Result<(), String> {
         match self.entry(account)?.delete_credential() {
             Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
             Err(e) => Err(credential_error(&e, "delete")),
+        }
+    }
+
+    /// Credential Manager reads an entry under every spelling its case table
+    /// matches, but an erase under a spelling other than the stored one left
+    /// an entry both spellings still read. Each entry the name reaches is
+    /// deleted under the target it was stored with, until the name reaches
+    /// none; one that stays fails the erase, which then stays pending.
+    #[cfg(windows)]
+    fn delete(&self, account: &str) -> Result<(), String> {
+        const ATTEMPTS: usize = 4;
+        for _ in 0..ATTEMPTS {
+            let Some(target) = self.stored_target(account)? else {
+                return Ok(());
+            };
+            let stored = Entry::new_with_target(&target, self.0, account)
+                .map_err(|e| format!("Failed to create keyring entry: {e}"))?;
+            match stored.delete_credential() {
+                Ok(()) | Err(keyring::Error::NoEntry) => {}
+                Err(e) => return Err(credential_error(&e, "delete")),
+            }
+        }
+        match self.stored_target(account)? {
+            None => Ok(()),
+            Some(_) => Err("Delete Windows credential: an entry stayed after it was deleted".into()),
         }
     }
 
@@ -560,19 +601,7 @@ impl credentials::SecretStore for DesktopKeyring {
     /// table of its own, which this app does not reproduce.
     #[cfg(windows)]
     fn same_item(&self, a: &str, b: &str) -> Result<bool, String> {
-        let stored_target = |account: &str| -> Result<Option<String>, String> {
-            let entry = self.entry(account)?;
-            let credential = entry
-                .get_credential()
-                .downcast_ref::<keyring::windows::WinCredential>()
-                .ok_or_else(|| "The keyring entry is not a Windows credential".to_string())?;
-            match credential.get_credential() {
-                Ok(found) => Ok(Some(found.target_name)),
-                Err(keyring::Error::NoEntry) => Ok(None),
-                Err(e) => Err(credential_error(&e, "read")),
-            }
-        };
-        Ok(match (stored_target(a)?, stored_target(b)?) {
+        Ok(match (self.stored_target(a)?, self.stored_target(b)?) {
             (Some(a), Some(b)) => a == b,
             _ => false,
         })
@@ -3019,6 +3048,11 @@ mod tests {
             assert_eq!(keyring.same_item(saved, next).unwrap(), reached, "{saved} and {next}");
             sign_in(next, 2);
             assert_eq!(credentials::load(&keyring).unwrap().unwrap().jid, next);
+            println!(
+                "{saved} then {next}: after the second save {saved} reaches {:?} and {next} reaches {:?}",
+                keyring.stored_target(saved).unwrap(),
+                keyring.stored_target(next).unwrap()
+            );
             assert_eq!(keyring.get(saved).unwrap().is_some(), reached, "{saved} after a save under {next}");
             assert!(changes.record(false, &[next.to_string()], "probe".into(), 3, &[]));
             changes.erase(&keyring).unwrap();
