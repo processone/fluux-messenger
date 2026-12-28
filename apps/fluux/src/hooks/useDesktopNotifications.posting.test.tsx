@@ -1,3 +1,6 @@
+import 'fake-indexeddb/auto'
+import { clearAllMessages, saveMessages } from '@fluux/sdk/cache'
+import { getStorageScopeJid, setStorageScopeJid } from '../../../../packages/fluux-sdk/src/utils/storageScope'
 import { chatNotificationFixture, roomNotificationFixture, resetNotificationFixtures } from './notification.testHelpers'
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { useArrivalJumpStore } from '@/stores/arrivalJumpStore'
@@ -762,6 +765,7 @@ describe('useDesktopNotifications posting + guard', () => {
       navType: 'conversation', navTarget: 'peer@cold.fluux.test',
       accountId: 'debug@cold.fluux.test', messageId: 'baseline-debug',
     }
+    chatStore.getState().addConversation({ id: target.navTarget, name: 'Peer', type: 'chat', unreadCount: 1 })
     invoke.mockResolvedValueOnce(target)
     mockJid = 'debug@cold.fluux.test'
     mockConnectionStatus = 'connecting'
@@ -774,6 +778,37 @@ describe('useDesktopNotifications posting + guard', () => {
     rerender()
     await waitFor(() => expect(navigateToConversation).toHaveBeenCalledExactlyOnceWith('peer@cold.fluux.test', 'baseline-debug'))
     expect(invoke).toHaveBeenCalledWith(command)
+  })
+
+  // FLM-2182: the message can survive process death even when the new chat's metadata does not.
+  it('opens the first Android chat from its durable cached message', async () => {
+    restorePlatform()
+    restorePlatform = setPlatformForTesting({ shell: 'mobile', os: 'android' })
+    mockJid = 'debug@cold.fluux.test'
+    mockConnectionStatus = 'online'
+    const previousScope = getStorageScopeJid()
+    setStorageScopeJid(mockJid)
+    const peer = 'first@cold.fluux.test'
+    const row: Message = {
+      id: 'first-review', type: 'chat', conversationId: peer, from: peer,
+      timestamp: new Date('2026-12-28T15:00:00Z'), isOutgoing: false, body: 'The first review is ready.',
+    }
+    try {
+      await saveMessages('chat', [row])
+      invoke.mockResolvedValueOnce({ navType: 'conversation', navTarget: peer, accountId: mockJid, messageId: row.id })
+      const { unmount } = renderHook(() => useDesktopNotifications())
+      try {
+        await waitFor(() => expect(navigateToConversation).toHaveBeenCalledExactlyOnceWith(peer, row.id))
+        expect(chatStore.getState().conversations.get(peer)).toMatchObject({
+          id: peer, type: 'chat', lastMessage: { id: row.id, body: 'The first review is ready.' },
+        })
+      } finally {
+        unmount()
+      }
+    } finally {
+      await clearAllMessages()
+      setStorageScopeJid(previousScope)
+    }
   })
 
   // FLM-2165: a tap on a running Android app still opens the room, not another account’s target.

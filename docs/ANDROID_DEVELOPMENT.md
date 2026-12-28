@@ -334,8 +334,11 @@ Fluux from Recents before tapping a surviving alert, so the tap creates the
 activity instead of reusing its task. Background and stop that new process,
 leave its task in Recents, then open Fluux from the launcher. It should open
 the conversation list without replaying the tap that created the task.
-Verify a warm tap still opens the sender's conversation. Use `am kill`, not
-`am force-stop`, which removes the notification you need to tap.
+Also check a first message from a known contact with no previous chat. The
+message can reach the durable cache before the conversation list is saved;
+the tap should still open the chat with that message. Verify a warm tap still
+opens the sender's conversation. Use `am kill`, not `am force-stop`, which
+removes the notification you need to tap.
 
 Android preparation preserves Tauri's generated `MainActivity` configuration
 flags and adds `fontScale` and `assetsPaths` so font size and navigation mode

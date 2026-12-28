@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
-import { chatStore, isMessageFromIgnoredUser, isReplyToIgnoredUser, connectionStore, roomStore, rosterStore, checkForMention, isNotificationMessageUnread, shouldNotifyConversation, shouldNotifyRoom, resolveNotifyLevel, resolveNotificationMessage, usePresence, useConnectionStatus, getBareJid, subscribeSettledReads, isMessageRow, messageRowRef } from '@fluux/sdk'
+import { chatStore, isMessageFromIgnoredUser, isReplyToIgnoredUser, connectionStore, roomStore, rosterStore, checkForMention, isNotificationMessageUnread, shouldNotifyConversation, shouldNotifyRoom, resolveNotifyLevel, resolveNotificationMessage, usePresence, useConnectionStatus, getBareJid, getLocalPart, subscribeSettledReads, isMessageRow, messageRowRef } from '@fluux/sdk'
 import type { Conversation, Message, MessageRowRef, Room, RoomMessage } from '@fluux/sdk'
 import { messageRowReceipt } from '@/components/conversation/messageRowIdentity'
 import { ignoreStore } from '@fluux/sdk/stores'
@@ -41,6 +41,13 @@ const CATCHUP_WINDOW_MS = 3000
 
 /** How long the in-app banner for a message in another conversation stays up. */
 const IN_APP_BANNER_MS = 5000
+
+type NotificationTapTarget = {
+  navType?: string
+  navTarget?: string
+  messageId?: string
+  accountId?: string
+}
 
 /**
  * Hook to show system notifications for new messages and room mentions.
@@ -136,12 +143,7 @@ export function useDesktopNotifications(): void {
     if (!platform().notificationsManagedByOS) return
 
     const route = (payload: unknown) => {
-      const p = (payload ?? {}) as {
-        navType?: string
-        navTarget?: string
-        messageId?: string
-        accountId?: string
-      }
+      const p = (payload ?? {}) as NotificationTapTarget
       const currentAccount = connectionStore.getState().jid
       if (
         p.accountId
@@ -192,8 +194,24 @@ export function useDesktopNotifications(): void {
         // Serialize reads so a later tap cannot be routed before an earlier reply.
         drain = drain.then(async () => {
           if (!stillCurrent() || (launch && connectionStore.getState().status !== 'online')) return
-          const target = await invoke<unknown>('plugin:notification|take_pending_tap')
-          if (stillCurrent() && target) route(target)
+          const target = await invoke<NotificationTapTarget | null>('plugin:notification|take_pending_tap')
+          if (!stillCurrent() || !target) return
+          if (launch && target.navType === 'conversation' && target.accountId === account && target.navTarget) {
+            const id = target.navTarget
+            const chat = chatStore.getState()
+            if (!chat.hasConversation(id)) {
+              // A notification and its message can survive before the first chat's metadata is saved.
+              const [lastMessage] = await chat.loadMessagesFromCache(id, { peek: true, limit: 1 })
+              if (!stillCurrent()) return
+              if (!chat.hasConversation(id)) {
+                const contact = rosterStore.getState().getContact(id)
+                if (!lastMessage && !contact) return
+                chat.addConversation({ id, name: contact?.name || getLocalPart(id), type: 'chat',
+                  unreadCount: 0, lastMessage, historyFloor: lastMessage?.timestamp })
+              }
+            }
+          }
+          route(target)
         }).catch((error) => console.warn('[Notifications] Failed to read Android notification tap:', error))
       }
       const enableLaunchDrain = () => {
