@@ -46,7 +46,6 @@ runs:
       shell: bash
       env:
         TAURI_ANDROID_CONFIG: ${{ steps.configure.outputs.directory }}/tauri.conf.json
-        FLUUX_PLAY_DISPLAY_VERSION: ${{ inputs.version }}
       run: npm run tauri:android:bundle -- --target aarch64 --config "$TAURI_ANDROID_CONFIG"
     - name: Verify the unsigned bundle
       id: collect

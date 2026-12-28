@@ -1,9 +1,11 @@
 """Play AAB lane: the approved plan fixes the identity, version codes, permissions and 16 KiB rules."""
 
+import hashlib
 import json
 import os
 from pathlib import Path
 import runpy
+import shutil
 import struct
 import subprocess
 import tempfile
@@ -83,6 +85,11 @@ class ConfigureTest(unittest.TestCase):
         for expected in ('"versionCode": 2000065', '"identifier": "net.processone.fluux"', '"minSdkVersion": 24'):
             self.assertIn(expected, text)
         self.assertNotIn("debugApplicationIdSuffix", text)
+        # Only this overlay gives the frontend the Play version, and the demo guard runs after the frontend build.
+        command = json.loads(text)["build"]["beforeBuildCommand"]
+        self.assertIn("FLUUX_PLAY_DISPLAY_VERSION=0.20.0-rc.1 npm run build && ", command)
+        self.assertIn("android-play-aab.py", command)
+        self.assertTrue(command.endswith("dist'") or command.endswith("dist"))
 
     def test_any_identity_mismatch_stops(self):
         config = Path(self.directory.name, "overlay.json")
@@ -136,32 +143,62 @@ class FrontendTest(unittest.TestCase):
                 lane["check_frontend"](self.tree(*names))
 
 
-class SignatureCoverageTest(unittest.TestCase):
-    def archive(self, listed):
-        directory = tempfile.TemporaryDirectory()
-        self.addCleanup(directory.cleanup)
-        path = Path(directory.name, "a.aab")
-        manifest = "Manifest-Version: 1.0\r\n\r\n" + "".join(f"Name: {name}\r\nSHA-256-Digest: x\r\n\r\n" for name in listed)
-        with ZipFile(path, "w") as archive:
-            archive.writestr("META-INF/MANIFEST.MF", manifest)
-            archive.writestr("a.txt", "a")
-            archive.writestr("b.txt", "b")
-        return path
+JAVA = shutil.which("java") and shutil.which("keytool") and shutil.which("jarsigner")
 
-    def test_full_and_partial_coverage_differ(self):
-        full = self.archive(["a.txt", "b.txt"])
-        self.assertEqual(lane["signed_names"](full), lane["payload_names"](full))
-        lane["check_coverage"](full)
-        with self.assertRaisesRegex(ValueError, "cover every payload entry"):
-            lane["check_coverage"](self.archive(["a.txt"]))
 
-    def test_folded_manifest_names_are_joined(self):
-        directory = tempfile.TemporaryDirectory()
-        self.addCleanup(directory.cleanup)
-        path = Path(directory.name, "a.aab")
-        with ZipFile(path, "w") as archive:
-            archive.writestr("META-INF/MANIFEST.MF", "Manifest-Version: 1.0\r\n\r\nName: base/assets/very/lo\r\n ng.txt\r\n\r\n")
-        self.assertEqual(lane["signed_names"](path), {"base/assets/very/long.txt"})
+@unittest.skipUnless(JAVA, "needs a JDK")
+class SigningTest(unittest.TestCase):
+    """Real jarsigner and JDK verification with a throwaway key made and deleted here."""
+
+    def setUp(self):
+        self.directory = tempfile.TemporaryDirectory()
+        self.addCleanup(self.directory.cleanup)
+        self.root = Path(self.directory.name)
+        self.env = {**os.environ, "STORE": "disposable-store-pass", "KEY": "disposable-store-pass"}
+        keytool = lambda alias: subprocess.run(
+            ["keytool", "-genkeypair", "-keystore", str(self.root / f"{alias}.jks"), "-alias", alias, "-keyalg", "RSA",
+             "-keysize", "2048", "-validity", "2", "-dname", f"CN={alias}", "-storepass", "disposable-store-pass",
+             "-keypass", "disposable-store-pass"], check=True, capture_output=True)
+        keytool("upload")
+        keytool("other")
+        self.fingerprint = self.print_fingerprint("upload")
+        self.other = self.print_fingerprint("other")
+        self.signed = self.sign("upload")
+
+    def print_fingerprint(self, alias):
+        digest = subprocess.run(["keytool", "-exportcert", "-keystore", str(self.root / f"{alias}.jks"), "-alias", alias,
+                                 "-storepass", "disposable-store-pass"], check=True, capture_output=True).stdout
+        return hashlib.sha256(digest).hexdigest()
+
+    def sign(self, alias):
+        unsigned = self.root / f"{alias}-in.aab"
+        with ZipFile(unsigned, "w") as archive:
+            archive.writestr("BundleConfig.pb", b"config")
+            archive.writestr("base/dex/classes.dex", b"dex")
+        signed = self.root / f"{alias}-out.aab"
+        subprocess.run(["jarsigner", "-keystore", str(self.root / f"{alias}.jks"), "-storepass:env", "STORE", "-keypass:env", "KEY",
+                        "-sigalg", "SHA256withRSA", "-digestalg", "SHA-256", "-signedjar", str(signed), str(unsigned), alias],
+                       check=True, capture_output=True, env=self.env)
+        return signed
+
+    def test_fully_signed_bundle_passes_with_the_pinned_certificate_only(self):
+        lane["verify_signers"](self.signed, self.fingerprint)
+        with self.assertRaisesRegex(ValueError, "another certificate"):
+            lane["verify_signers"](self.signed, self.other)
+
+    def test_an_entry_added_after_signing_is_refused(self):
+        with ZipFile(self.signed, "a") as archive:
+            archive.writestr("base/lib/arm64-v8a/extra.txt", b"unsigned payload")
+        with self.assertRaisesRegex(ValueError, "not signed"):
+            lane["verify_signers"](self.signed, self.fingerprint)
+
+    def test_a_changed_entry_is_refused(self):
+        altered = self.root / "altered.aab"
+        with ZipFile(self.signed) as source, ZipFile(altered, "w") as target:
+            for entry in source.infolist():
+                target.writestr(entry.filename, b"tampered" if entry.filename == "base/dex/classes.dex" else source.read(entry))
+        with self.assertRaisesRegex(ValueError, "signature check failed"):
+            lane["verify_signers"](altered, self.fingerprint)
 
 
 class CollectTest(unittest.TestCase):
@@ -173,9 +210,6 @@ class CollectTest(unittest.TestCase):
             debug = Path(lane["BUNDLE_OUTPUTS"], "universalDebug/app-universal-debug.aab")
             debug.parent.mkdir(parents=True)
             debug.write_bytes(b"x")
-            # A built frontend isolates the output-path rule: nothing else may refuse this input.
-            Path(lane["FRONTEND"], "").mkdir(parents=True)
-            Path(lane["FRONTEND"], "index.html").write_text("x")
             with self.assertRaisesRegex(ValueError, "Expected exactly"):
                 lane["collect"](Path("tools"), Path("bundletool.jar"), "0.20.0-rc.1", Path("out.aab"))
 
@@ -231,13 +265,17 @@ class ReadbackTest(unittest.TestCase):
         # A record and archive that agree with each other but not with the selected commit are refused.
         with self.assertRaises(ValueError):
             lane["readback"]("0.20.0-rc.1", second, record, bundle_path, source)
-        # A record and archive of another commit that agree with each other must still be refused.
         other = Path("t.tar")
         lane["archive_commit"](second, other)
-        with self.assertRaises(ValueError):
+        # Record and archive of another commit that agree with each other: refused for the commit.
+        with self.assertRaisesRegex(ValueError, "commit"):
             lane["readback"]("0.20.0-rc.1", first, self.record(second, bundle_path, other), bundle_path, other)
+        # Right commit in the record but an archive of another commit: refused for the source.
+        with self.assertRaisesRegex(ValueError, "Source archive is not"):
+            lane["readback"]("0.20.0-rc.1", first, self.record(first, bundle_path, other), bundle_path, other)
+        # The good record is kept: a changed bundle fails on its digest.
         bundle_path.write_bytes(bundle_path.read_bytes() + b"x")
-        with self.assertRaises(ValueError):
+        with self.assertRaisesRegex(ValueError, "bundleSha256"):
             lane["readback"]("0.20.0-rc.1", first, record, bundle_path, source)
 
 

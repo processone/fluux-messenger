@@ -12,6 +12,7 @@ import os
 from pathlib import Path
 import re
 import runpy
+import shlex
 import shutil
 import subprocess
 import sys
@@ -31,7 +32,6 @@ MIN_TARGET_SDK = 36
 BUNDLE_OUTPUTS = PROJECT / "app/build/outputs/bundle"
 # Where the pinned cargo-mobile2 writes the single release bundle; debug outputs live elsewhere.
 RELEASE_BUNDLE = BUNDLE_OUTPUTS / "universalRelease/app-universal-release.aab"
-FRONTEND = Path("apps/fluux/dist")
 ANDROID = "{http://schemas.android.com/apk/res/android}"
 # The merged manifest must request exactly these; androidx adds the receiver permission.
 PERMISSIONS = {
@@ -43,7 +43,6 @@ PERMISSIONS = {
     "android.permission.WAKE_LOCK",
     f"{PACKAGE}.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION",
 }
-DISPLAY = re.compile(r"(0|[1-9][0-9]?)\.(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,2})(?:-(?:alpha|beta|rc)\.[1-9][0-9]?)?")
 # Firebase and Google Play services must not reach the bundle through any dependency.
 FORBIDDEN_CLASSES = (b"Lcom/google/firebase/", b"Lcom/google/android/gms/")
 SIGNATURE_ENTRY = re.compile(r"META-INF/(?:MANIFEST\.MF|[^/]+\.(?:SF|RSA|DSA|EC)|SIG-[^/]+)", re.I)
@@ -51,8 +50,6 @@ SIGNING_PASSWORDS = APK["SIGNING_PASSWORDS"]
 
 
 def version(display):
-    if not DISPLAY.fullmatch(display):
-        raise ValueError(f"Unsupported Android display version: {display}")
     return APK["version"](f"v{display}")
 
 
@@ -66,6 +63,11 @@ def configure(display, commit, config, expected_code=None):
         raise ValueError("Expected commit and checkout must match")
     APK["require_clean_checkout"]()
     overlay = APK["tauri_overlay"](name, code)
+    # Only this overlay gives the frontend the Play version, and the demo guard runs right before Tauri embeds dist.
+    root = Path.cwd()
+    overlay["build"] = {"beforeBuildCommand": (
+        f"cd {shlex.quote(str(root / 'apps/fluux'))} && FLUUX_PLAY_DISPLAY_VERSION={name} npm run build && "
+        f"python3 -B {shlex.quote(str(root / 'scripts/android-play-aab.py'))} frontend {shlex.quote(str(root / 'apps/fluux/dist'))}")}
     with config.open("x", encoding="utf-8") as output:
         json.dump(overlay, output, indent=2)
         output.write("\n")
@@ -131,8 +133,8 @@ def check_config(text):
 
 
 def check_frontend(dist):
-    """Tauri embeds frontendDist in libfluux_mobile.so, so a bundle listing cannot show demo files.
-    Check the tree that gets embedded; vite.config.ts strips these from production builds."""
+    """Tauri embeds frontendDist in libfluux_mobile.so, so a bundle cannot show demo files afterwards.
+    The Play overlay runs this on the exact tree right after it is built; vite.config.ts strips these from production."""
     if not (dist / "index.html").is_file():
         raise ValueError(f"Frontend build is missing: {dist}/index.html")
     for name in ("demo", "demo.html"):
@@ -211,39 +213,22 @@ def verify_content(tools, jar, display, bundle):
     print("Permissions: " + ", ".join(permissions))
 
 
-def fingerprints(bundle):
-    output = run("keytool", "-printcert", "-jarfile", bundle)
-    return [value.replace(":", "").lower() for value in re.findall(r"^\s*SHA256: ([0-9A-F:]{95})$", output, re.M)]
+SIGNERS = Path(__file__).with_name("AabSigners.java")
 
 
-def signed_names(bundle):
-    """Entries listed in the JAR manifest; jarsigner -verify succeeds even when entries are outside it."""
-    with ZipFile(bundle) as archive:
-        manifest = archive.read("META-INF/MANIFEST.MF").decode("utf-8")
-    unfolded = re.sub(r"\r?\n ", "", manifest)
-    return set(re.findall(r"^Name: (.+?)\r?$", unfolded, re.M))
-
-
-def payload_names(bundle):
-    with ZipFile(bundle) as archive:
-        return {entry.filename for entry in archive.infolist()
-                if not entry.is_dir() and not SIGNATURE_ENTRY.fullmatch(entry.filename)}
-
-
-def check_coverage(bundle):
-    if signed_names(bundle) != payload_names(bundle):
-        raise ValueError("Bundle signature does not cover every payload entry")
+def verify_signers(bundle, fingerprint):
+    """Use the JDK's own jar verification: every payload entry must verify and carry the pinned signer."""
+    result = subprocess.run(["java", str(SIGNERS), str(bundle), fingerprint], text=True, capture_output=True, check=False)
+    if result.returncode:
+        detail = (result.stderr.strip().splitlines() or ["no output"])[0]
+        raise ValueError(f"Bundle signature check failed: {detail}")
+    print(result.stdout.strip())
 
 
 def verify_signed(tools, jar, display, unsigned, signed, fingerprint):
     if not re.fullmatch(r"[0-9a-fA-F]{64}", fingerprint):
         raise ValueError("Expected a SHA-256 certificate fingerprint as 64 hex digits")
-    if "jar verified." not in run("jarsigner", "-verify", signed):
-        raise ValueError("Bundle signature does not verify")
-    if fingerprints(signed) != [fingerprint.lower()]:
-        raise ValueError("Bundle signer does not match the pinned certificate")
-    check_coverage(signed)
-    print(f"Verified bundle certificate SHA-256: {fingerprint.lower()}")
+    verify_signers(signed, fingerprint)
     verify_content(tools, jar, display, signed)
 
     def payload(path):
@@ -272,7 +257,6 @@ def collect(tools, jar, display, output):
     bundles = sorted(BUNDLE_OUTPUTS.rglob("*.aab"))
     if bundles != [RELEASE_BUNDLE] or RELEASE_BUNDLE.is_symlink():
         raise ValueError(f"Expected exactly {RELEASE_BUNDLE}, found {bundles}")
-    check_frontend(FRONTEND)
     verify_unsigned(tools, jar, display, RELEASE_BUNDLE)
     with RELEASE_BUNDLE.open("rb") as source, output.open("xb") as destination:
         shutil.copyfileobj(source, destination)
@@ -343,6 +327,8 @@ def main():
         if command == "sign":
             operation.add_argument("keystore", type=Path)
             operation.add_argument("alias")
+    frontend = commands.add_parser("frontend")
+    frontend.add_argument("dist", type=Path)
     notes = commands.add_parser("record")
     notes.add_argument("version")
     notes.add_argument("commit")
@@ -366,6 +352,8 @@ def main():
         verify_signed(args.tools, args.bundletool, args.version, args.unsigned, args.signed, args.fingerprint)
     elif args.command == "sign":
         sign(args.tools, args.bundletool, args.version, args.unsigned, args.signed, args.keystore, args.alias, args.fingerprint)
+    elif args.command == "frontend":
+        check_frontend(args.dist)
     elif args.command == "readback":
         readback(args.version, args.commit, args.record, args.bundle, args.source)
     else:
