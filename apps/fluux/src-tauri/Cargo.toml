@@ -273,12 +273,9 @@ strip = "debuginfo"  # Use debuginfo instead of true to keep symbols needed by T
 # after moving the copy or retiring the Android patch, run its Android recreation check.
 # For the crate-local lint allowances, see vendor/wry/FLUUX_PATCH.md.
 wry = { path = "vendor/wry" }
-# tauri-plugin-notification 2.8.1 carries the Android half of
-# tauri-apps/plugins-workspace#3728 (vendor/tauri-plugin-notification/FLUUX_PATCH.md):
-# without it a tapped notification reaches onAction with no notification, so
-# Fluux cannot open the conversation. Remove this vendor and the exact pin in
-# [dependencies] once a crates.io release includes #3728 and a tap on an Android
-# emulator still opens the conversation.
+# tauri-plugin-notification 2.8.1 carries the Android tap payload backport and
+# cold-start handoff. Remove this vendor and the exact pin in [dependencies] only
+# when both removal conditions in vendor/tauri-plugin-notification/FLUUX_PATCH.md hold.
 tauri-plugin-notification = { path = "vendor/tauri-plugin-notification" }
 
 # FLM-343: opt-in native journey with injected stores, never an installed app.

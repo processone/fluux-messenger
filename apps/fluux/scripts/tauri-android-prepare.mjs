@@ -14,12 +14,31 @@ function prepareMainActivity(main) {
   const activity = readFileSync(source, 'utf8')
   const declaration = /^class MainActivity : TauriActivity\(\) \{\r?$/m
   if (!declaration.test(activity)) throw new Error('Unexpected generated Android MainActivity declaration')
-  // The markers let preparation replace its own code, including a block written by an earlier
-  // preparation, without changing Tauri's onCreate hook.
+  const onCreate = /^(  override fun onCreate\(savedInstanceState: Bundle\?\) \{\r?\n)(?:    discardRestoredNotification\(savedInstanceState\)\r?\n)?/m
+  if (!onCreate.test(activity)) throw new Error('Unexpected generated Android MainActivity onCreate hook')
+  // Keep the managed block recognizable in projects initialized by earlier Fluux versions.
   const managed = /\n  \/\/ Begin Fluux text zoom\r?\n[\s\S]*?\n  \/\/ End Fluux text zoom\r?\n/
   const callbacks = `
   // Begin Fluux text zoom
   private var currentWebView: android.webkit.WebView? = null
+
+  private fun discardRestoredNotification(savedInstanceState: Bundle?) {
+    // Android can rebuild a task using the tap that originally opened it.
+    if (savedInstanceState == null) return
+    val launch = intent ?: return
+    val notificationId = app.tauri.notification.NOTIFICATION_INTENT_KEY
+    if (!launch.hasExtra(notificationId)) return
+    setIntent(android.content.Intent(launch).apply {
+      removeExtra(notificationId)
+      removeExtra(app.tauri.notification.NOTIFICATION_OBJ_INTENT_KEY)
+    })
+  }
+
+  override fun onNewIntent(intent: android.content.Intent) {
+    // A stopped singleTask activity can receive a new intent before Tauri loads its plugins.
+    setIntent(intent)
+    super.onNewIntent(intent)
+  }
 
   // Tauri's AppPlugin keeps its Back callback and WebView on the first activity, so after a
   // recreation Back must be handled by this activity's own WebView. The callback is enabled
@@ -62,9 +81,10 @@ function prepareMainActivity(main) {
   }
   // End Fluux text zoom
 `
-  writeFileSync(source, managed.test(activity)
-    ? activity.replace(managed, callbacks)
-    : activity.replace(declaration, `$&${callbacks}\n`))
+  const prepared = activity.replace(onCreate, '$1    discardRestoredNotification(savedInstanceState)\n')
+  writeFileSync(source, managed.test(prepared)
+    ? prepared.replace(managed, callbacks)
+    : prepared.replace(declaration, `$&${callbacks}\n`))
 }
 
 export function prepareAndroid(project) {

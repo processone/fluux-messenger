@@ -295,6 +295,12 @@
       "type": "string",
       "oneOf": [
         {
+          "description": "Allows the Android app to consume the navigation target of the latest notification tap.",
+          "type": "string",
+          "const": "allow-take-pending-tap",
+          "markdownDescription": "Allows the Android app to consume the navigation target of the latest notification tap."
+        },
+        {
           "description": "Enables the batch command without any pre-configured scope.",
           "type": "string",
           "const": "allow-batch",
