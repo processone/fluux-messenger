@@ -225,10 +225,12 @@ non-debuggable application, the exact permission set (`INTERNET`,
 `ACCESS_NETWORK_STATE`, `POST_NOTIFICATIONS` and the androidx receiver
 permission), ARM64-only native libraries with 16 KiB ELF load alignment, a
 `BundleConfig.pb` that requests 16 KiB alignment, no Firebase or Google Play
-services classes, and the ZIP alignment of the universal APK that bundletool
+services classes, no demo assets (`base/assets/demo/`, `demo.html`), an enabled 16 KiB
+`uncompressNativeLibraries` setting read from the parsed config, unsafe ZIP entries, and the ZIP alignment of the universal APK that bundletool
 derives from the bundle. `record` prints the bundle SHA-256 and writes an
 `git archive` of the exact commit with its SHA-256: the corresponding AGPL source
-for that bundle.
+for that bundle. `readback` recomputes both digests and the source archive from the
+commit and compares them with the record.
 
 Signing is a separate step. Play accepts a bundle signed by the dedicated upload
 key, which differs from the application signing key that Play holds and from the

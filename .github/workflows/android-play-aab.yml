@@ -52,6 +52,8 @@ jobs:
           cp "$AAB" "play-aab/Fluux-Messenger_${PLAY_VERSION}_Play_unsigned.aab"
           python3 -B scripts/android-play-aab.py record "$PLAY_VERSION" "$PLAY_COMMIT" "play-aab/Fluux-Messenger_${PLAY_VERSION}_Play_unsigned.aab" \
             "play-aab/Fluux-Messenger_${PLAY_VERSION}_source.tar" | tee play-aab/play-record.json
+          python3 -B scripts/android-play-aab.py readback "$PLAY_VERSION" play-aab/play-record.json \
+            "play-aab/Fluux-Messenger_${PLAY_VERSION}_Play_unsigned.aab" "play-aab/Fluux-Messenger_${PLAY_VERSION}_source.tar"
       - uses: actions/upload-artifact@v7
         with:
           name: play-aab-unsigned-${{ inputs.version }}

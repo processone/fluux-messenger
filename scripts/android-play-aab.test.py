@@ -1,5 +1,6 @@
 """Play AAB lane: the approved plan fixes the identity, version codes, permissions and 16 KiB rules."""
 
+import json
 import os
 from pathlib import Path
 import runpy
@@ -105,6 +106,42 @@ class ManifestTest(unittest.TestCase):
                 lane["check_manifest"](text, "0.20.0-rc.1")
 
 
+class ConfigTest(unittest.TestCase):
+    def test_requires_uncompressed_16k_libraries(self):
+        good = '{"optimizations": {"uncompressNativeLibraries": {"enabled": true, "alignment": "PAGE_ALIGNMENT_16K"}}}'
+        lane["check_config"](good)
+        for label, text in {
+            "4k": good.replace("16K", "4K"), "disabled": good.replace("true", "false"),
+            "absent": "{}", "not json": "PAGE_ALIGNMENT_16K",
+        }.items():
+            with self.subTest(label), self.assertRaises(ValueError):
+                lane["check_config"](text)
+
+
+class ReadbackTest(unittest.TestCase):
+    def test_source_and_digests_must_match_the_recorded_commit(self):
+        with tempfile.TemporaryDirectory() as directory:
+            os.chdir(directory)
+            self.addCleanup(os.chdir, Path(__file__).resolve().parent)
+            git = lambda *a: subprocess.run(("git", *a), check=True, capture_output=True, text=True).stdout.strip()
+            git("init", "-q")
+            Path("file").write_text("source")
+            git("add", "file")
+            git("-c", "user.name=t", "-c", "user.email=t@example.test", "commit", "-q", "-m", "x")
+            commit = git("rev-parse", "HEAD")
+            bundle_path, source, record = Path("a.aab"), Path("s.tar"), Path("r.json")
+            bundle(bundle_path)
+            with source.open("xb") as archive:
+                subprocess.run(["git", "archive", "--format=tar", f"--prefix=fluux-messenger-{commit[:12]}/", commit], stdout=archive, check=True)
+            facts = {"package": "net.processone.fluux", "versionName": "0.20.0-rc.1", "versionCode": 2000065, "commit": commit,
+                     "bundleSha256": lane["sha256"](bundle_path), "sourceArchive": "s.tar", "sourceArchiveSha256": lane["sha256"](source)}
+            record.write_text(json.dumps(facts))
+            lane["readback"]("0.20.0-rc.1", record, bundle_path, source)
+            bundle_path.write_bytes(bundle_path.read_bytes() + b"x")
+            with self.assertRaises(ValueError):
+                lane["readback"]("0.20.0-rc.1", record, bundle_path, source)
+
+
 class BundleFilesTest(unittest.TestCase):
     def check(self, **options):
         with tempfile.TemporaryDirectory() as directory:
@@ -121,6 +158,9 @@ class BundleFilesTest(unittest.TestCase):
             "x86 library": {"extra": ["base/lib/x86_64/libx.so"]},
             "Firebase classes": {"dex": b"Lcom/google/firebase/FirebaseApp;"},
             "Firebase file": {"extra": ["base/root/firebase-config.json"]},
+            "demo asset": {"extra": ["base/assets/demo/avatar-ava.webp"]},
+            "demo page": {"extra": ["base/assets/demo.html"]},
+            "path escape": {"extra": ["base/../evil.so"]},
         }.items():
             with self.subTest(label), self.assertRaises(ValueError):
                 self.check(**options)

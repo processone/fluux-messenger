@@ -118,12 +118,29 @@ def check_manifest(text, display):
     return sorted(requested), int(target)
 
 
+def check_config(text):
+    try:
+        config = json.loads(text)
+        libraries = config["optimizations"]["uncompressNativeLibraries"]
+    except (ValueError, KeyError, TypeError):
+        raise ValueError("BundleConfig.pb has no uncompressed native library setting") from None
+    if libraries.get("enabled") is not True or libraries.get("alignment") != "PAGE_ALIGNMENT_16K":
+        raise ValueError("BundleConfig.pb does not request 16 KiB alignment for uncompressed native libraries")
+
+
 def check_bundle_files(bundle):
     with ZipFile(bundle) as archive:
         entries = archive.infolist()
         names = [entry.filename for entry in entries]
         if len(names) != len(set(names)):
             raise ValueError("Bundle contains duplicate ZIP entries")
+        for entry in entries:
+            if entry.flag_bits & 0x1 or entry.filename.startswith("/") or ".." in entry.filename.split("/"):
+                raise ValueError(f"Unsafe or encrypted bundle entry: {entry.filename}")
+        # vite.config.ts strips these from production frontends; a bundle that has them was built from a demo build.
+        demo = [name for name in names if re.fullmatch(r"base/assets/(?:demo/.*|demo\.html)", name)]
+        if demo:
+            raise ValueError(f"Bundle contains demo assets: {demo[0]}")
         if "base/manifest/AndroidManifest.xml" not in names or "BundleConfig.pb" not in names:
             raise ValueError("Bundle is missing its manifest or BundleConfig.pb")
         libraries = [entry for entry in entries if entry.filename.endswith(".so")]
@@ -174,9 +191,7 @@ def verify_unsigned(tools, jar, display, bundle):
 def verify_content(tools, jar, display, bundle):
     check_bundle_files(bundle)
     permissions, target = check_manifest(bundletool(jar, "dump", "manifest", f"--bundle={bundle}"), display)
-    config = bundletool(jar, "dump", "config", f"--bundle={bundle}")
-    if "PAGE_ALIGNMENT_16K" not in config:
-        raise ValueError("BundleConfig.pb does not request 16 KiB alignment for uncompressed native libraries")
+    check_config(bundletool(jar, "dump", "config", f"--bundle={bundle}"))
     check_universal(tools, jar, bundle)
     name, code = version(display)
     print(f"Verified {PACKAGE} {name} ({code}), minSdk {MIN_SDK}, targetSdk {target}")
@@ -246,6 +261,25 @@ def record(display, commit, bundle, source, certificate):
     print(json.dumps(facts, indent=2))
 
 
+def readback(display, record_file, bundle, source):
+    """Recompute every digest and the source archive from the commit; never trust the record alone."""
+    name, code = version(display)
+    facts = json.loads(record_file.read_text(encoding="utf-8"))
+    expected = {"package": PACKAGE, "versionName": name, "versionCode": code,
+                "bundleSha256": sha256(bundle), "sourceArchive": source.name, "sourceArchiveSha256": sha256(source)}
+    for key, value in expected.items():
+        if facts.get(key) != value:
+            raise ValueError(f"Record {key} {facts.get(key)!r} differs from {value!r}")
+    with tempfile.TemporaryDirectory(prefix="play-source-") as temp:
+        again = Path(temp, "source.tar")
+        with again.open("xb") as archive:
+            subprocess.run(["git", "archive", "--format=tar", f"--prefix=fluux-messenger-{facts['commit'][:12]}/", facts["commit"]],
+                           stdout=archive, check=True)
+        if sha256(again) != facts["sourceArchiveSha256"]:
+            raise ValueError("Source archive is not the exact commit's archive")
+    print(f"Read back {name} ({code}): bundle {expected['bundleSha256']}, source {expected['sourceArchiveSha256']}")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
@@ -274,6 +308,11 @@ def main():
     notes.add_argument("bundle", type=Path)
     notes.add_argument("source", type=Path)
     notes.add_argument("--certificate")
+    check = commands.add_parser("readback")
+    check.add_argument("version")
+    check.add_argument("record", type=Path)
+    check.add_argument("bundle", type=Path)
+    check.add_argument("source", type=Path)
     args = parser.parse_args()
     if args.command == "version":
         print("{} {}".format(*version(args.version)))
@@ -285,6 +324,8 @@ def main():
         verify_signed(args.tools, args.bundletool, args.version, args.unsigned, args.signed, args.fingerprint)
     elif args.command == "sign":
         sign(args.tools, args.bundletool, args.version, args.unsigned, args.signed, args.keystore, args.alias, args.fingerprint)
+    elif args.command == "readback":
+        readback(args.version, args.record, args.bundle, args.source)
     else:
         record(args.version, args.commit, args.bundle, args.source, args.certificate)
 
