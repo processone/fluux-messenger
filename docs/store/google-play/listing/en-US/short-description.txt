@@ -1,0 +1,1 @@
+Open-source XMPP messaging: chats, group rooms and file sharing.

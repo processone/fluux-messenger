@@ -35,6 +35,7 @@ export const changelog: ChangelogEntry[] = [
     sections: [{
       type: 'added',
       items: [
+        'Settings → About now has a Privacy policy link, which opens the policy page in your browser in English or French.',
         'While Fluux is closed, a push for a room set to Off shows nothing on iPhone and is shown silently in the browser, without adding to the badge. Android still alerts for those rooms.',
         'On iPhone and Android phones, a bottom navigation bar with Chats, Rooms, Search, Saved and More replaces the left rail so you can switch sections with your thumb. Contacts, Settings and your account are under More. Desktop and the browser keep the left navigation.',
         'Try experimental OMEMO 2 and legacy OMEMO in one-to-one chats on supported desktops. It is off by default. To turn it on, go to Settings → Encryption → OMEMO. You can send encrypted files to eligible devices, including legacy-only devices and a mix of OMEMO 2 and legacy devices. If a contact device needs legacy OMEMO, Fluux sends the file first and any caption as a separate encrypted message. If a device that supports OMEMO 2 is later offered only the older version, Fluux sends it nothing until you allow that. If the messages of a device stop opening, Fluux starts a new session with it; you can also do that yourself with Reset session next to the device.',

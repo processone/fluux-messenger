@@ -4,13 +4,13 @@ import { Code, Copy, Check, ExternalLink, Keyboard, Sparkles } from 'lucide-reac
 import { Tooltip } from '@/components/Tooltip'
 import { SettingsGroup } from '@/components/ui/SettingsGroup'
 import { SettingsRow } from '@/components/ui/SettingsRow'
-import { REPORT_ISSUE_URL } from '@/constants/ui'
+import { PRIVACY_POLICY_URL, PRIVACY_POLICY_URL_FR, REPORT_ISSUE_URL } from '@/constants/ui'
 import { useIsMobileWeb } from '@/hooks/useIsMobileWeb'
 import { useModalStore } from '@/stores/modalStore'
 import { useAutoUpdate } from '@/hooks/useAutoUpdate'
 
 export function AboutSettings() {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
   const update = useAutoUpdate()
   const version = update.updaterEnabled ? update.installedVersion : __APP_VERSION__
   const [copied, setCopied] = useState(false)
@@ -124,6 +124,15 @@ export function AboutSettings() {
           className="flex items-center justify-between gap-4 px-4 py-3 text-sm text-fluux-text fluux-card-row-hover transition-colors"
         >
           {t('menu.reportIssue')}
+          <ExternalLink className="size-4 text-fluux-muted" aria-hidden="true" />
+        </a>
+        <a
+          href={i18n.language.startsWith('fr') ? PRIVACY_POLICY_URL_FR : PRIVACY_POLICY_URL}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="flex items-center justify-between gap-4 px-4 py-3 text-sm text-fluux-text fluux-card-row-hover transition-colors"
+        >
+          {t('menu.privacyPolicy')}
           <ExternalLink className="size-4 text-fluux-muted" aria-hidden="true" />
         </a>
       </SettingsGroup>

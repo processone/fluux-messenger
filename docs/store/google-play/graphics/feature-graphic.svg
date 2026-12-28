@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="1024" height="500" viewBox="0 0 1024 500">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1024" y2="500" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#14162A"/>
+      <stop offset="1" stop-color="#262B52"/>
+    </linearGradient>
+    <clipPath id="phoneA"><rect x="560" y="48" width="192" height="360" rx="20"/></clipPath>
+    <clipPath id="phoneB"><rect x="772" y="92" width="192" height="360" rx="20"/></clipPath>
+    <clipPath id="icon"><rect x="64" y="96" width="112" height="112" rx="26"/></clipPath>
+  </defs>
+  <rect width="1024" height="500" fill="url(#bg)"/>
+  <image href="icon-512.png" x="64" y="96" width="112" height="112" clip-path="url(#icon)"/>
+  <text x="64" y="282" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="52" font-weight="700" fill="#FFFFFF">Fluux Messenger</text>
+  <text x="64" y="330" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="26" fill="#C6CCF5">@TAGLINE@</text>
+  <rect x="556" y="44" width="200" height="368" rx="24" fill="#05060F"/>
+  <image href="@SHOT_A@" x="560" y="48" width="192" height="360" preserveAspectRatio="xMidYMin slice" clip-path="url(#phoneA)"/>
+  <rect x="768" y="88" width="200" height="368" rx="24" fill="#05060F"/>
+  <image href="@SHOT_B@" x="772" y="92" width="192" height="360" preserveAspectRatio="xMidYMin slice" clip-path="url(#phoneB)"/>
+</svg>
