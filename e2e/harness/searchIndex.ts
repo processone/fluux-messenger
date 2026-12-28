@@ -16,9 +16,13 @@ interface IndexedMatch {
   bodyIncludes?: string
 }
 
+interface IndexedWait {
+  timeout?: number
+}
+
 // Search reads the committed index once per query, so a query typed before its target is indexed
 // finds nothing and does not refresh when indexing catches up.
-async function expectIndexed(page: Page, match: IndexedMatch, target: string) {
+async function expectIndexed(page: Page, match: IndexedMatch, target: string, { timeout = SEARCH_INDEX_WAIT_MS }: IndexedWait = {}) {
   await expect.poll(() => page.evaluate(async ({ fields, bodyIncludes }) => {
     const name = 'fluux-search-index'
     // Opening a database that does not exist yet would create it without the app's stores.
@@ -34,7 +38,10 @@ async function expectIndexed(page: Page, match: IndexedMatch, target: string) {
           return
         }
         const tx = db.transaction('search-docs', 'readonly')
-        const docs = tx.objectStore('search-docs').getAll()
+        const store = tx.objectStore('search-docs')
+        const docs = fields.conversationId === undefined
+          ? store.getAll()
+          : store.index('conversationId').getAll(fields.conversationId)
         tx.oncomplete = () => {
           db.close()
           resolve(docs.result.some(doc =>
@@ -46,7 +53,7 @@ async function expectIndexed(page: Page, match: IndexedMatch, target: string) {
     })
   }, match), {
     message: `precondition: ${target} must be indexed before searching`,
-    timeout: SEARCH_INDEX_WAIT_MS,
+    timeout,
   }).toBe(true)
 }
 
@@ -55,6 +62,6 @@ export async function expectIndexedBody(page: Page, text: string) {
 }
 
 /** Each given field must equal the stored document's, the body included; expectIndexedBody matches part of a body. */
-export async function expectIndexedDocument(page: Page, fields: IndexedFields) {
-  await expectIndexed(page, { fields }, `a message with ${JSON.stringify(fields)}`)
+export async function expectIndexedDocument(page: Page, fields: IndexedFields, wait: IndexedWait = {}) {
+  await expectIndexed(page, { fields }, `a message with ${JSON.stringify(fields)}`, wait)
 }

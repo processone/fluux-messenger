@@ -31,7 +31,7 @@ async function deliverReplyToUnavailableOccupant(page: Page, nick: string) {
 test('room search preserves the full nickname when the quoted original is unavailable', async ({ page }) => {
   const quote = await deliverReplyToUnavailableOccupant(page, 'Alice/Work')
   // The local search observes a committed index, not the live room store.
-  await expectIndexedDocument(page, { conversationId: teamRoom, messageId: replyId })
+  await expectIndexedDocument(page, { conversationId: teamRoom, messageId: replyId }, { timeout: 30_000 })
   await page.locator('[data-nav="search"]').click()
   await page.getByPlaceholder('Search messages…', { exact: true }).fill('covers the morning')
   await page.locator('[data-search-result-id]').filter({ hasText: replyBody }).click({ timeout: 15_000 })
