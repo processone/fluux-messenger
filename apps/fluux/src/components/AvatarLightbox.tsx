@@ -41,7 +41,7 @@ export function AvatarLightbox({ avatarUrl, identifier, name, fallbackColor, onC
       role="dialog"
       aria-modal="true"
       aria-label={name || identifier}
-      className="fixed-below-titlebar bg-black/70 flex flex-col items-center justify-center z-50"
+      className="viewer-safe-sides fixed-below-titlebar bg-black/70 flex flex-col items-center justify-center z-50"
     >
       {/* Click-outside-to-close backdrop (Escape also closes; see effect above) */}
       <button
@@ -61,7 +61,7 @@ export function AvatarLightbox({ avatarUrl, identifier, name, fallbackColor, onC
         <X className="size-6" />
       </button>
 
-      <div ref={previewRef} role="img" aria-label={name || identifier} tabIndex={-1} className="no-focus-ring relative z-10">
+      <div ref={previewRef} role="img" aria-label={name || identifier} tabIndex={-1} className="no-focus-ring relative z-10 max-w-full">
         {avatarUrl ? (
           <img
             src={avatarUrl}
@@ -83,7 +83,7 @@ export function AvatarLightbox({ avatarUrl, identifier, name, fallbackColor, onC
 
       {/* Name label */}
       {name && (
-        <div className="relative z-10 mt-3 text-white text-lg font-medium">
+        <div className="relative z-10 mt-3 max-w-full break-words text-white text-lg font-medium">
           {name}
         </div>
       )}

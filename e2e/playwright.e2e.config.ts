@@ -106,6 +106,7 @@ const SUITES = [
   { name: 'code-fullscreen', testMatch: 'code-fullscreen.ts' },
   { name: 'composer', testMatch: ['composer-geometry.ts', 'composer-transition.ts', 'composer-navigation-inset.ts', 'composer-upload-spinner.ts'] },
   { name: 'android-navigation-side-inset', testMatch: 'android-navigation-side-inset.ts' },
+  { name: 'android-overlay-side-inset', testMatch: 'android-overlay-side-inset.ts' },
   { name: 'emoji-picker-search', testMatch: 'emoji-picker-search.ts' },
   { name: 'composer-send', testMatch: 'composer-send.ts' },
   { name: 'typing-notifications', testMatch: 'typing-notifications.ts' },
