@@ -16,6 +16,7 @@ import kotlin.collections.Map
 @SuppressLint("RestrictedApi")
 class RustWebView(context: Context, val initScripts: Array<String>, val id: String): WebView(context) {
     val isDocumentStartScriptEnabled: Boolean
+    @Volatile var isDestroyed: Boolean = false
 
     init {
         settings.javaScriptEnabled = true
@@ -50,12 +51,14 @@ class RustWebView(context: Context, val initScripts: Array<String>, val id: Stri
     }
 
     override fun loadUrl(url: String) {
+        if (isDestroyed) return
         if (!Rust.shouldOverride(id, url)) {
             super.loadUrl(url);
         }
     }
 
     override fun loadUrl(url: String, additionalHttpHeaders: Map<String, String>) {
+        if (isDestroyed) return
         if (!Rust.shouldOverride(id, url)) {
             super.loadUrl(url, additionalHttpHeaders);
         }
@@ -63,6 +66,7 @@ class RustWebView(context: Context, val initScripts: Array<String>, val id: Stri
 
     fun loadHTMLMainThread(html: String) {
         post {
+          if (isDestroyed) return@post
           // A null base URL gives about:blank, which IPC accepts as a request URI.
           super.loadDataWithBaseURL(null, html, "text/html", "UTF-8", null)
         }
@@ -70,6 +74,8 @@ class RustWebView(context: Context, val initScripts: Array<String>, val id: Stri
 
     fun evalScript(id: Int, script: String) {
         post {
+            // Chromium never answers an evaluation posted to a destroyed WebView.
+            if (isDestroyed) return@post
             super.evaluateJavascript(script) { result ->
                 Rust.onEval(this.id, id, result)
             }

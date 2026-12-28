@@ -266,12 +266,11 @@ opt-level = "s"
 strip = "debuginfo"  # Use debuginfo instead of true to keep symbols needed by Tauri updater
 
 [patch.crates-io]
-# wry 0.58.2 carries two patches (vendor/wry/FLUUX_PATCH.md): #1856 delivers
-# custom-protocol responses on the main queue, avoiding stopped-task races
-# (#1822/#1502); the macOS fluux-startup-recovery feature gates the runtime's
-# termination reload through the host's single retry budget. Remove this vendor
-# only after Tauri includes #1856 AND provides an equivalent termination hook,
-# the host no longer needs the custom callback registration, and native regression proof passes.
+# wry 0.58.2 carries the patches listed in vendor/wry/FLUUX_PATCH.md: macOS #1856
+# (custom-protocol responses on the main queue), the macOS fluux-startup-recovery
+# termination gate, and Android #2009 (destroy the WebView of a destroyed activity).
+# Remove this vendor only once that file's removal conditions hold for every patch;
+# after moving the copy or retiring the Android patch, run its Android recreation check.
 # For the crate-local lint allowances, see vendor/wry/FLUUX_PATCH.md.
 wry = { path = "vendor/wry" }
 # tauri-plugin-notification 2.8.1 carries the Android half of

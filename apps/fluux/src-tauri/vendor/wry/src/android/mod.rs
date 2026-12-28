@@ -87,7 +87,19 @@ static PACKAGE: OnceLock<String> = OnceLock::new();
 type EvalCallback = Box<dyn Fn(String) + Send + 'static>;
 
 static EVAL_ID_GENERATOR: Counter = Counter::new();
-static EVAL_CALLBACKS: OnceLock<Mutex<HashMap<i32, EvalCallback>>> = OnceLock::new();
+// Keyed by evaluation id; the WebView id lets `retire_evals` drop the callbacks of a destroyed page.
+static EVAL_CALLBACKS: OnceLock<Mutex<HashMap<i32, (WebviewId, EvalCallback)>>> = OnceLock::new();
+
+// A destroyed Java WebView never reports its pending evaluations, also when the activity is only
+// being recreated: the replacement reuses the saved WebView id, so retire by instance at destroy time.
+pub(crate) fn retire_evals(webview_id: &WebviewId) {
+  if let Some(callbacks) = EVAL_CALLBACKS.get() {
+    callbacks
+      .lock()
+      .unwrap()
+      .retain(|_, (owner, _)| owner != webview_id);
+  }
+}
 
 pub fn destroy_webview(activity_id: ActivityId, webview_id: &WebviewId) {
   WEBVIEW_ATTRIBUTES.lock().unwrap().remove(&activity_id);
