@@ -339,6 +339,9 @@ outside the timer. Commit wait includes rendering and synchronous layout.
 
 Two more fresh contexts per engine and profile exercise 1:1 switches. Each seeds two
 conversations under the demo account with 600 archived messages each.
+Before the warmups, the fixture waits until both conversations hold 600
+cache rows and checks that the read counter separates archive
+reconciliation from standalone marker reads.
 Clustered IDs are sequential. Scattered IDs use the permutation (197 × i)
 modulo 600, spreading the latest 100 across more than 150 archive entries.
 Both scenarios use the same warmups, sample count, frame waits and visibility
