@@ -77,7 +77,7 @@ for (const { dir, language } of LOCALES) {
   test.describe(`Play screenshots ${dir}`, () => {
     test.beforeEach(async ({ page }) => openShowcase(page, language))
 
-    test('1 conversation list with unread badges', async ({ page }) => {
+    test('1 conversation list', async ({ page }) => {
       await shoot(page, dir, '1-conversations')
     })
 

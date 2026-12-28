@@ -51,15 +51,15 @@ from the repository root, on a fresh disposable emulator, never a personal devic
 ```bash
 # 1. Debug APK that opens the showcase demo scene (needs the Android SDK, NDK 27.2, JDK 21)
 npm run tauri:android:init
-npm run tauri:android:build -- --debug --apk --target aarch64 \
+npm run tauri:android:build -- --debug --target aarch64 \
   --config src-tauri/tauri.android-demo.conf.json
 # 2. Create a new phone-shaped AVD (1080 x 1920, 420 dpi, API 36, arm64), install the APK
 #    from apps/fluux/src-tauri/gen/android/app/build/outputs/apk/universal/debug/ with
-#    `adb install`. Clean status bar: `adb shell cmd uimode night yes`, then the SystemUI
+#    `adb -s <emulator serial> install` (pass the serial to every adb call so another attached device is never touched). Clean status bar: `adb shell cmd uimode night yes`, then the SystemUI
 #    demo-mode broadcasts (clock 1000, full battery, wifi level 4 fully connected, no
 #    notifications), and grant POST_NOTIFICATIONS so no permission dialog covers the app.
 # 3. Per language (Settings -> Language & Region; set the time format too: 12-hour for
-#    English, 24-hour for French), capture with `adb exec-out screencap -p`:
+#    English, 24-hour for French), capture with `adb -s <emulator serial> exec-out screencap -p`:
 #    Chats list; Emma Ward chat at the live edge; Rooms -> Launch Crew scrolled so the
 #    whole poll and the mention with its quoted reply are visible; Emma Ward chat scrolled
 #    up one screen so the whole poster shows under the date pill.
@@ -128,12 +128,31 @@ to a transfer the user directs to a server they chose. Do not pick the narrower
 | Sign-in and profile | Name and user IDs (XMPP address, display name, avatar) | The server of the account the user types in | App functionality, communications | Required to use the app | Provider deletes the account; the device is cleared by log out, clearing storage or uninstall |
 | Messages and rooms | Other in-app messages | That server and the servers of contacts and rooms | App functionality, communications | Required | Same; ProcessOne cannot delete server copies |
 | Attachments | Photos and videos, audio, files and documents the user picks or shares in | The HTTP upload service the user's server advertises | App functionality | User's choice, per file | Provider; local copies by clearing storage |
+| Contacts and presence | Contact XMPP addresses and nicknames (roster entries the user adds, renames or removes); optional presence status and profile fields | The user's account server, and contacts' servers for presence and profile | App functionality, communications | Roster is part of using the app; presence and profile fields optional | Provider; local copy by clearing storage |
 | Received images, avatars, downloads | IP address seen by the host contacted | Hosts named by the server or a message | App functionality | Verify in the build whether the user can switch remote images off | Not applicable |
 | Diagnostics | None sent; logs stay on the device until the user exports them by hand | The user's chosen destination | Not collected by ProcessOne | Optional | Clear storage |
 | Advertising, analytics, crash reporting | None in the source | No destination | None | Not applicable | Not applicable |
 
-Contacts in Google's sense (the phone address book) are not read; the XMPP roster lives
-on the user's server.
+Contacts in Google's sense (the phone address book) are not read; the XMPP roster
+(addresses and nicknames) is stored on the user's server, hence the row above.
+
+Automatic versus deliberate transfers, for the holder's reading of "share":
+
+- Deliberate: sending a message, attachment, presence or profile edit goes to the server
+  the user chose and the recipients they address. The holder decides whether Google's
+  user-directed-transfer exception applies; no end-to-end-encryption exception is claimed
+  (the app does not provide end-to-end encryption for every message), and no other
+  exception is assumed until proven.
+- Automatic: opening a chat may fetch avatars and received images from hosts named by the
+  server or a message without a tap; those hosts see the IP address. Treat this row as
+  possible sharing with third parties until the draft audit shows otherwise.
+
+**Draft audit, required before the Console form.** Walk `packages/fluux-sdk/src` and
+`apps/fluux/src` for every outbound request (XMPP stanzas, HTTP upload, image, avatar and
+download fetches), list the recipient and whether the user triggered it, and reconcile the
+table. The separate signed-candidate check must still verify: transit encryption on the
+release network config for every flow, whether remote images can be switched off, that no
+SDK or permission added since this draft sends data, and the final Console answers.
 
 **Encryption in transit: pending.** The source blocks cleartext except loopback and the
 app connects with TLS, but whether Google's "encrypted in transit" answer is true for
@@ -161,9 +180,8 @@ Answers for the questionnaire, as the app stands. Google assigns the rating per 
 
 ## Reviewer access
 
-Google reviews each new app and update before it is available, including the first
-internal-testing release; that first review is usually quick but is not skipped, so
-complete App content before expecting the internal link to work. Because Fluux needs an
+Google can review the first fully configured internal-testing release; complete App
+content before expecting the internal link to work. Because Fluux needs an
 account to show anything, the App access section must give reviewers working sign-in
 details. Prepare them, do not create anything yet:
 
@@ -176,8 +194,11 @@ details. Prepare them, do not create anything yet:
 3. Instructions for the reviewer: "Fluux has no sign-up. Open the app, enter the XMPP
    address and password given, and sign in. Send a message to the second account to see
    a chat." Add that the server is a test server, not operated by ProcessOne.
-4. Keep both accounts alive until Google has finished its review and the pilot is over,
-   then delete them. Deleting early makes review fail on sign-in.
+4. Google reviews a fully configured first internal rollout; later internal updates are
+   generally not reviewed beforehand but may be reviewed afterwards. Keep the App access
+   credentials valid and reusable for as long as the Console lists them. Rotate or remove
+   them in the Console first, and retire the accounts only after that. Removing an
+   account early makes any review fail on sign-in.
 
 Which test server hosts the accounts is an open choice for the holder; this task created
 nothing. After the holder consents, an automated browser session enters these values in the Console;

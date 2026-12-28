@@ -1,4 +1,3 @@
-/** Intent (captain): a reusable Google Play listing in two languages with an icon, a feature graphic and four phone screenshots each. */
 import { describe, it, expect } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
