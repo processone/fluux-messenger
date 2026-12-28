@@ -63,6 +63,7 @@ export const changelog: ChangelogEntry[] = [
         'On Android phones with three-button navigation, Go to message in a search result preview now sits above the navigation bar, so tapping it opens the message instead of the Recents screen. On iPhone, it also stays clear of the home indicator.',
         'In landscape on Android, touch menus and full-screen code controls stay below the status bar.',
         'Removing a room while it is opening now cancels the jump to that room, even if you add it again right away.',
+        'When you jump to two messages in quick succession, finishing the first jump no longer cancels the second in chats or rooms.',
         'In one-to-one chats and when sharing, Enter, Tab and the arrow keys stay with your input method while it is still composing text, such as Korean or Chinese, as they already did in rooms. They no longer send the message or pick an emoji suggestion before you finish.',
         'Fluux now fetches an automatic link preview in a one-to-one chat only after it confirms the message was sent without end-to-end encryption, whichever encryption method is on.',
         'In one-to-one chats, encrypted messages now ignore unencrypted link previews, reactions and deletions, because a server could have forged them. Reactions and deletions still work with contacts whose app supports only legacy OMEMO',

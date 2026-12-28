@@ -1,6 +1,7 @@
 import { captureStorageScope } from '../utils/storageScope'
 import { rowRefOfPointer } from '../stores/shared/readPointer'
 import { getMessageIngressVersion } from '../stores/shared/messageIngress'
+import { sameJumpTarget } from './shared/sameJumpTarget'
 import type { MessageRowRef } from '../utils/messageIdentity'
 import { useCallback, useMemo } from 'react'
 import { useShallow } from 'zustand/react/shallow'
@@ -243,10 +244,6 @@ export function useChatActive() {
     [client]
   )
 
-  const clearTargetMessageId = useCallback(() => {
-    chatStore.getState().setTargetMessageId(null)
-  }, [])
-
   // "Load missing messages": continue a forward catch-up from the recorded gap
   // boundary (parity with rooms' continueRoomCatchUp). Paginates oldest-first to
   // completion via the manual cap. Cursor policy in createContinueCatchUp.
@@ -327,7 +324,6 @@ export function useChatActive() {
       retryMessage,
       sendEasterEgg,
       clearAnimation,
-      clearTargetMessageId,
       setDraft,
       getDraft,
       clearDraft,
@@ -345,11 +341,19 @@ export function useChatActive() {
       sendMessage, setActiveConversation, addConversation, deleteConversation,
       markAsRead, archiveConversation, unarchiveConversation, isArchived,
       sendChatState, sendReaction, sendCorrection, retractMessage, retryMessage,
-      sendEasterEgg, clearAnimation, clearTargetMessageId, setDraft, getDraft, clearDraft,
+      sendEasterEgg, clearAnimation, setDraft, getDraft, clearDraft,
       clearFirstNewMessageId, resyncDividerToReadPointer, advanceReadPointer, fetchHistory, fetchOlderHistory,
       loadMessagesAround, loadNewer, recenterToLatest, continueChatCatchUp,
     ]
   )
+
+  // The store can advance before React commits the next list target.
+  const clearTargetMessageId = useCallback(() => {
+    const state = chatStore.getState()
+    if (state.activeConversationId === activeConversationId && sameJumpTarget(targetMessageId, state.targetMessageId)) {
+      state.setTargetMessageId(null)
+    }
+  }, [activeConversationId, targetMessageId])
 
   return useMemo(
     () => ({
@@ -365,6 +369,7 @@ export function useChatActive() {
       activeTypingUsers,
       activeAnimation,
       targetMessageId,
+      clearTargetMessageId,
       supportsMAM,
       activeHistoryState,
       windowAtLiveEdge: activeWindowAtLiveEdge,
@@ -373,7 +378,7 @@ export function useChatActive() {
     [
       activeConversationId, activeConversation, activeFirstNewMessageRow, activeFirstNewMessageIsProvisional,
       activeFirstNewMessageCount, activeReadPointerRow, openingReadAnchor, activeMessages, activeMessageIngressVersion,
-      activeTypingUsers, activeAnimation, targetMessageId, supportsMAM, activeHistoryState,
+      activeTypingUsers, activeAnimation, targetMessageId, clearTargetMessageId, supportsMAM, activeHistoryState,
       activeWindowAtLiveEdge, actions,
     ]
   )

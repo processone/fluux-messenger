@@ -79,7 +79,7 @@ describe.each(['chat', 'room'] as const)('%s message jumps', kind => {
   const chat = kind === 'chat'
   const store = chat ? chatStore : roomStore
   const target = () => store.getState().targetMessageId
-  const jump = (value: MessageRowRef | null) => store.getState().setTargetMessageId(value)
+  const jump = (value: string | MessageRowRef | null) => store.getState().setTargetMessageId(value)
   // Publish the active destination and its jump together, as the trackers do.
   function select(id: string, targetMessageId: MessageRowRef | null) {
     if (chat) chatStore.setState({ activeConversationId: id, targetMessageId })
@@ -141,6 +141,25 @@ describe.each(['chat', 'room'] as const)('%s message jumps', kind => {
     expect(target()).toBeNull()
   })
 
+  it('can finish when an equivalent row is republished before the final frame', () => {
+    act(() => {
+      jump({ ...a })
+      vi.advanceTimersToNextFrame()
+    })
+    expect(target()).toBeNull()
+  })
+
+  it('keeps a plain message ID published during the outgoing jump', () => {
+    act(() => {
+      jump('msg-4')
+      vi.advanceTimersToNextFrame()
+    })
+    expect(target()).toBe('msg-4')
+    frames(6)
+    expect(target()).toBeNull()
+    expect(writes.at(-1)).toContain(first + ' / Test message 4')
+  })
+
   describe.each(['new row', 'new conversation'] as const)('before React commits a %s', change => {
     const next = change === 'new row' ? b : a
 
@@ -155,10 +174,14 @@ describe.each(['chat', 'room'] as const)('%s message jumps', kind => {
       })
     })
 
-    // Known gap: the list checks the last rendered target, then the SDK
-    // clears the live store unconditionally. Remove .fails with the fix.
-    it.fails('preserves the newer jump when the outgoing frame finishes', () => {
+    it('preserves the newer jump when the outgoing frame finishes', () => {
       expect(target()).toEqual(next)
+      writes.length = 0
+      frames(6)
+      expect(target()).toBeNull()
+      const expected = change === 'new row' ? first + ' / Test message 3' : second + ' / Test message 1'
+      expect(writes.length).toBeGreaterThan(0)
+      for (const write of writes) expect(write).toContain(expected)
     })
   })
 })
