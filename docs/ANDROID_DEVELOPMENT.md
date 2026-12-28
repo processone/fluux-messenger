@@ -227,6 +227,33 @@ twice. A hidden status bar reports 0. Overlays that read `env(safe-area-inset-to
 themselves, such as touch menus, full-screen code and toasts, do not use the native
 value.
 
+Fluux's background extends under the transparent status bar, and its headers
+start below it, so the status bar's icons sit over that background. The generated
+activity picks the status bar's icon color once, from the system theme, when it
+is created. It handles dark mode changes itself without being recreated, so that
+color would stay as it was when the system switches to or from dark mode while
+Fluux is open. Fluux's own Light or Dark choice can also differ from the system.
+
+The preparation script copies
+`apps/fluux/src-tauri/mobile/android/StatusBarAppearancePlugin.kt` into the
+generated app. Whenever the theme Fluux shows changes, `ThemeProvider` sends it
+through the `android_status_bar_theme` command; other callers of the theme hook
+send nothing. The plugin then draws light icons over the dark theme and dark
+icons over the light theme. The image and avatar viewers cover the status bar
+with a black backdrop, so the icons stay light while any viewer is open and
+return to the theme's icons only once the last one closes. The plugin applies the
+last appearance again when an activity resumes, since a recreated activity
+starts from the system's choice. The navigation bar keeps the scrim the activity
+chose at launch.
+
+The viewers' black backdrops cover the whole window, status bar included. Their
+Close and Save buttons start below the same top inset as the app's top padding,
+the larger of `--android-system-bars-inset-top` and `env(safe-area-inset-top)`,
+in portrait and landscape. The image viewer's picture starts below those
+buttons, so a tall picture never covers them, and the picture and its filename
+end above the larger of `--android-navigation-inset-bottom` and
+`env(safe-area-inset-bottom)`, clear of the gesture handle.
+
 ## Proxy, generated configuration and limitations
 
 The proxy supports STARTTLS, direct TLS and SRV discovery using Android's active

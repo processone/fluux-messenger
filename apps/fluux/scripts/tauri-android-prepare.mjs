@@ -57,6 +57,9 @@ export function prepareAndroid(project) {
   const credentialsPath = join(main, 'java/com/processone/fluux/credentials/CredentialStorePlugin.kt')
   mkdirSync(dirname(credentialsPath), { recursive: true })
   copyFileSync(mobileSource('CredentialStorePlugin.kt'), credentialsPath)
+  const statusBarPath = join(main, 'java/com/processone/fluux/statusbar/StatusBarAppearancePlugin.kt')
+  mkdirSync(dirname(statusBarPath), { recursive: true })
+  copyFileSync(mobileSource('StatusBarAppearancePlugin.kt'), statusBarPath)
   const pushSources = join(main, 'java/com/processone/fluux/push')
   mkdirSync(pushSources, { recursive: true })
   for (const source of ['AndroidPush.kt', 'AndroidPushPlugin.kt']) {

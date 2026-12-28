@@ -5,6 +5,7 @@ import type { AccentPreset, ThemeDefinition } from '@/themes/types'
 import { resolveTransparency } from '@/themes/transparency'
 import { guardedFocusRing, paintedFocusSurfaces, type FocusRgba } from '@/themes/focusRing'
 import { needsCachedWebPanelShadow, platform } from '@/platform'
+import { setAndroidStatusBarTheme } from '@/platform/android/statusBar'
 import { setIosAppearance } from '@/platform/ios/appearance'
 import { syncKeyboardBackdrop } from '@/platform/ios/keyboardBackdrop'
 import { measureSystemBodySize, rootFontSize } from '@/utils/systemTextSize'
@@ -240,7 +241,10 @@ function syncSnippets(snippets: { id: string; enabled: boolean; css: string }[])
  * - isDark: Convenience boolean for dark mode checks
  * - activeThemeId: ID of the currently active theme
  */
-export function useTheme() {
+export function useTheme({ syncsAndroidStatusBar = false }: {
+  /** Set only by ThemeProvider, so the many theme readers send the Android window nothing. */
+  syncsAndroidStatusBar?: boolean
+} = {}) {
   const mode = useSettingsStore((s) => s.themeMode)
   const setMode = useSettingsStore((s) => s.setThemeMode)
   const fontSize = useSettingsStore((s) => s.fontSize)
@@ -263,6 +267,7 @@ export function useTheme() {
     const resolved = resolveMode(mode)
     applyThemePalette(getActiveTheme(), resolved, accentPreset, previousVarsRef)
     updateThemeColorMeta(resolved)
+    if (syncsAndroidStatusBar) setAndroidStatusBarTheme(resolved)
 
     // Sync Tauri native title bar
     if (platform().syncsNativeTitleBarTheme) {
@@ -278,7 +283,7 @@ export function useTheme() {
     setIosAppearance(mode === 'system' ? null : resolved)
 
     syncKeyboardBackdrop()
-  }, [mode, activeThemeId, getActiveTheme, accentPreset])
+  }, [mode, activeThemeId, getActiveTheme, accentPreset, syncsAndroidStatusBar])
 
   // Listen for system preference changes when in 'system' mode
   useEffect(() => {
@@ -289,12 +294,13 @@ export function useTheme() {
       const resolved = resolveMode(mode)
       applyThemePalette(getActiveTheme(), resolved, accentPreset, previousVarsRef)
       updateThemeColorMeta(resolved)
+      if (syncsAndroidStatusBar) setAndroidStatusBarTheme(resolved)
       syncKeyboardBackdrop()
     }
 
     mediaQuery.addEventListener('change', handler)
     return () => mediaQuery.removeEventListener('change', handler)
-  }, [mode, activeThemeId, getActiveTheme, accentPreset])
+  }, [mode, activeThemeId, getActiveTheme, accentPreset, syncsAndroidStatusBar])
 
   // Apply font size. Where text follows the OS size, it is measured again when
   // the app returns to the foreground, as the user may have changed it in the

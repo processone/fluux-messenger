@@ -2,13 +2,14 @@
  * Full-screen lightbox overlay for viewing avatars at a larger size.
  * Triggered by clicking on a message avatar in chat/room views.
  */
-import { useRef } from 'react'
+import { useEffect, useRef } from 'react'
 import { createPortal } from 'react-dom'
 import { X } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { Avatar } from './Avatar'
 import { useCloseOnEscape } from '@/hooks/useCloseOnEscape'
 import { useFocusTrap } from '@/hooks/useFocusTrap'
+import { holdDarkStatusBar } from '@/platform/android/statusBar'
 
 interface AvatarLightboxProps {
   /** Avatar image URL (if available) */
@@ -30,6 +31,8 @@ export function AvatarLightbox({ avatarUrl, identifier, name, fallbackColor, onC
   const previewRef = useRef<HTMLDivElement>(null)
   useFocusTrap(overlayRef, { initialFocusRef: previewRef })
   useCloseOnEscape(onClose, true, overlayRef)
+  // The dark backdrop covers the Android status bar, so its clock and icons stay light.
+  useEffect(() => holdDarkStatusBar(), [])
 
   return createPortal(
     <div
@@ -53,7 +56,7 @@ export function AvatarLightbox({ avatarUrl, identifier, name, fallbackColor, onC
         type="button"
         onClick={onClose}
         aria-label={t('common.close')}
-        className="absolute top-4 end-4 z-10 p-2 text-white/70 hover:text-white rounded-full hover:bg-white/10 transition-colors"
+        className="viewer-top-controls absolute top-4 end-4 z-10 p-2 text-white/70 hover:text-white rounded-full hover:bg-white/10 transition-colors"
       >
         <X className="size-6" />
       </button>

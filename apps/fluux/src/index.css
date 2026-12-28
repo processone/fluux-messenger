@@ -1904,6 +1904,27 @@ input[type="range"]::-moz-range-thumb {
   inset: var(--fluux-window-titlebar-height) 0 0;
 }
 
+/* The Android window extends under the status bar, and a full-window viewer
+   covers it: its top controls start below the same top inset as #root's padding,
+   the larger of the WebView's and the system bars' one, never their sum. In
+   landscape, Android System WebView 133 reports only the cutout, so there the
+   system bars' inset holds the bar. */
+:root[data-platform="android"] .viewer-top-controls {
+  top: calc(1rem + max(env(safe-area-inset-top), var(--android-system-bars-inset-top, 0px)));
+}
+/* The image viewer paints its picture after those controls, so a tall one would
+   cover them: the picture starts below the controls (1rem offset, 2.5rem
+   buttons) and its 85% limit applies to the height left under them. That
+   height also stops above the navigation bar, as the composer's bottom padding
+   does, so the centred picture and filename stay clear of the gesture handle. */
+:root[data-platform="android"] .viewer-media-below-controls {
+  padding-top: calc(3.5rem + max(env(safe-area-inset-top), var(--android-system-bars-inset-top, 0px)));
+  padding-bottom: max(env(safe-area-inset-bottom, 0px), var(--android-navigation-inset-bottom, 0px));
+}
+:root[data-platform="android"] .viewer-media-below-controls > img {
+  max-height: 85%;
+}
+
 /* Reserve the diagnostic row for app drawers without changing viewport-positioned menus. */
 .app-drawer-bottom {
   bottom: var(--fluux-render-warning-height, 0px);

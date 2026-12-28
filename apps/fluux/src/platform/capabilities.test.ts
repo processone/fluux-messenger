@@ -194,7 +194,8 @@ describe('experimental mobile shell', () => {
       'scrollInputAlwaysObserved',
       ...(os === 'ios' ? ['supportsKeyRotation'] : []),
       'suspendedInBackground',
-      ...(os === 'ios' ? ['syncsNativeAppearance', 'usesNativePush'] : []),
+      ...(os === 'ios' ? ['syncsNativeAppearance'] : ['syncsStatusBarAppearance']),
+      ...(os === 'ios' ? ['usesNativePush'] : []),
     ])
   })
 })
