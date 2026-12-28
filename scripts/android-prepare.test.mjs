@@ -45,6 +45,34 @@ test('Android preparation emits network and activity configuration and installs 
     prepareAndroid(project)
     const first = readFileSync(manifest, 'utf8')
     const firstActivity = readFileSync(activitySource, 'utf8')
+    assert.equal(firstActivity, `package net.processone.fluux
+
+import android.os.Bundle
+import androidx.activity.enableEdgeToEdge
+
+class MainActivity : TauriActivity() {
+  // Begin Fluux text zoom
+  private var currentWebView: android.webkit.WebView? = null
+
+  override fun onWebViewCreate(webView: android.webkit.WebView) {
+    super.onWebViewCreate(webView)
+    currentWebView = webView
+  }
+
+  override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
+    super.onConfigurationChanged(newConfig)
+    // Keeping the existing WebView skips the font-scale read it does at creation.
+    currentWebView?.settings?.textZoom = Math.round(newConfig.fontScale * 100)
+  }
+  // End Fluux text zoom
+
+
+  override fun onCreate(savedInstanceState: Bundle?) {
+    enableEdgeToEdge()
+    super.onCreate(savedInstanceState)
+  }
+}
+`)
     const document = parseXml(first)
     const application = document.querySelector('manifest > application')
     assert.ok(application)
