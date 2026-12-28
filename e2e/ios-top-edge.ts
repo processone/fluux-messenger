@@ -193,7 +193,9 @@ for (const theme of ['light', 'dark'] as const) {
       expect(tops[0]).toBeGreaterThanOrEqual(INSET)
     })
 
-    test('without the native flag the image viewer keeps today\'s layout', async ({ page }) => {
+    // An unmarked browser: the Android app's data-platform="android" rules instead start the picture
+    // below its own inset controls, which e2e/android-status-bar-inset.ts owns.
+    test('in a browser without the native flag the image viewer keeps its layout', async ({ page }) => {
       await sendTallScreenshot(page)
       // Short enough for the tall picture to reach a control without the inset.
       await page.setViewportSize({ width: 440, height: 800 })
