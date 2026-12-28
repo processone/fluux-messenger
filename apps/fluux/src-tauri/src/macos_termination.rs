@@ -131,8 +131,8 @@ unsafe extern "C-unwind" fn should_terminate(
         let deadline = Instant::now() + GRACEFUL_SHUTDOWN_TIMEOUT;
         let first = shutdown.deadline.set(deadline).is_ok();
         let deadline = shutdown.deadline.get().copied().unwrap_or(deadline);
-        // Run-loop timers can be coalesced. Use Tauri's monotonic watchdog to
-        // wake AppKit at the shared deadline, independent of its timer schedule.
+        // Run-loop timers can be coalesced. Use the same sleep-thread watchdog
+        // that bounds the Tauri exit to wake AppKit at the shared deadline.
         run_at_shutdown_deadline(deadline, || schedule_appkit_reply("fallback"));
         tracing::debug!("AppKit termination deferred for graceful shutdown");
         if first {
