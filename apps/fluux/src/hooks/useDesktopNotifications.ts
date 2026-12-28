@@ -49,7 +49,7 @@ const IN_APP_BANNER_MS = 5000
  * - Shows notification for mentions in MUC rooms
  * - Clicking notification focuses the conversation/room and switches view
  * - Desktop: native platform backends route clicks through 'notification-activated'
- * - Android: the notification plugin routes actions through onAction()
+ * - Android: the notification plugin retains the latest tap until consumed
  * - iOS: the push plugin retains both local and remote taps
  * - Falls back to web Notification API for non-Tauri environments
  */
@@ -75,6 +75,7 @@ export function useDesktopNotifications(): void {
   const windowsReadVersionsRef = useRef(new Map<string, number>())
   const windowsPosts = useRef(new Map<string, { key: string; row: MessageRowRef; from: string; receipt: string | undefined }>())
   const { status } = useConnectionStatus()
+  const androidTapAccount = status === 'online' && platform().os === 'android' ? currentAccountId() : null
   const prevStatusRef = useRef(status)
   const windowTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const coalescerRef = useRef(
@@ -128,8 +129,8 @@ export function useDesktopNotifications(): void {
   // Handle notification clicks.
   //
   // Desktop: a native Rust backend emits "notification-activated" and stashes
-  // a target until this listener is ready. Android uses the notification
-  // plugin's onAction(); iOS retains userInfo through the push plugin below.
+  // a target until this listener is ready. Android keeps the tap in the
+  // notification plugin; iOS retains userInfo through the push plugin below.
   // Web routes clicks in sw.ts and is untouched here.
   useEffect(() => {
     if (!platform().notificationsManagedByOS) return
@@ -181,13 +182,26 @@ export function useDesktopNotifications(): void {
             console.warn('[Notifications] Failed to initialize native click routing:', error)
           })
       })
-    } else if (platform().os === 'android') {
-      // Android actions include the original extra payload in the notification.
-      void onAction((event) => {
-        route(event.notification?.extra)
-      }).then((listener) => {
+    } else if (androidTapAccount) {
+      let drain = Promise.resolve()
+      const takeTap = () => {
+        // Serialize reads so a later tap cannot be routed before an earlier reply.
+        drain = drain.then(async () => {
+          if (cancelled || currentAccountId() !== androidTapAccount) return
+          const target = await invoke<unknown>('plugin:notification|take_pending_tap')
+          if (!cancelled && currentAccountId() === androidTapAccount && target) route(target)
+        }).catch((error) => console.warn('[Notifications] Failed to read Android notification tap:', error))
+      }
+      // A tap during listener registration can only be seen by the initial drain.
+      void onAction(takeTap).then((listener) => {
         if (cancelled) void listener.unregister()
-        else unlisten = () => { void listener.unregister() }
+        else {
+          unlisten = () => { void listener.unregister() }
+          takeTap()
+        }
+      }).catch((error) => {
+        console.warn('[Notifications] Android action listener unavailable:', error)
+        takeTap()
       })
     }
 
@@ -236,7 +250,7 @@ export function useDesktopNotifications(): void {
       unlisten?.()
       unlistenPushTap?.()
     }
-  }, [])
+  }, [androidTapAccount])
 
   const windowsForeground = usesWindowsForeground()
   const readVersionKey = (kind: WindowsMessageToastKind, target: string) => `${kind}:${getBareJid(target)}`

@@ -1,5 +1,5 @@
 {
-  "$schema": "../gen/schemas/mobile-schema.json",
+  "$schema": "../gen/schemas/android-schema.json",
   "identifier": "android",
   "description": "Android shell with native XMPP TCP/TLS proxy",
   "platforms": [
@@ -18,6 +18,7 @@
     "notification:allow-notify",
     "notification:allow-register-listener",
     "notification:allow-remove-listener",
+    "notification:allow-take-pending-tap",
     "notification:allow-create-channel"
   ]
 }

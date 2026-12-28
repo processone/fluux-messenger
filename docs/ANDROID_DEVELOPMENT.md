@@ -322,6 +322,16 @@ default notification behavior and cannot guarantee silent system notifications.
 The in-app sound preference still applies; see the [notification sound
 setting](../README.md#how-do-i-turn-off-notification-sounds).
 
+Tapping a posted message notification opens the chat or room after sign-in,
+even if Android has stopped Fluux in the meantime. It does not require the
+optional push provider, and does not make the app receive new messages while
+its process is stopped. For the cold-start check, sign in with a disposable
+remembered account, send a direct message while Fluux is in the background,
+then run `adb shell am kill PACKAGE` for the APK under test. Confirm `adb shell
+pidof PACKAGE` returns no process and tap the surviving message in the shade.
+Fluux must sign in and open the sender's conversation. Verify a warm tap opens
+it too, and an ordinary launch does not reopen the previous target. Use `am kill`,
+not `am force-stop`, which removes the notification you need to tap.
 
 Android preparation preserves Tauri's generated `MainActivity` configuration
 flags and adds `fontScale` and `assetsPaths` so font size and navigation mode

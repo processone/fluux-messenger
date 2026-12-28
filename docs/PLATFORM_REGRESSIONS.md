@@ -179,6 +179,15 @@ automated reproducer at its owning layer and a scenario here if the boundary is
 new. Keep mocked tests small; do not repeat them under OS labels unless the actual
 implementation changes.
 
+### Android local notification taps
+
+For the ordinary debug and release-configuration APKs, check that opening a
+posted one-to-one message notification after Android stops the process starts
+Fluux and opens that chat after sign-in. Use `am kill`, not force-stop, and
+verify the original process is gone and the notification remains in the shade.
+A warm tap still opens the chat; an ordinary launch does not replay the tap.
+See the [Android steps](ANDROID_DEVELOPMENT.md#proxy-generated-configuration-and-limitations).
+
 ### Android push release scenarios
 
 For an Android build with a provider, extend `notifications` and `resume` at

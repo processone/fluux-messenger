@@ -1,9 +1,9 @@
 # Vendored tauri-plugin-notification 2.8.1
 
-This is the crates.io release of `tauri-plugin-notification` 2.8.1 with one line
-of [tauri-apps/plugins-workspace#3728](https://github.com/tauri-apps/plugins-workspace/pull/3728)
-applied to its Android plugin. The copy is selected through `[patch.crates-io]`
-in `apps/fluux/src-tauri/Cargo.toml`.
+This is the crates.io release of `tauri-plugin-notification` 2.8.1 with two
+Android changes: one line of [tauri-apps/plugins-workspace#3728](https://github.com/tauri-apps/plugins-workspace/pull/3728)
+and a one-shot tap handoff to Fluux. The copy is selected through
+`[patch.crates-io]` in `apps/fluux/src-tauri/Cargo.toml`.
 
 Release base: the crates.io archive
 `tauri-plugin-notification-2.8.1.crate`, SHA-256
@@ -35,9 +35,9 @@ notification.sourceJson = invoke.getRawArgs()
 The raw arguments are the JSON the Rust `notify` command sends, so the tap
 returns the notification as it was posted, `extra` included.
 
-No other source differs from the archive. Rust, Swift, permissions and
-`api-iife.js` are unchanged, so desktop and iOS builds behave as with the
-registry crate. As in `vendor/wry`, the archive's `.cargo_vcs_info.json`,
+Rust, Swift and `api-iife.js` are unchanged. The new permission applies only to
+Android, so desktop and iOS builds still behave as with the registry crate. As
+in `vendor/wry`, the archive's `.cargo_vcs_info.json`,
 `Cargo.toml.orig` and `Cargo.lock` are left out. The archive's template tests
 are left out too: `android/src/test/java/ExampleUnitTest.kt` and
 `android/src/androidTest/java/ExampleInstrumentedTest.kt` check arithmetic and
@@ -52,26 +52,30 @@ immediate notifications through `notify`, which reaches `show`. Setting
 receivers read back with a plain `ObjectMapper`, catching only
 `JSONException`.
 
+`load` reads the launch intent before the WebView can listen, and Tauri does
+not replay `actionPerformed`. The Android plugin now retains just the latest
+tap's `extra` in memory, whether it came from the launch intent or a new
+intent. Fluux listens for `actionPerformed` after sign-in and reads the pending
+target both on listener registration and on that event. `take_pending_tap`
+reads and clears the target atomically, so the two reads cannot route the same
+tap. The command is allowed only by the Android capability. The original
+event payload, notification removal and scheduled-notification behavior are
+unchanged.
+
 To compare this copy with the release, download
 `https://static.crates.io/crates/tauri-plugin-notification/tauri-plugin-notification-2.8.1.crate`,
 check its SHA-256, extract it and run `diff -r` against this folder. The only
-differences should be the six left-out files, `.gitignore`, this file and the
-line above.
-
-## Not covered
-
-A tap that starts Fluux from a stopped process still opens it without
-navigating. The plugin reads the launch intent and triggers `actionPerformed`
-while it loads, before the app has registered its listener, and Tauri plugin
-events are not kept for listeners that register later. #3728 does not change
-this.
+differences should be the six left-out files, `.gitignore`, this file,
+`NotificationPlugin.kt`, `permissions/android-pending-tap.toml` and the generated
+permission reference and schema.
 
 ## Removal
 
-Remove this folder and its `[patch.crates-io]` entry once a crates.io release of
-`tauri-plugin-notification` includes #3728: its `NotificationPlugin.kt` sets
-`sourceJson` in `show`. Replace the exact `=2.8.1` requirement in `[dependencies]`
-with that release's range, then run `cargo update -p tauri-plugin-notification`
-so `Cargo.lock` records the registry source and checksum again. Then, on an Android
-emulator or phone, put Fluux in the background on the conversation list, receive
-a one-to-one message and tap its notification: the conversation must open.
+Do not remove the vendor when #3728 ships alone. The replacement must both
+attach the original `extra` to the Android tap intent and deliver it after
+Fluux has signed in, even on a launch from a stopped process. Migrate the
+Android capability and frontend reader to that replacement before dropping the
+`[patch.crates-io]` entry and exact `=2.8.1` pin. Run
+`cargo update -p tauri-plugin-notification`, then check a tap while Fluux is in
+the background and a tap after `adb shell am kill`, with a notification that
+remains in the shade in each case.
