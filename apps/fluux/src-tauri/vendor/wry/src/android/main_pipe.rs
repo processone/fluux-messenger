@@ -354,11 +354,12 @@ impl<'a> MainPipe<'a> {
             tracing::debug_span!("wry::eval").entered(),
           )));
 
-          let owner = self
-            .env
-            .call_method(webview.as_obj(), "webviewId", "()Ljava/lang/String;", &[])?
-            .l()?;
-          let owner: String = self.env.get_string(&JString::from(owner))?.into();
+          let owner = super::WEBVIEW_ATTRIBUTES
+            .lock()
+            .unwrap()
+            .get(&activity_id)
+            .map(|attrs| attrs.id.clone())
+            .unwrap_or_default();
 
           EVAL_CALLBACKS
             .get_or_init(Default::default)

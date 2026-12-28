@@ -38,9 +38,6 @@ class RustWebView(context: Context, val initScripts: Array<String>, val id: Stri
         {{class-init}}
     }
 
-    // A destroyed WebView ignores calls, and Chromium never answers an evaluation posted to it.
-    fun webviewId(): String = id
-
     fun loadUrlMainThread(url: String) {
         post {
           loadUrl(url)
@@ -77,6 +74,7 @@ class RustWebView(context: Context, val initScripts: Array<String>, val id: Stri
 
     fun evalScript(id: Int, script: String) {
         post {
+            // Chromium never answers an evaluation posted to a destroyed WebView.
             if (isDestroyed) return@post
             super.evaluateJavascript(script) { result ->
                 Rust.onEval(this.id, id, result)

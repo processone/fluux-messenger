@@ -69,7 +69,8 @@ reference of a destroyed activity (`src/android/binding.rs`, `src/android/main_p
 `WryActivity` holds its WebView as a nullable field instead of a `lateinit`.
 
 Fluux adds to #2009: pending `eval` callbacks are tagged with their WebView's id (`EVAL_CALLBACKS`
-in `src/android/mod.rs`) and dropped by `destroy_webview`, because Chromium never answers an
+in `src/android/mod.rs`) and dropped by `retire_evals` when the activity destroys its WebView, including
+for a recreation, because Chromium never answers an
 evaluation posted to a destroyed WebView; `RustWebView` and `RustWebViewClient` also ignore
 `loadUrl`, HTML loads, evaluations and the reload-on-commit redirect once destroyed. Keep these
 when re-applying the backport.
@@ -124,6 +125,7 @@ That alone is **not** sufficient to remove this directory now.
 Remove the startup gate only after Tauri exposes an equivalent termination-hook
 integration which preserves the host's retry budget and post-startup behavior.
 Migrate the host off the callback registration/feature and retain native regression
-proof before removing it. Remove the Android #2009 backport once the wry release in use contains
-it. Delete this directory and the `[patch.crates-io]`
+proof before removing it. Remove the Android #2009 backport only under the removal condition in
+its section above: a wry release with #2009 and the destroyed-WebView evaluation handling, and a
+passing Android recreation check. Delete this directory and the `[patch.crates-io]`
 entry only after all three modifications have become unnecessary.

@@ -317,6 +317,7 @@ pub unsafe fn onWebviewDestroy(mut env: JNIEnv, _: JClass, activity: JObject, we
     .unwrap();
 
   clear_webview_for_activity(&mut env, activity_id, &activity);
+  super::retire_evals(&webview_id);
 
   super::MainPipe::send(
     activity_id,
