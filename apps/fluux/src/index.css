@@ -1292,7 +1292,9 @@ html, body {
    side padding (data-edge-top below). The desktop app (data-tauri on <html>,
    set in main.tsx) is excluded because its macOS overlay title bar reports a
    non-zero env(safe-area-inset-top) that would push the AppBar — and thus the
-   native traffic lights' alignment — down off the window's top edge. */
+   native traffic lights' alignment — down off the window's top edge.
+   Menus and pop-ups placed in script start below #root's resolved top padding
+   (hooks/floatingViewport.ts), so they follow these rules too. */
 @supports (padding-top: env(safe-area-inset-top)) {
   :root:not([data-tauri]) #root {
     box-sizing: border-box;

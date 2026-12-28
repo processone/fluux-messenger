@@ -1,8 +1,8 @@
 /**
  * Regression intent: in the Android app held in landscape, the status bar covered the Messages
- * header and the conversation's More actions, and the image and avatar viewers' Close and Save
- * buttons; moving the image viewer's picture down must not push its filename under the gesture
- * handle. Android System WebView 133 fills
+ * header and the conversation's More actions, the image and avatar viewers' Close and Save
+ * buttons, and the top of the account menu; moving the image viewer's picture down must not push
+ * its filename under the gesture handle. Android System WebView 133 fills
  * env(safe-area-inset-top) from the display cutout alone, and in landscape the cutout is on a side.
  * KeyboardInsetsPlugin.kt publishes the system bars' top inset as --android-system-bars-inset-top.
  * This owns the page's use of that value; its native delivery needs an Android device or emulator.
@@ -209,6 +209,76 @@ test.describe('Android status bar inset in landscape viewers', () => {
     for (const top of await buttonTops([avatarClose])) expect.soft(top).toBeGreaterThanOrEqual(STATUS_BAR)
     await avatarClose.click()
     await expect(avatarViewer).toBeHidden()
+  })
+})
+
+/** MENU_VIEWPORT_PADDING in apps/fluux/src/hooks/useMenuViewportClamp.ts: a menu's margin from the window's edges. */
+const MENU_MARGIN = 8
+
+async function openAccountMenu(page: Page) {
+  await page.getByTestId('account-row').click()
+  const menu = page.getByRole('menu')
+  await expect(menu).toBeVisible()
+  return menu
+}
+
+async function closeAccountMenu(page: Page, menu: Locator) {
+  await page.keyboard.press('Escape')
+  await expect(menu).toBeHidden()
+}
+
+test.describe('Android status bar inset in landscape menus', () => {
+  test.use(androidLandscape(800))
+
+  // The account menu is placed in script against the whole window, outside #root's padding. It is
+  // taller than this window, so it pins to the top margin, which must start below the status bar.
+  test('keeps the account menu below the published status bar, and its items work', async ({ page }) => {
+    // Without the native value, the menu starts at the window's top margin, where the status bar
+    // was drawn over its first item.
+    let menu = await openAccountMenu(page)
+    expect((await menu.boundingBox())!.y).toBe(MENU_MARGIN)
+    await closeAccountMenu(page, menu)
+
+    await publishNativeInset(page, STATUS_BAR)
+    await expect.poll(() => rootPaddingTop(page)).toBe(`${STATUS_BAR}px`)
+    menu = await openAccountMenu(page)
+    const box = (await menu.boundingBox())!
+    expect(box.y).toBe(STATUS_BAR + MENU_MARGIN)
+    expect(box.y + box.height).toBeLessThanOrEqual(page.viewportSize()!.height - MENU_MARGIN)
+    // The shorter menu scrolls to its lower items; Playwright scrolls Away into view before it clicks.
+    await menu.getByRole('menuitemradio', { name: 'Away', exact: true }).click()
+    await expect(menu).toBeHidden()
+    await expect(page.getByTestId('account-row')).toContainText('Away')
+  })
+
+  // Chromium only: Emulation.setSafeAreaInsetsOverride is a CDP command; WebKit cannot emulate insets.
+  test('counts the account menu’s top inset once, and the desktop app’s menu keeps ignoring it', async ({ page, browserName }) => {
+    test.skip(browserName !== 'chromium', 'env() insets can only be emulated through CDP')
+    const cdp = await page.context().newCDPSession(page)
+    const webViewTop = (top: number) => cdp.send('Emulation.setSafeAreaInsetsOverride', { insets: { top, topMax: top } })
+
+    // A WebView that also reports the status bar describes the same edge: one inset, not two.
+    // A deeper WebView inset, such as a cutout band, wins over the status bar.
+    await publishNativeInset(page, STATUS_BAR)
+    for (const top of [STATUS_BAR, 2 * STATUS_BAR]) {
+      await webViewTop(top)
+      await expect.poll(() => rootPaddingTop(page)).toBe(`${top}px`)
+      const menu = await openAccountMenu(page)
+      expect((await menu.boundingBox())!.y).toBe(top + MENU_MARGIN)
+      await closeAccountMenu(page, menu)
+    }
+
+    // The desktop app marks <html> with data-tauri (main.tsx). macOS's overlay title bar reports a
+    // top inset there, which #root leaves out so the window controls stay aligned; menus do too.
+    await publishNativeInset(page, null)
+    await page.evaluate(() => { document.documentElement.dataset.tauri = 'true' })
+    const macTitleBar = 28
+    await webViewTop(macTitleBar)
+    await expect.poll(() => rootPaddingTop(page)).toBe('0px')
+    const menu = await openAccountMenu(page)
+    expect((await menu.boundingBox())!.y).toBe(MENU_MARGIN)
+    await closeAccountMenu(page, menu)
+    await cdp.detach()
   })
 })
 
