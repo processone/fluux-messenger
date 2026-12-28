@@ -190,6 +190,83 @@ The current Android cells are `session`, `tls`, `resume`, `files`,
 observations with the matching physical-device evidence. Do not mark missing
 cells as passed. No Play Store upload or Android auto-updater is involved.
 
+## Build and verify a Google Play bundle
+
+The Play lane produces an Android App Bundle (AAB) and is separate from the
+GitHub APK lane above: it shares the version-code rule and the same generated
+project, but has its own scripts (`scripts/android-play-aab.py`), build action
+(`.github/actions/build-android-play-aab`) and manual workflow
+(`.github/workflows/android-play-aab.yml`). The input is an exact commit and a
+display version, never a tag, so no tag exists only for Play. The pilot targets
+`0.20.0-rc.1` (version code `2000065`) and the release `0.20.0` (`2000099`).
+`--expect-code` only checks that the code equals the version's arithmetic. Before
+assigning a real candidate, the crew checks the code against every code already
+used in Play (all tracks) and every public GitHub APK, and records that result with
+the candidate; disposable proof builds need no Play access.
+
+The build keeps `net.processone.fluux`, ARM64 only, minSdk 24, no debug suffix,
+and adds no Firebase or demo configuration. The workflow runs from `main` and builds
+a commit that is an ancestor of `main`. It holds no signing secret, makes no Play
+upload and creates no GitHub Release. It does attach a seven-day GitHub Actions
+artifact, readable by whoever can read the repository's Actions runs; retrieve the
+unsigned bundle, `play-record.json` and the source archive from that retained
+artifact, not from a Release. The Play configuration overlay, and only it, replaces
+Tauri's frontend build command so the frontend, and so About, copied version
+information and diagnostics, reports the Play version instead of the checkout's
+`package.json` version; the same command then checks the built tree (below). The
+APK and desktop lanes keep the package version. Reproduce the
+build on a disposable checkout (`WORK` is a fresh scratch folder outside it,
+`BUNDLETOOL` the pinned `bundletool-all-1.18.3.jar`, SHA-256
+`a099cfa1543f55593bc2ed16a70a7c67fe54b1747bb7301f37fdfd6d91028e29`):
+
+```bash
+COMMIT=$(git rev-parse HEAD)
+python3 -B scripts/android-play-aab.py configure 0.20.0-rc.1 "$COMMIT" "$WORK/tauri.conf.json" --expect-code 2000065
+npm ci
+npm run tauri:android:init -w @xmpp/fluux -- --config "$WORK/tauri.conf.json"
+npm run tauri:android:bundle -- --target aarch64 --config "$WORK/tauri.conf.json"
+python3 -B scripts/android-play-aab.py collect "$TOOLS" "$BUNDLETOOL" 0.20.0-rc.1 "$WORK/unsigned.aab"
+python3 -B scripts/android-play-aab.py record 0.20.0-rc.1 "$COMMIT" "$WORK/unsigned.aab" "$WORK/source.tar" > "$WORK/play-record.json"
+python3 -B scripts/android-play-aab.py readback 0.20.0-rc.1 "$COMMIT" "$WORK/play-record.json" "$WORK/unsigned.aab" "$WORK/source.tar"
+```
+
+`collect` stops at the first deviation. It requires exactly the one release output
+`bundle/universalRelease/app-universal-release.aab`. It checks the package, version
+name and code, minSdk 24, an effective `targetSdkVersion` of at least 36, a
+non-debuggable application, the exact permission set (`INTERNET`,
+`ACCESS_NETWORK_STATE`, `POST_NOTIFICATIONS`, `RECEIVE_BOOT_COMPLETED` and
+`WAKE_LOCK` from the notification plugin, and the androidx receiver permission),
+ARM64-only native libraries with 16 KiB ELF load alignment, an enabled 16 KiB
+`uncompressNativeLibraries` setting read from the parsed `BundleConfig.pb`, no
+Firebase or Google Play services classes, unsafe ZIP entries, and the ZIP alignment
+of the universal APK that bundletool derives from the bundle. Derived APKs are
+generated with `HOME`, `ANDROID_SDK_HOME` and Java's `user.home` pointed at an empty
+folder so no host debug keystore is used. Tauri embeds the frontend in
+`libfluux_mobile.so`, so neither a bundle listing nor a later look at `dist` can show
+demo files. The overlay's build command therefore runs
+`android-play-aab.py frontend` on `apps/fluux/dist` immediately after the frontend
+build and before Tauri embeds it; it requires `index.html` and `emoji-search-notices.txt` and refuses `demo/` and
+`demo.html`. The command is `npm run build:play`, which builds with
+`apps/fluux/vite.play.config.ts`, the only config that sets the Play version.
+`record` prints the bundle SHA-256 and writes a `git archive` of the exact commit
+with its SHA-256: the corresponding AGPL source for that bundle. `readback`
+recomputes both digests and the source archive from the commit you pass, and checks
+the archive holds the `LICENSE` and the shipped `emoji-search-notices.txt`; it fails when the record names another commit.
+
+Signing is a separate step. Play accepts a bundle signed by the dedicated upload
+key, which differs from the application signing key that Play holds and from the
+GitHub APK key. Only `sign` takes the keystore path and alias, and it reads the
+passwords from `FLUUX_ANDROID_KEYSTORE_PASSWORD` and `FLUUX_ANDROID_KEY_PASSWORD`.
+`verify` takes the unsigned and signed bundles and the pinned public certificate
+SHA-256, and never needs private key material or a password. It has the JDK
+(`scripts/AabSigners.java`) check that every payload entry's digest verifies and was
+signed by exactly that certificate, so an entry added after signing, a changed entry
+or another signer is refused. Qualify them
+with a disposable key. Generating or using the production upload key, or reaching
+existing key material, needs the custodian's exact approval first and runs only
+through the protected signing path. Importing into Play and enrolling or
+transferring the application signing key are outside this lane.
+
 ## Keyboard and composer
 
 `KeyboardInsetsPlugin.kt` reports `data-keyboard-docked` on `<html>` only when the

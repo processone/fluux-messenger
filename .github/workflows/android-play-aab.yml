@@ -1,0 +1,64 @@
+name: Android Play AAB
+
+# Builds the unsigned bundle only. Signing is a separate, protected step that this workflow
+# neither contains nor reaches: it holds no signing secret and makes no Play upload or GitHub
+# Release. Its output is a seven-day GitHub Actions artifact, readable by whoever can read this
+# repository's Actions runs; it is not a release asset.
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Display version, such as 0.20.0-rc.1 or 0.20.0
+        required: true
+      commit:
+        description: Full SHA of the reviewed commit on main
+        required: true
+      expect-code:
+        description: Version code checked against the Play and GitHub history
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build Play AAB (unsigned)
+    runs-on: ubuntu-latest
+    if: github.ref == 'refs/heads/main'
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.commit }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Require a commit reviewed on main
+        env:
+          PLAY_COMMIT: ${{ inputs.commit }}
+        run: |
+          [[ "$PLAY_COMMIT" =~ ^[0-9a-f]{40}$ ]] || { echo 'Expected the full commit SHA' >&2; exit 1; }
+          git fetch --no-tags origin main
+          git merge-base --is-ancestor "$PLAY_COMMIT" FETCH_HEAD
+      - id: build
+        uses: ./.github/actions/build-android-play-aab
+        with:
+          version: ${{ inputs.version }}
+          commit: ${{ inputs.commit }}
+          expect-code: ${{ inputs.expect-code }}
+      - name: Record digests and the exact source
+        env:
+          AAB: ${{ steps.build.outputs.aab }}
+          PLAY_VERSION: ${{ inputs.version }}
+          PLAY_COMMIT: ${{ inputs.commit }}
+        run: |
+          mkdir play-aab
+          cp "$AAB" "play-aab/Fluux-Messenger_${PLAY_VERSION}_Play_unsigned.aab"
+          python3 -B scripts/android-play-aab.py record "$PLAY_VERSION" "$PLAY_COMMIT" "play-aab/Fluux-Messenger_${PLAY_VERSION}_Play_unsigned.aab" \
+            "play-aab/Fluux-Messenger_${PLAY_VERSION}_source.tar" | tee play-aab/play-record.json
+          python3 -B scripts/android-play-aab.py readback "$PLAY_VERSION" "$PLAY_COMMIT" play-aab/play-record.json \
+            "play-aab/Fluux-Messenger_${PLAY_VERSION}_Play_unsigned.aab" "play-aab/Fluux-Messenger_${PLAY_VERSION}_source.tar"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: play-aab-unsigned-${{ inputs.version }}
+          path: play-aab/
+          if-no-files-found: error
+          retention-days: 7

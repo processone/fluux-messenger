@@ -89,10 +89,11 @@
     "demo:video:reel": "npx playwright test --config e2e/playwright.video.config.ts --grep reel",
     "demo:video:full": "npx playwright test --config e2e/playwright.video.config.ts --grep full",
     "demo:video:readme": "ffmpeg -y -i video/fluux-demo-reel.mp4 -vf scale=out_range=tv:out_color_matrix=bt709,format=yuv420p,setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709:range=tv -c:v libx264 -crf 30 -preset slow -color_range tv -colorspace bt709 -color_primaries bt709 -color_trc bt709 -movflags +faststart -an assets/readme/fluux-demo.mp4",
-    "test:android": "node --test scripts/android-prepare.test.mjs && python3 -B scripts/android-release.test.py",
+    "test:android": "node --test scripts/android-prepare.test.mjs && python3 -B scripts/android-release.test.py && python3 -B scripts/android-play-aab.test.py",
     "tauri:android:init": "npm run tauri:android:init -w @xmpp/fluux",
     "tauri:android:dev": "npm run build:sdk && npm run tauri:android:dev -w @xmpp/fluux --",
     "tauri:android:build": "npm run build:sdk && npm run tauri:android:build -w @xmpp/fluux --",
+    "tauri:android:bundle": "npm run build:sdk && npm run tauri:android:bundle -w @xmpp/fluux --",
     "test:platform": "npm run test:platform-policy && npm exec -w @xmpp/fluux -- vitest run src/platform src/utils/tauriProxyAdapter.test.ts src/utils/reconnectIntent.test.ts src/hooks/useSessionPersistence.reconnectIntent.test.tsx && npm exec -w @fluux/sdk -- vitest run src/core/modules/proxyManager.test.ts src/core/modules/Connection.test.ts",
     "platform:qualify": "node scripts/platform-qualification.mjs",
     "test:platform-policy": "node --test scripts/platform-qualification.test.mjs scripts/native-tests/windows-gui/connection-minimum/fixture.test.mjs"
