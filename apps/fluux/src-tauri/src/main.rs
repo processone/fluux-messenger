@@ -506,7 +506,7 @@ fn credential_error(e: &keyring::Error, operation: &str) -> String {
 struct DesktopKeyring {
     service: &'static str,
     /// Where Windows records that a sweep succeeded on this PC. Without
-    /// one, it does not sweep.
+    /// one, its sweep fails without listing.
     #[cfg(windows)]
     sweep_mark: Option<std::path::PathBuf>,
     /// Set once a sweep succeeded in this run, even if its mark could not
@@ -533,61 +533,54 @@ const CREDENTIAL_SWEEP_FILE: &str = "earlier-sign-ins-swept";
 const SWEPT: &[u8] = b"swept";
 
 /// Sweeps the sign-ins `listing` finds among every credential of this
-/// Windows user, as its target and user name, unless `mark` or `swept`
-/// records a sweep that succeeded: the entries of `service` whose user name
-/// is their account and whose account holds credentials, each deleted by
-/// `delete` under its exact target, so an entry the filter refused is not
-/// reached under another spelling. Nothing is listed while the mark cannot
-/// be read or written, so a sweep that succeeded is not run again unseen;
-/// one whose final mark could not be saved stays recorded in `swept` for
-/// this run, and its error reaches the log.
+/// Windows user unless `mark` or `swept` records a sweep that succeeded:
+/// `listing` keeps, as its target and account, each entry the filter it is
+/// handed accepts, those of `service` whose user name is their account and
+/// whose account holds credentials, and `delete` removes each under its
+/// exact target, so an entry the filter refused is not reached under another
+/// spelling. While the mark cannot be read or written, nothing is listed and
+/// the sweep fails, so the logout's notice shows it. A sweep that succeeded
+/// stays recorded in `swept` for this run, and each later sweep saves its
+/// mark again, without listing, until that write succeeds.
 #[cfg(any(windows, test))]
 fn sweep_once(
     mark: Option<&std::path::Path>,
     swept: &std::sync::atomic::AtomicBool,
     service: &str,
-    listing: impl FnOnce() -> Result<Vec<(String, String)>, String>,
+    listing: impl FnOnce(&dyn Fn(&str, &str) -> Option<String>) -> Result<Vec<(String, String)>, String>,
     mut delete: impl FnMut(&str, &str) -> Result<(), String>,
 ) -> Result<(), String> {
     use std::sync::atomic::Ordering;
-    if swept.load(Ordering::Acquire) {
-        return Ok(());
-    }
-    let Some(mark) = mark else {
-        tracing::warn!("Keychain: no local app data folder can record the sweep of earlier sign-ins, so none is made");
-        return Ok(());
-    };
-    match std::fs::read(mark) {
-        Ok(state) if state == SWEPT => return Ok(()),
-        Ok(_) => {}
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-        Err(e) => {
-            tracing::warn!("Keychain: the sweep of earlier sign-ins cannot read its record, so none is made: {e}");
-            return Ok(());
+    let mark = mark.ok_or("Keychain: no local app data folder can record the sweep of earlier sign-ins, so none was made")?;
+    if !swept.load(Ordering::Acquire) {
+        match std::fs::read(mark) {
+            Ok(state) if state == SWEPT => return Ok(()),
+            Ok(_) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(format!("Keychain: the sweep of earlier sign-ins cannot read its record, so none was made: {e}")),
         }
-    }
-    let writable = mark.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|()| std::fs::write(mark, b""));
-    if let Err(e) = writable {
-        tracing::warn!("Keychain: the sweep of earlier sign-ins cannot write its record, so none is made: {e}");
-        return Ok(());
-    }
-    let mut first_error = None;
-    for (target, user) in listing()? {
-        let Some(account) = service_account(&target, &user, service) else {
-            continue;
+        mark.parent()
+            .map_or(Ok(()), std::fs::create_dir_all)
+            .and_then(|()| std::fs::write(mark, b""))
+            .map_err(|e| format!("Keychain: the sweep of earlier sign-ins cannot write its record, so none was made: {e}"))?;
+        let accept = |target: &str, user: &str| {
+            service_account(target, user, service).filter(|account| credentials::holds_credentials(account))
         };
-        if credentials::holds_credentials(&account) {
+        let mut first_error = None;
+        for (target, account) in listing(&accept)? {
             if let Err(error) = delete(&target, &account) {
                 first_error.get_or_insert(error);
             }
         }
+        if let Some(error) = first_error {
+            return Err(error);
+        }
+        swept.store(true, Ordering::Release);
+    } else if std::fs::read(mark).is_ok_and(|state| state == SWEPT) {
+        return Ok(());
     }
-    if let Some(error) = first_error {
-        return Err(error);
-    }
-    swept.store(true, Ordering::Release);
     if let Err(e) = std::fs::write(mark, SWEPT) {
-        tracing::error!("Keychain: the sweep of earlier sign-ins succeeded but could not be recorded, so it runs again after a restart: {e}");
+        tracing::error!("Keychain: the sweep of earlier sign-ins succeeded but could not be recorded; the next logout tries again: {e}");
     }
     Ok(())
 }
@@ -607,12 +600,14 @@ fn service_account(target: &str, user: &str, service: &str) -> Option<String> {
     same.then(|| account.to_string())
 }
 
-/// The target and user name of every generic credential Credential Manager
-/// holds for this Windows user. Windows returns each with its secret: none
-/// is read, and each is zeroed before the list is freed, so other apps'
-/// passwords do not stay in this process's memory.
+/// The target and the account `accept` gives, from the target and user
+/// name, of each generic credential Credential Manager holds for this
+/// Windows user that it accepts; the names of the others are not kept.
+/// Windows returns each credential with its secret: none is read, and each
+/// is zeroed before the list is freed, so other apps' passwords do not stay
+/// in this process's memory.
 #[cfg(windows)]
-fn credential_manager_names() -> Result<Vec<(String, String)>, String> {
+fn credential_manager_sign_ins(accept: &dyn Fn(&str, &str) -> Option<String>) -> Result<Vec<(String, String)>, String> {
     use windows::core::PCWSTR;
     use windows::Win32::Foundation::ERROR_NOT_FOUND;
     use windows::Win32::Security::Credentials::{CredEnumerateW, CredFree, CREDENTIALW, CRED_TYPE_GENERIC};
@@ -649,7 +644,7 @@ fn credential_manager_names() -> Result<Vec<(String, String)>, String> {
         return Err(credential_error(&keyring::Error::PlatformFailure(error.to_string().into()), "list"));
     }
     let listed = Listed(credentials, count);
-    let names = listed
+    let sign_ins = listed
         .credentials()
         .filter(|credential| {
             credential.Type == CRED_TYPE_GENERIC && !credential.TargetName.is_null() && !credential.UserName.is_null()
@@ -658,10 +653,11 @@ fn credential_manager_names() -> Result<Vec<(String, String)>, String> {
             // SAFETY: both names are non-null strings of a listed credential.
             let target = unsafe { credential.TargetName.to_string() }.ok()?;
             let user = unsafe { credential.UserName.to_string() }.ok()?;
-            Some((target, user))
+            let account = accept(&target, &user)?;
+            Some((target, account))
         })
         .collect();
-    Ok(names)
+    Ok(sign_ins)
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -796,7 +792,7 @@ impl credentials::SecretStore for DesktopKeyring {
 
     #[cfg(windows)]
     fn sweep_earlier(&self) -> Result<(), String> {
-        sweep_once(self.sweep_mark.as_deref(), self.swept, self.service, credential_manager_names, |target, account| {
+        sweep_once(self.sweep_mark.as_deref(), self.swept, self.service, credential_manager_sign_ins, |target, account| {
             self.delete_target(target, account)
         })
     }
@@ -3368,7 +3364,9 @@ mod tests {
             assert_eq!(saved(&["dora@example.org", "bob@example.org", "last_user"]), Vec::<String>::new());
             assert!(probe.get(PROBE_KEPT).unwrap().as_deref() == Some("fixture-passphrase"), "{PROBE_KEPT} changed");
             assert!(lookalike.get("dora@example.org").unwrap().is_some(), "{LOOKALIKE_SERVICE} lost its entry");
-            assert_ne!(read(&swept_alias), Some((swept_alias.clone(), "ᾀlice@example.com".to_string())));
+            // Read under the swept spelling, Windows now reaches the refused
+            // entry: the spellings are aliases, and only the swept one went.
+            assert_eq!(read(&swept_alias), Some((refused_alias.clone(), "dave@example.org".to_string())));
             assert_eq!(read(&refused_alias), Some((refused_alias.clone(), "dave@example.org".to_string())));
             assert!(recorded());
             println!("first logout's erase: removed dora@example.org, which nothing named, bob@example.org and {swept_alias}; kept {PROBE_KEPT}, the {LOOKALIKE_SERVICE} entry and {refused_alias} for dave@example.org; sweep recorded");
@@ -3508,11 +3506,18 @@ mod tests {
         );
     }
 
-    fn listed(rows: &[(&str, &str)]) -> Result<Vec<(String, String)>, String> {
-        Ok(rows.iter().map(|(target, user)| (target.to_string(), user.to_string())).collect())
+    type Accept<'a> = &'a dyn Fn(&str, &str) -> Option<String>;
+
+    /// A listing of `rows`, as Credential Manager answers it, kept as
+    /// `credential_manager_sign_ins` keeps them: only what the sweep's filter
+    /// accepts.
+    fn listed<'a>(rows: &'a [(&str, &str)]) -> impl FnOnce(Accept) -> Result<Vec<(String, String)>, String> + 'a {
+        move |accept| {
+            Ok(rows.iter().filter_map(|(target, user)| Some((target.to_string(), accept(target, user)?))).collect())
+        }
     }
 
-    fn not_listed() -> Result<Vec<(String, String)>, String> {
+    fn not_listed(_: Accept) -> Result<Vec<(String, String)>, String> {
         panic!("listed every credential again")
     }
 
@@ -3535,7 +3540,7 @@ mod tests {
         ];
         let mut deleted = Vec::new();
         let swept = AtomicBool::new(false);
-        sweep_once(Some(&mark), &swept, "com.processone.fluux", || listed(&rows), |target, account| {
+        sweep_once(Some(&mark), &swept, "com.processone.fluux", listed(&rows), |target, account| {
             deleted.push(format!("{target} as {account}"));
             Ok(())
         })
@@ -3553,12 +3558,13 @@ mod tests {
     }
 
     // FLM-2206 review: without a sweep record it can read and write, Windows
-    // lists nothing, so a sweep that succeeded does not run on every logout.
+    // lists nothing, so a sweep that succeeded does not run on every logout,
+    // and the sweep fails, so the logout's notice says the cleanup did not run.
     #[test]
-    fn lists_nothing_while_the_sweep_record_is_unavailable() {
+    fn fails_without_listing_while_the_sweep_record_is_unavailable() {
         use std::sync::atomic::AtomicBool;
         let swept = AtomicBool::new(false);
-        sweep_once(None, &swept, "com.processone.fluux", not_listed, |_, _| Ok(())).unwrap();
+        assert!(sweep_once(None, &swept, "com.processone.fluux", not_listed, |_, _| Ok(())).is_err());
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
@@ -3574,23 +3580,24 @@ mod tests {
             let unreadable_run = sweep_once(Some(&unreadable), &swept, "com.processone.fluux", not_listed, |_, _| Ok(()));
             let unwritable_run = sweep_once(Some(&unwritable), &swept, "com.processone.fluux", not_listed, |_, _| Ok(()));
             std::fs::set_permissions(&read_only, std::fs::Permissions::from_mode(0o700)).unwrap();
-            unreadable_run.unwrap();
-            unwritable_run.unwrap();
+            assert!(unreadable_run.is_err());
+            assert!(unwritable_run.is_err());
         }
         assert!(!swept.load(std::sync::atomic::Ordering::Acquire));
     }
 
     // FLM-2206 review: a sweep that succeeded but could not save its record,
     // here because the record could not be written for a moment, does not
-    // run again in the same run of the app.
+    // list again; the next logout saves the record, which a later run of the
+    // app then finds.
     #[test]
-    fn keeps_a_sweep_whose_record_cannot_be_saved_for_this_run() {
+    fn saves_the_record_of_a_sweep_at_the_next_logout_without_listing_again() {
         use std::sync::atomic::AtomicBool;
         let scratch = ScratchFolder(std::env::temp_dir().join(format!("fluux-sweep-unsaved-{}", std::process::id())));
         let mark = scratch.0.join(CREDENTIAL_SWEEP_FILE);
         let rows = [("carol@example.net.com.processone.fluux", "carol@example.net")];
         let swept = AtomicBool::new(false);
-        sweep_once(Some(&mark), &swept, "com.processone.fluux", || listed(&rows), |_, _| {
+        sweep_once(Some(&mark), &swept, "com.processone.fluux", listed(&rows), |_, _| {
             std::fs::remove_file(&mark).unwrap();
             std::fs::create_dir(&mark).unwrap();
             Ok(())
@@ -3600,6 +3607,9 @@ mod tests {
         std::fs::remove_dir(&mark).unwrap();
         std::fs::write(&mark, b"").unwrap();
         sweep_once(Some(&mark), &swept, "com.processone.fluux", not_listed, |_, _| Ok(())).unwrap();
+        assert_eq!(std::fs::read(&mark).unwrap(), b"swept");
+        let next_run = AtomicBool::new(false);
+        sweep_once(Some(&mark), &next_run, "com.processone.fluux", not_listed, |_, _| Ok(())).unwrap();
     }
 
     // FLM-2206 review: a sweep whose listing or a delete failed is not
@@ -3613,14 +3623,14 @@ mod tests {
         let swept = AtomicBool::new(false);
         let recorded = || swept.load(Ordering::Acquire) || std::fs::read(&mark).is_ok_and(|state| state == b"swept");
         let failed_listing =
-            sweep_once(Some(&mark), &swept, "com.processone.fluux", || Err("listing failed".into()), |_, _| Ok(()));
+            sweep_once(Some(&mark), &swept, "com.processone.fluux", |_: Accept| Err("listing failed".into()), |_, _| Ok(()));
         assert_eq!(failed_listing, Err("listing failed".into()));
         assert!(!recorded());
         let failed_delete =
-            sweep_once(Some(&mark), &swept, "com.processone.fluux", || listed(&rows), |_, _| Err("denied".into()));
+            sweep_once(Some(&mark), &swept, "com.processone.fluux", listed(&rows), |_, _| Err("denied".into()));
         assert_eq!(failed_delete, Err("denied".into()));
         assert!(!recorded());
-        sweep_once(Some(&mark), &swept, "com.processone.fluux", || listed(&rows), |_, _| Ok(())).unwrap();
+        sweep_once(Some(&mark), &swept, "com.processone.fluux", listed(&rows), |_, _| Ok(())).unwrap();
         assert!(recorded());
     }
 

@@ -178,9 +178,11 @@ your Windows account once, to find the passwords earlier versions saved.
 Windows returns each credential with its secret: Fluux keeps only the names of
 its own sign-ins, reads no secret, and clears the list from its memory at once.
 When that listing and the erases it led to succeeded, Fluux records it on this
-PC and does not list again; if they failed, the next logout or sign-in with
-Remember me unticked lists again. If Fluux cannot keep that record, it does
-not list. From then on, Fluux erases the
+PC and does not list again; if saving that record fails, the next logout saves
+it without listing. If the listing or an erase failed, or Fluux cannot read or
+write that record, in which case it does not list, the erase counts as refused,
+as described below, until the next logout or sign-in with Remember me unticked
+lists again. From then on, Fluux erases the
 passwords of the accounts this device remembers using, and erases an account's
 password when you sign in to another account with Remember me. The window hands
 each erase to the native part of Fluux, which keeps it. If the store refuses a

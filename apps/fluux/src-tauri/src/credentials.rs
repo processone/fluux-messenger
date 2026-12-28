@@ -139,28 +139,25 @@ pub fn load(store: &impl SecretStore) -> Result<Option<StoredCredentials>, Strin
 /// `Coordinator::erase` outside `COORDINATOR`, for a fixture.
 #[cfg(test)]
 pub fn delete(store: &impl SecretStore) -> Result<(), String> {
-    erase(store, &[], false)
+    erase(store, &[])
 }
 
 /// An explicit `Coordinator::erase` outside `COORDINATOR`, for a fixture.
 #[cfg(test)]
 pub fn delete_explicit(store: &impl SecretStore) -> Result<(), String> {
     store.retry_denied_access(LAST_USER)?;
-    erase(store, &[], false)
+    erase(store, &[])
 }
 
 /// Erases each item holding credentials, whichever account and app version
 /// saved it, and the pointer's account even when the store cannot list its
 /// items. `known` adds accounts the app remembers using on this device, for a
 /// store that cannot list its items (Windows); it can name only an item
-/// holding credentials. `sweep` first lets such a store erase what an earlier
-/// version left under names nothing holds (`SecretStore::sweep_earlier`).
-/// Every account is tried after one fails; one that survives is found again
-/// by the next erase. macOS may report an old-copy cleanup failure after it
-/// already erased the entry itself.
-fn erase(store: &impl SecretStore, known: &[String], sweep: bool) -> Result<(), String> {
+/// holding credentials. Every account is tried after one fails; one that
+/// survives is found again by the next erase. macOS may report an old-copy
+/// cleanup failure after it already erased the entry itself.
+fn erase(store: &impl SecretStore, known: &[String]) -> Result<(), String> {
     let pointer = store.get(LAST_USER);
-    let swept = if sweep { store.sweep_earlier() } else { Ok(()) };
     let listing = store.names();
     let pointer_listed = lists_pointer(&listing);
     let mut accounts: BTreeSet<String> = match &listing {
@@ -170,7 +167,7 @@ fn erase(store: &impl SecretStore, known: &[String], sweep: bool) -> Result<(), 
     accounts.extend(known.iter().cloned());
     accounts.retain(|name| holds_credentials(name));
     accounts.extend(pointer.as_ref().ok().and_then(Option::as_ref).cloned());
-    let mut first_error = swept.err().or(listing.err());
+    let mut first_error = listing.err();
     if let (Err(error), false) = (&pointer, pointer_listed) {
         first_error.get_or_insert(error.clone());
     }
@@ -253,6 +250,9 @@ struct PendingErase {
     /// next read of the saved sign-in, does not sweep, and the next such
     /// erase sweeps again.
     sweep: bool,
+    /// Why that sweep failed: each later run fails with it, so the logout's
+    /// notice shows it and no save goes through, until a sweep succeeds.
+    sweep_failure: Option<String>,
     /// The accounts the device remembered when the erase was asked for.
     accounts: BTreeSet<String>,
     /// Which recording it holds, so a run leaves one recorded while it ran
@@ -411,9 +411,20 @@ impl Coordinator {
         }
         #[cfg(not(any(target_os = "macos", test)))]
         let _ = retry;
-        erase(store, &known, sweep)?;
+        let swept = sweep.then(|| store.sweep_earlier());
+        let erased = erase(store, &known);
         let mut state = lock(&self.state);
-        if state.pending.as_ref().is_some_and(|still| still.recording == recording) {
+        let Some(pending) = state.pending.as_mut() else {
+            return erased;
+        };
+        if let Some(swept) = swept {
+            pending.sweep_failure = swept.err();
+        }
+        erased?;
+        if let Some(failure) = &pending.sweep_failure {
+            return Err(failure.clone());
+        }
+        if pending.recording == recording {
             state.pending = None;
         }
         Ok(())
@@ -1502,9 +1513,11 @@ mod tests {
 
     // FLM-2206 review: a logout's erase sweeps what an earlier version left
     // on its first run only. Running it again, from a delete, a save or a
-    // read, does not list Credential Manager; the next logout sweeps again.
+    // read, does not list Credential Manager but fails with the sweep's
+    // failure, so the logout's notice shows it and no save goes through;
+    // the next logout sweeps again.
     #[test]
-    fn sweeps_once_per_logout_and_not_when_its_erase_runs_again() {
+    fn sweeps_once_per_logout_and_reports_its_failure_until_the_next() {
         let store = Sweeping::default();
         earlier_version_entry(&store, "carol@example.net");
         store.set("openpgp_passphrase:carol@example.net", "kept").unwrap();
@@ -1515,15 +1528,12 @@ mod tests {
         store.failing_delete.set(Some("bob@example.com"));
 
         page.record(&coordinator, false, &[]);
-        assert_eq!(coordinator.erase(&store).unwrap_err(), "listing failed");
         assert_eq!(coordinator.erase(&store).unwrap_err(), "denied");
-        assert!(page.save(&coordinator, &store, &alice()).is_err());
-        assert!(coordinator.load(&store).is_err());
-        assert_eq!(store.sweeps.get(), 1);
-
         store.sweep_fails.set(false);
         store.failing_delete.set(None);
-        assert!(coordinator.load(&store).unwrap().is_none());
+        assert_eq!(coordinator.erase(&store).unwrap_err(), "listing failed");
+        assert_eq!(page.save(&coordinator, &store, &alice()).unwrap_err(), format!("{EARLIER_ERASE_PENDING_PREFIX}listing failed"));
+        assert_eq!(coordinator.load(&store).unwrap_err(), "listing failed");
         assert_eq!(left(&store.store), ["carol@example.net", "openpgp_passphrase:carol@example.net"]);
         assert_eq!(store.sweeps.get(), 1);
 
@@ -1531,6 +1541,7 @@ mod tests {
         coordinator.erase(&store).unwrap();
         assert_eq!(left(&store.store), ["openpgp_passphrase:carol@example.net"]);
         assert_eq!(store.sweeps.get(), 2);
+        assert!(page.save(&coordinator, &store, &alice()).unwrap());
     }
 
     // FLM-2206 review: the full wipe --clear-storage asks for at startup
