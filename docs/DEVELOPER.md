@@ -824,28 +824,33 @@ restart reorders them. Messages in flight, also those of a page a reload replace
 in any order, and Tauri starts an async command's body on a task of its own, so the arrival order
 says nothing: every save and erase record carries the place it was asked for at, and nothing else
 orders them. A place is the page's number and its place among that page's requests (`page` and
-`seq`), in the order its callers asked. Each page asks the app for its number as it starts
-(`begin_credential_page`, which `main.tsx` calls through `beginCredentialPage`): later than every
-number the file kept or a request carried, than the place in every saved entry the app finds, and
-never below the clock in milliseconds. The file can be lost, unreadable or older than the store, and
-the clock set back, so the first page of a launch reads the places in the entries an erase would
-find: those named by the store's listing, by `last_user` and by the file. Windows, which lists
-nothing, is asked for no other name. A later page of the launch reads them again only while one could not be
-read. The page waits for its number within the action's keychain deadline; without it in time, or
-refused, the page takes the clock itself, after the last number it used (kept in local storage as
-`xmpp-credential-page`), and the app learns that number from the page's requests. A save writes
+`seq`), in the order its callers asked. A page asks the app for its number when its first save or
+erase needs it (`begin_credential_page`, naming the accounts the webview remembers), so an ordinary
+start reads no saved entry: later than every number the file kept or a request carried, than the
+place in every saved entry the app finds, and never below the clock in milliseconds. The file can be
+lost, unreadable or older than the store, and the clock set back, so the first page of a launch
+reads the places in the entries an erase would find: those named by the store's listing, by
+`last_user`, by the file and by the page. Windows, which lists nothing, is asked for no other name.
+A later page reads them again while one could not be read, or for an account it names that was not
+read. The app answers whether it read every entry (`proven`), and each erase record carries that
+answer. The page waits for its number within the action's keychain deadline; without it in time, or
+refused, the page takes the clock itself, unproven, after the last number it used (kept in local
+storage as `xmpp-credential-page`), and the app learns that number from the page's requests. A save writes
 its place into the entry it saves, in the same keychain write, so a quit or a failed write never
 separates the two, and writes nothing once an erase asked for after it was recorded (it answers
 false), or a save of the same account asked for after it was written. An erase reads each entry it
-finds and leaves one a save asked for after it wrote, as spelled, but erases an older entry or
-copy beside it (`delete_copies`: macOS keeps old copies of a sign-in, and Linux can hold an item an
-earlier `keyring` wrote without a target, or a duplicate; Linux keeps the copy holding the latest
-place and erases nothing while a copy cannot be read). An entry the store cannot read, such as
-duplicate Linux items that `keyring` refuses as ambiguous though its delete removes them all, or one
-whose place does not parse, stays only when the place the file kept for its account's latest save
-comes after the erase; otherwise it goes, so the erase still finishes.
-`last_user` then names the latest entry left, also when a save quit or failed before moving it, or
-an erase removed it as unreadable. A record kept over a restart therefore erases what was saved
+finds and erases one whose place comes before its own, or that holds none, as an earlier version
+wrote it. It leaves an entry with a later place, as spelled, as a later save's only when its page's
+number is proven and the app read every account the erase names, and still erases an older copy
+beside it (`delete_copies`: macOS keeps old copies of a sign-in, and Linux can hold an item an
+earlier `keyring` wrote without a target, or a duplicate). An entry it cannot order stays, and the
+erase fails and stays recorded, so nothing is loaded or saved until it can: one the store cannot
+read, one whose place does not parse, and one with a later place on an unproven page. On Linux,
+reading an account `keyring` refuses as ambiguous takes the copy holding the latest place, a copy
+holding none counting as the earliest, and stays ambiguous while a copy's place does not parse;
+`delete_copies` erases only the copies proven older and the duplicates of the save it keeps, and
+fails while another copy stays. `last_user` then names the latest entry left, also when a save quit
+or failed before moving it. A record kept over a restart therefore erases what was saved
 before it was asked for and leaves what was saved after, and one that arrives twice erases nothing
 saved since. An erase record leaves at once, without waiting for a save's answer that may never
 come. A save behind another account's later save writes its entry without moving `last_user`
@@ -853,10 +858,9 @@ come. A save behind another account's later save writes its entry without moving
 recorded before it, and fails while that erase fails. That failure starts with
 `earlier-erase-pending:`, and the sign-in form then says that a password saved earlier could not be
 removed yet and how to try again, rather than that the keychain is locked. Before it writes
-anything, a save keeps in the file its account as spelled, with the place it writes, so a quit right
-after the write leaves the place that spares the entry, and the account the `last_user` it replaces
-names. A failed write puts back the place the entry still holds. It writes nothing while the file
-cannot be written, or, where the store lists
+anything, a save keeps in the file its account as spelled, and the account the `last_user` it
+replaces names; the file keeps no place, since an erase orders an entry by its own place alone. It
+writes nothing while the file cannot be written, or, where the store lists
 nothing (Windows) and that account differs, while the app has no file, so an erase after a quit or a
 failed file write still finds both on Windows. A save counts only once its entry is written, so a
 later save of the account is not dropped behind one that failed. An erase is recorded
@@ -906,7 +910,8 @@ accounts of the one it replaces. One the app rejects or does not answer in time 
 the same place, before the next save, read or erase, and until the app confirms it nothing is saved
 or read. A kept record whose place cannot be read is not sent, since nothing else tells which saves
 it erases: it stays, so nothing is saved or read, until the next logout or unticked sign-in replaces
-it with a record of its own place that carries its accounts and its full wipe. The keychain deadline
+it with a record of its own place that carries its accounts and its full wipe. Native storage
+keeping such a record keeps no erase, so the sign-in form says a saved password may remain. The keychain deadline
 is measured on `performance.now()`, which a correction of the date does not move; the page number
 keeps the date's clock. The Remember me message
 for a save refused this way shows whole, and tells the person to log out and reopen the app before
