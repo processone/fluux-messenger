@@ -20,8 +20,8 @@ type Demo = Window & {
 async function prepareCache(page: Page) {
   await bootDemo(page, '/demo.html?tutorial=false&virt=1&perf=1&stress=rooms:2,messages:600,occupants:1000,msgStep:0')
   await page.evaluate(() => (window as unknown as Demo).__demoClient.stopAnimation())
-  // Stress seeding finishes before its asynchronous persistence queue.
-  await page.waitForFunction(async jids => {
+  // waitForFunction treats the promise itself as truthy, even if it resolves to false.
+  await expect.poll(() => page.evaluate(async jids => {
     const name = (await indexedDB.databases()).find(db => db.name?.startsWith('fluux-message-cache'))?.name
     if (!name || !(window as unknown as Demo).__perf) return false
     const db = await new Promise<IDBDatabase>((resolve, reject) => {
@@ -39,10 +39,12 @@ async function prepareCache(page: Page) {
       })))
       if (!counts.every(count => count === 600)) return false
 
-      // Exercise the counter before measuring. Background lookups can overlap
-      // the first timed switch, including identity ranges from a different room.
       const demo = window as unknown as Demo
-      demo.__cacheReads = { target: jids[0], pages: 0, requests: 0, bounded: false }
+      const counter = { target: jids[0], pages: 0, requests: 0, bounded: false }
+      const assertRequests = (expected: number, message: string) => {
+        if (counter.requests !== expected) throw new Error(`${message}: expected ${expected}, counted ${counter.requests}`)
+      }
+      demo.__cacheReads = counter
       try {
         const reads = db.transaction(storeName).objectStore(storeName)
         for (const jid of jids) {
@@ -50,7 +52,17 @@ async function prepareCache(page: Page) {
           reads.index('identityKeys').getAllKeys(IDBKeyRange.only(`room\0${jid}\0stanzaId\0probe`))
           reads.index('roomJid').getKey(jid)
         }
-        if (demo.__cacheReads.requests !== 3) throw new Error('Room read counter failed to isolate the destination')
+        assertRequests(3, 'Room read counter failed to isolate the destination')
+
+        // The same lookup can belong to indexing or activation. The room
+        // index budget excludes the former, not all identity or unscoped reads.
+        const key = `room\0${jids[0]}\0stanzaId\0sid-stress-0-0`
+        const searchReads = db.transaction(['messages-canonical', storeName]).objectStore(storeName)
+        searchReads.index('identityKeys').getAll(key)
+        assertRequests(3, 'Room read counter included a search identity probe')
+        reads.index('identityKeys').getAll(key)
+        reads.index('ids').getAll('stress-0-0')
+        assertRequests(5, 'Room read counter missed room-only identity or unscoped reads')
       } finally { delete demo.__cacheReads }
 
       // Nine edits per room keep the sparse correction index non-empty
@@ -73,7 +85,7 @@ async function prepareCache(page: Page) {
       })
       return true
     } finally { db.close() }
-  }, rooms, { polling: 250, timeout: 90_000 })
+  }, rooms), { message: 'both stress rooms are cached', intervals: [250], timeout: 90_000 }).toBe(true)
 }
 
 async function switchRoom(page: Page, room: number) {

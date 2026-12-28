@@ -325,8 +325,8 @@ desktop CSS in Playwright. It does not launch Tauri or measure native IPC.
 The same structural checks, timing probes and warning thresholds apply.
 
 The room scenario seeds two rooms with 600 messages and 1,000
-simulated occupants each. After persistence, the fixture adds nine older
-edits per room outside the latest page. Six alternating warmups populate
+simulated occupants each. After the cache rows persist, the fixture adds nine
+older edits per room outside the latest page. Six alternating warmups populate
 the row measurements and evict the full histories. The next 30 switches
 follow the room hash route. The timer starts at SDK activation and ends
 at the first intersecting message reported by IntersectionObserver. This
@@ -380,8 +380,10 @@ The following room checks apply in both environments.
   for tie detection. Engines lacking directional reads use a reverse
   cursor. Allow up to eight read-only index requests while activation is
   pending (normally three), counting the destination room and unscoped
-  requests. Exclude other rooms, write transactions and background work
-  after activation. Visibility timing continues until a message appears.
+  requests. Exclude other rooms, write transactions and reads after activation.
+  Also exclude search indexing's `identityKeys.getAll` probes in transactions
+  that span both canonical stores. Room-only identity probes still count.
+  Visibility timing continues until a message appears.
   Allow 16 initially mounted bubbles,
   32 settled rows and 650 list descendants (typically 11, 21 and 426).
   The margins accommodate small layout differences while catching duplicate

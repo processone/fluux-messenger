@@ -40,6 +40,14 @@ export async function installCounters(page: Page) {
         value(this: IDBIndex, ...args: unknown[]) {
           const reads = (window as Window & { __cacheReads?: ReadCounter }).__cacheReads
           if (reads && this.objectStore.name === (reads.archive ? 'messages-canonical' : 'room-messages-canonical') && targetsEntity(this, args[0], reads.target)) {
+            if (!reads.archive && this.name === 'identityKeys' && method === 'getAll') {
+              // Search indexing opens both stores even for one room; activation's
+              // identity lookups use a room-only transaction.
+              const stores = this.objectStore.transaction.objectStoreNames
+              if (stores.length === 2 && stores.contains('messages-canonical') && stores.contains('room-messages-canonical')) {
+                return Reflect.apply(original, this, args)
+              }
+            }
             reads.requests++
             if (reads.archive && this.name === 'ownArchive') {
               const key = args[0]
