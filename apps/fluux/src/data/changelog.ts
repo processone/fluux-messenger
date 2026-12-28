@@ -25,6 +25,7 @@ export const changelog: ChangelogEntry[] = [
       type: 'fixed',
       items: [
         'After a restart or a brief connection loss, Fluux can fill several gaps in a chat even when newer encrypted messages are already saved and waiting to be decrypted.',
+        'On Android, tapping a message notification that is still in the shade after Fluux has stopped opens that conversation once you are signed in.',
       ],
     }],
   },

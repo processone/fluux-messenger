@@ -2637,6 +2637,12 @@
           "markdownDescription": "Enables the show command without any pre-configured scope."
         },
         {
+          "description": "Allows the Android app to consume the navigation target of the latest notification tap.",
+          "type": "string",
+          "const": "notification:allow-take-pending-tap",
+          "markdownDescription": "Allows the Android app to consume the navigation target of the latest notification tap."
+        },
+        {
           "description": "Denies the batch command without any pre-configured scope.",
           "type": "string",
           "const": "notification:deny-batch",

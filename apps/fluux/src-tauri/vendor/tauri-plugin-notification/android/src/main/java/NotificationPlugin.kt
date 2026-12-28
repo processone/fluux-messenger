@@ -22,6 +22,7 @@ import app.tauri.plugin.Invoke
 import app.tauri.plugin.JSArray
 import app.tauri.plugin.JSObject
 import app.tauri.plugin.Plugin
+import java.util.concurrent.atomic.AtomicReference
 
 const val LOCAL_NOTIFICATIONS = "permissionState"
 
@@ -83,6 +84,7 @@ class NotificationPlugin(private val activity: Activity): Plugin(activity) {
   private lateinit var notificationManager: NotificationManager
   private lateinit var notificationStorage: NotificationStorage
   private var channelManager = ChannelManager(activity)
+  private val pendingTap = AtomicReference<JSObject?>()
 
   companion object {
     var instance: NotificationPlugin? = null
@@ -112,24 +114,33 @@ class NotificationPlugin(private val activity: Activity): Plugin(activity) {
     notificationManager = activity.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
 
     val intent = activity.intent
-    intent?.let {
-      onIntent(it)
+    if (intent != null && intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0) {
+      onIntent(intent)
     }
   }
 
   override fun onNewIntent(intent: Intent) {
     super.onNewIntent(intent)
-    onIntent(intent)
+    // Until load initializes the manager, MainActivity keeps the intent for load to read.
+    if (::manager.isInitialized) onIntent(intent)
   }
 
-  fun onIntent(intent: Intent) {
+  private fun onIntent(intent: Intent) {
     if (Intent.ACTION_MAIN != intent.action) {
       return
     }
     val dataJson = manager.handleNotificationActionPerformed(intent, notificationStorage)
     if (dataJson != null) {
+      // The WebView may not be listening yet. Keep only the latest target, not the message body.
+      pendingTap.set(dataJson.getJSObject("notification")?.getJSObject("extra"))
       trigger("actionPerformed", dataJson)
     }
+  }
+
+  @Command
+  fun takePendingTap(invoke: Invoke) {
+    val target = pendingTap.getAndSet(null)
+    if (target == null) invoke.resolve() else invoke.resolve(target)
   }
 
   @Command

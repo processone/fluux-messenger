@@ -1,7 +1,10 @@
+import 'fake-indexeddb/auto'
+import { clearAllMessages, saveMessages } from '@fluux/sdk/cache'
+import { getStorageScopeJid, setStorageScopeJid } from '../../../../packages/fluux-sdk/src/utils/storageScope'
 import { chatNotificationFixture, roomNotificationFixture, resetNotificationFixtures } from './notification.testHelpers'
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { useArrivalJumpStore } from '@/stores/arrivalJumpStore'
-import { render, screen, renderHook, waitFor } from '@testing-library/react'
+import { act, render, screen, renderHook, waitFor } from '@testing-library/react'
 import { ToastContainer } from '@/components/ToastContainer'
 import { useToastStore } from '@/stores/toastStore'
 import { useSettingsStore } from '@/stores/settingsStore'
@@ -44,6 +47,7 @@ const {
 let mockPresenceStatus = 'online'
 let mockWindowVisible = false
 let mockJid = 'me@example.com'
+let mockConnectionStatus = 'disconnected'
 
 // Capture the handlers the hook registers with useNotificationEvents.
 let handlers: {
@@ -79,13 +83,13 @@ vi.mock('@fluux/sdk', async (importOriginal) => {
   return {
     ...actual,
     rosterStore: { getState: () => ({ getContact: () => undefined }) },
-    connectionStore: { getState: () => ({ jid: mockJid, windowVisible: mockWindowVisible }) },
+    connectionStore: { getState: () => ({ jid: mockJid, status: mockConnectionStatus, windowVisible: mockWindowVisible }) },
     roomStore: {
       ...actual.roomStore,
       getState: () => ({ ...actual.roomStore.getState(), getRoom: (jid: string) => (jid === 'team@conf.example.com' ? {} : undefined) }),
     },
     usePresence: () => ({ presenceStatus: mockPresenceStatus }),
-    useConnectionStatus: () => ({ status: 'disconnected' }),
+    useConnectionStatus: () => ({ status: mockConnectionStatus }),
   }
 })
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (k: string) => k }) }))
@@ -109,6 +113,7 @@ describe('useDesktopNotifications posting + guard', () => {
     mockPresenceStatus = 'online'
     mockWindowVisible = false
     mockJid = 'me@example.com'
+    mockConnectionStatus = 'disconnected'
     useSettingsStore.setState({ inAppBannerEnabled: true })
     useToastStore.setState({ toasts: [] })
     getNotificationPermissionGranted.mockReturnValue(true)
@@ -751,32 +756,101 @@ describe('useDesktopNotifications posting + guard', () => {
     expect(invoke).toHaveBeenCalledWith('set_notification_listener_ready', { ready: false })
   })
 
-  it('routes Android activation and unregisters without desktop commands', async () => {
+  // FLM-2182: an Android launch tap can arrive before a WebView or a signed-in account exists.
+  it('opens the retained Android chat after sign-in without another tap', async () => {
     restorePlatform()
     restorePlatform = setPlatformForTesting({ shell: 'mobile', os: 'android' })
+    const command = 'plugin:notification|take_pending_tap'
+    const target = {
+      navType: 'conversation', navTarget: 'peer@cold.fluux.test',
+      accountId: 'debug@cold.fluux.test', messageId: 'baseline-debug',
+    }
+    chatStore.getState().addConversation({ id: target.navTarget, name: 'Peer', type: 'chat', unreadCount: 1 })
+    invoke.mockResolvedValueOnce(target)
+    mockJid = 'debug@cold.fluux.test'
+    mockConnectionStatus = 'connecting'
+    const { rerender } = renderHook(() => useDesktopNotifications())
+    await act(async () => { await onAction.mock.results[0].value })
+    expect(invoke).not.toHaveBeenCalledWith(command)
+    expect(navigateToConversation).not.toHaveBeenCalled()
+
+    mockConnectionStatus = 'online'
+    rerender()
+    await waitFor(() => expect(navigateToConversation).toHaveBeenCalledExactlyOnceWith('peer@cold.fluux.test', 'baseline-debug'))
+    expect(invoke).toHaveBeenCalledWith(command)
+  })
+
+  // FLM-2182: the message can survive without chat metadata even after an ordinary launcher start.
+  it.each(['launch', 'warm'])('opens the first Android chat from its durable cached message (%s tap)', async (activation) => {
+    restorePlatform()
+    restorePlatform = setPlatformForTesting({ shell: 'mobile', os: 'android' })
+    mockJid = 'debug@cold.fluux.test'
+    mockConnectionStatus = 'online'
+    const previousScope = getStorageScopeJid()
+    setStorageScopeJid(mockJid)
+    const peer = 'first@cold.fluux.test'
+    const row: Message = {
+      id: 'first-review', originId: undefined, stanzaId: undefined, type: 'chat', conversationId: peer, from: peer,
+      timestamp: new Date('2026-12-28T15:00:00Z'), isOutgoing: false, body: 'The first review is ready.',
+    }
+    const target = { navType: 'conversation', navTarget: peer, accountId: mockJid, messageId: row.id }
+    try {
+      await saveMessages('chat', [row])
+      if (activation === 'launch') invoke.mockResolvedValueOnce(target)
+      const { unmount } = renderHook(() => useDesktopNotifications())
+      try {
+        if (activation === 'warm') {
+          await waitFor(() => expect(invoke).toHaveBeenCalledWith('plugin:notification|take_pending_tap'))
+          expect(navigateToConversation).not.toHaveBeenCalled()
+          invoke.mockResolvedValueOnce(target)
+          onAction.mock.calls[0][0]({ actionId: 'tap', inputValue: null,
+            notification: { id: 1, groupSummary: false, data: {}, attachments: [], extra: target } })
+        }
+        await waitFor(() => expect(navigateToConversation).toHaveBeenCalledExactlyOnceWith(peer, row.id))
+        expect(chatStore.getState().conversations.get(peer)).toMatchObject({
+          id: peer, type: 'chat', lastMessage: { id: row.id, body: 'The first review is ready.' },
+        })
+      } finally {
+        unmount()
+      }
+    } finally {
+      await clearAllMessages()
+      setStorageScopeJid(previousScope)
+    }
+  })
+
+  // FLM-2165: a tap on a running Android app still opens the room, not another account’s target.
+  it('routes a warm Android activation and ignores a target for another account', async () => {
+    restorePlatform()
+    restorePlatform = setPlatformForTesting({ shell: 'mobile', os: 'android' })
+    mockConnectionStatus = 'online'
     const listener = { unregister: vi.fn() }
     onAction.mockResolvedValueOnce(listener)
+    invoke.mockResolvedValueOnce(null)
     const { unmount } = renderHook(() => useDesktopNotifications())
-    await onAction.mock.results[0].value
-    // PR #1727 refreshes the Android plugin to its ActionPerformed envelope.
-    // Preserve message navigation and the account guard through the Android payload.
+    const command = 'plugin:notification|take_pending_tap'
+    await waitFor(() => expect(invoke).toHaveBeenCalledWith(command))
     const callback = onAction.mock.calls[0][0]
-    const notification: ActiveNotification = {
-      id: 1, groupSummary: false, data: {}, attachments: [],
-      extra: {
-        navType: 'room', navTarget: 'team@conf.example.com',
-        accountId: 'me@example.com', messageId: 'room-message-1',
-      },
+    const target = {
+      navType: 'room', navTarget: 'team@conf.example.com',
+      accountId: 'me@example.com', messageId: 'room-message-1',
     }
+    const notification: ActiveNotification = {
+      id: 1, groupSummary: false, data: {}, attachments: [], extra: target,
+    }
+    invoke.mockResolvedValueOnce(target)
     callback({ actionId: 'tap', inputValue: null, notification })
-    expect(navigateToRoom).toHaveBeenCalledExactlyOnceWith('team@conf.example.com', 'room-message-1')
-    navigateToRoom.mockClear()
-    callback({ actionId: 'tap', inputValue: null, notification: null })
-    callback({
-      actionId: 'tap', inputValue: null,
-      notification: { ...notification, extra: { ...notification.extra, accountId: 'other@example.com' } },
-    })
-    expect(navigateToRoom).not.toHaveBeenCalled()
+    await waitFor(() => expect(navigateToRoom).toHaveBeenCalledExactlyOnceWith('team@conf.example.com', 'room-message-1'))
+
+    invoke.mockResolvedValueOnce(null)
+    await act(async () => callback({ actionId: 'tap', inputValue: null, notification: null }))
+    const otherTarget = { ...target, accountId: 'other@example.com' }
+    invoke.mockResolvedValueOnce(otherTarget)
+    await act(async () => callback({
+      actionId: 'tap', inputValue: null, notification: { ...notification, extra: otherTarget },
+    }))
+    expect(invoke).toHaveBeenCalledTimes(4)
+    expect(navigateToRoom).toHaveBeenCalledTimes(1)
     expect(navigateToConversation).not.toHaveBeenCalled()
     unmount()
     expect(listener.unregister).toHaveBeenCalledTimes(1)
@@ -786,9 +860,36 @@ describe('useDesktopNotifications posting + guard', () => {
     expect(invoke).not.toHaveBeenCalledWith('take_pending_notification_target')
   })
 
+  // FLM-2182 preserves FLM-2165's warm routing when foregrounding triggers a reconnect.
+  it('routes a warm Android tap while the account is reconnecting', async () => {
+    restorePlatform()
+    restorePlatform = setPlatformForTesting({ shell: 'mobile', os: 'android' })
+    const command = 'plugin:notification|take_pending_tap'
+    chatStore.getState().addConversation({ id: 'peer@cold.fluux.test', name: 'Peer', type: 'chat', unreadCount: 1 })
+    mockConnectionStatus = 'online'
+    const { rerender } = renderHook(() => useDesktopNotifications())
+    await waitFor(() => expect(invoke).toHaveBeenCalledWith(command))
+
+    mockConnectionStatus = 'reconnecting'
+    rerender()
+    const target = {
+      navType: 'conversation', navTarget: 'peer@cold.fluux.test',
+      accountId: 'me@example.com', messageId: 'meeting-notes',
+    }
+    invoke.mockResolvedValueOnce(target)
+    onAction.mock.calls[0][0]({
+      actionId: 'tap', inputValue: null,
+      notification: { id: 1, groupSummary: false, data: {}, attachments: [], extra: target },
+    })
+    await waitFor(() => expect(navigateToConversation).toHaveBeenCalledExactlyOnceWith('peer@cold.fluux.test', 'meeting-notes'))
+    expect(onAction).toHaveBeenCalledTimes(1)
+  })
+
+  // FLM-2165: a listener from a layout that has closed cannot route Android taps.
   it('unregisters an Android listener that finishes registering after unmount', async () => {
     restorePlatform()
     restorePlatform = setPlatformForTesting({ shell: 'mobile', os: 'android' })
+    mockConnectionStatus = 'online'
     const listener = { unregister: vi.fn() }
     let finishRegistration!: (value: typeof listener) => void
     const registration = new Promise<typeof listener>((resolve) => { finishRegistration = resolve })
