@@ -342,8 +342,9 @@ It uses UIKit's keyboard end frame: WKWebView can pan its visual viewport by the
 keyboard height, leaving the viewport's bottom unchanged even with a keyboard open.
 The existing visual-viewport sizing remains independent of this flag.
 
-Only conversation footers omit the bottom safe-area term while docked, and focused
-narrow touch cards remove Send's extra bottom margin. Their relative base gaps,
+Only conversation footers and the Search result preview's bottom strip omit the
+bottom safe-area term while docked, and focused narrow touch cards remove Send's
+extra bottom margin. Their relative base gaps,
 editor cap and touch targets stay unchanged. Keyboard dismissal restores the inset
 without requiring blur, and document reloads receive the current native state.
 
