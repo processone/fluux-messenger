@@ -83,3 +83,27 @@ it('rearms the interruption on a fresh walk without consuming direct live traffi
   }
   expect(replay.pages.map(page => page.finished)).toEqual([true, false, true, false])
 })
+
+it('preserves the acknowledged prefix and accepts the missing suffix only after SM resumes', () => {
+  const replay = new MamPageReplay()
+  replay.startWalk('resume')
+  const sent: string[] = []
+  const receive = (frame: string) => replay.intercept(frame, value => sent.push(value))
+  replay.request(forward('one', 'a0'))
+  for (const frame of [row('one', 1), row('one', 2), fin('one')]) receive(frame)
+  replay.request(forward('two', 'a2'))
+  receive(row('two', 3))
+  expect(replay.interruptedQuery).toBe('two')
+  const prefix = [row('one', 1), row('one', 2), fin('one'), row('two', 3)]
+  expect(sent).toEqual(prefix)
+  expect(receive(row('two', 4))).toBe(true)
+  expect(receive(fin('two'))).toBe(true)
+  expect(receive('<presence/>')).toBe(true)
+  expect(sent).toEqual(prefix)
+  replay.resumeDelivery()
+  expect(sent).toEqual(prefix)
+  receive(row('two', 4))
+  receive(fin('two'))
+  expect(sent).toEqual([...prefix, row('two', 4), fin('two')])
+  expect(replay.pages.map(page => page.delivered)).toEqual([['m1', 'm2'], ['m3', 'm4']])
+})

@@ -864,6 +864,7 @@ export class XMPPClient {
       emitSDK: moduleDeps.emitSDK,
       emitOnline: () => this.emit('online'),
       emitSessionPhase: (phase) => {
+        if (phase.kind === 'fresh') mam.clearInterruptedCatchUps()
         this.emit('sessionPhase', phase)
         this.emitSDK('connection:session', { kind: phase.kind })
       },
@@ -895,6 +896,7 @@ export class XMPPClient {
     // arrival. ensureE2EEManager rebuilds it if the next session is for
     // another identity.
     this.connection.setSessionEndedHandler(() => {
+      mam.clearInterruptedCatchUps()
       void this.roomReadMarkers.invalidateSession()
       void this.tearDownE2EEManager()
     })

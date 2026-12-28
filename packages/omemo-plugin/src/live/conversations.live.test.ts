@@ -1885,14 +1885,18 @@ it.runIf(ws && rotationPeer)(`qualifies legacy signed-prekey replacement against
 
 const overlap = process.env.OMEMO_ANDROID === 'mixed-mam-overlap'
 const paged = process.env.OMEMO_ANDROID === 'mixed-mam-pages'
-const disjointLive = process.env.OMEMO_ANDROID === 'mixed-mam-disjoint-live'
-const disjoint = disjointLive || process.env.OMEMO_ANDROID === 'mixed-mam-disjoint'
+const mamResume = process.env.OMEMO_ANDROID === 'mixed-mam-resume'
+const mamReconnect = mamResume || process.env.OMEMO_ANDROID === 'mixed-mam-reconnect'
+const disjointLive = (mamReconnect && !mamResume) || process.env.OMEMO_ANDROID === 'mixed-mam-disjoint-live'
+const disjoint = mamReconnect || disjointLive || process.env.OMEMO_ANDROID === 'mixed-mam-disjoint'
 const inside = process.env.OMEMO_ANDROID === 'mixed-mam-inside'
 const automatic = disjoint || inside || process.env.OMEMO_ANDROID === 'mixed-mam-auto'
 const mixedLive = automatic || paged || overlap || process.env.OMEMO_ANDROID === 'mixed-mam-live'
 const mixedMam = mixedLive || process.env.OMEMO_ANDROID === 'mixed-mam'
 const rotationMam = process.env.OMEMO_ANDROID === 'desktop-rotation-mam'
 it.runIf(ws && (mixedMam || rotationMam || process.env.OMEMO_ANDROID === 'desktop-rotation'))(
+  mamResume ? 'resumes an incomplete encrypted archive page on the same XEP-0198 stream' :
+  mamReconnect ? 'reconnects in place and resumes two encrypted gaps after losing the stream mid-page' :
   disjointLive ? 'preserves direct encrypted deliveries across another crash during multi-gap recovery' :
   disjoint ? 'recovers two disjoint encrypted gaps after a crash on the second gap' :
   inside ? 'automatically recovers an internal gap below saved encrypted messages after restart' :
@@ -1936,17 +1940,34 @@ it.runIf(ws && (mixedMam || rotationMam || process.env.OMEMO_ANDROID === 'deskto
       if (key) messages.push({ outgoing, sid: Number(header.attrs.sid), rid: Number(key.attrs.rid),
         exchange: ['true', '1'].includes(key.attrs.prekey) })
     }
+    let reconnectAfter = 0
+    let freshBindings = 0
+    let streamId: string | undefined
+    let resumeRequested = false
+    let resumedStream = false
     proxy.on('connection', socket => {
+      const replacement = reconnectAfter > 0
+      if (mamResume && !replacement) streamId = undefined
       const upstream = new WebSocket(ws!, 'xmpp')
       const queue: string[] = []
       const attempts = new Map<string, typeof published[number]>()
-      upstream.once('open', () => queue.splice(0).forEach(frame => upstream.send(frame)))
+      let ready = false
+      upstream.once('open', async () => {
+        if (replacement && reconnectAfter > Date.now()) await sleep(reconnectAfter - Date.now())
+        if (upstream.readyState !== WebSocket.OPEN) return
+        ready = true
+        queue.splice(0).forEach(frame => upstream.send(frame))
+      })
       for (const [source, target] of [[socket, upstream], [upstream, socket]]) {
         source.on('error', () => target.terminate())
         source.on('close', () => target.terminate())
       }
       socket.on('message', data => {
         const raw = data.toString()
+        if (replacement && mamResume && raw.startsWith('<resume ')) {
+          const resume = parse(raw)
+          resumeRequested = !!streamId && resume.attrs.previd === streamId && resume.attrs.xmlns === 'urn:xmpp:sm:3'
+        }
         const frame = pagination?.request(raw) ?? raw
         observe(frame, true)
         if (frame.startsWith('<iq') && frame.includes('signedPreKeyPublic')) {
@@ -1958,12 +1979,25 @@ it.runIf(ws && (mixedMam || rotationMam || process.env.OMEMO_ANDROID === 'deskto
             digest: digest(key.getText()), identity: digest(bundle!.getChildText('identityKey')!),
             preKeys: bundle!.getChild('prekeys')!.getChildren('preKeyPublic').map(item => Number(item.attrs.preKeyId)) })
         }
-        if (upstream.readyState === WebSocket.OPEN) upstream.send(frame)
+        if (ready && upstream.readyState === WebSocket.OPEN) upstream.send(frame)
         else queue.push(frame)
       })
       upstream.on('message', data => {
         const frame = data.toString()
-        if (pagination?.intercept(frame, result => {
+        if (mamResume && !replacement && frame.startsWith('<enabled ')) {
+          const enabled = parse(frame)
+          if (enabled.attrs.xmlns === 'urn:xmpp:sm:3' && ['true', '1'].includes(enabled.attrs.resume)) {
+            streamId = enabled.attrs.id
+          }
+        }
+        if (mamResume && replacement && frame.startsWith('<resumed ')) {
+          const resumed = parse(frame)
+          resumedStream = resumeRequested && resumed.attrs.previd === streamId && resumed.attrs.xmlns === 'urn:xmpp:sm:3'
+          if (resumedStream) pagination?.resumeDelivery()
+        }
+        if (replacement && frame.startsWith('<iq') && frame.includes('urn:ietf:params:xml:ns:xmpp-bind') &&
+          parse(frame).getChild('bind')?.getChildText('jid')) freshBindings++
+        if ((!mamResume || !replacement || resumedStream) && pagination?.intercept(frame, result => {
           observe(result, false)
           socket.send(result)
         })) return
@@ -2069,7 +2103,10 @@ it.runIf(ws && (mixedMam || rotationMam || process.env.OMEMO_ANDROID === 'deskto
         await expect.poll(() => published.at(-1)?.id, { timeout: 20_000 }).toBe(2)
         await sleep(1500)
         await rotation.crash()
-        await sleep(2000)
+        // Only setup launches must expire before offline sends. The
+        // short-interruption lab uses a ten-second resumption window.
+        const expireSetup = () => sleep(mamResume ? 11_500 : 2000)
+        await expireSetup()
 
         // Two independent first sends use previously advertised bundles.
         // Conversations supplies the interleaved, established ratchet traffic.
@@ -2135,10 +2172,12 @@ it.runIf(ws && (mixedMam || rotationMam || process.env.OMEMO_ANDROID === 'deskto
         suppressReplay = true
         let gap: MixedBacklog['gap']
         let resumeAt = 0
+        let surviving: typeof ui
+        let pid: number | undefined
         if (automatic && pagination) {
           const edge = parse(archiveFrames.at(-1)!).getChild('result')!.attrs.id
           const sendUntil = async (count: number) => {
-            await sleep(2000)
+            await expireSetup()
             while (items.length < count) {
               const body = nonce('Android')
               await drive('send', body)
@@ -2174,24 +2213,27 @@ it.runIf(ws && (mixedMam || rotationMam || process.env.OMEMO_ANDROID === 'deskto
             const lower = pages[6].last
             const separator = pages[3].last
             const upper = pages[7].last
-            for (let attempt = 0; attempt < (disjointLive ? 2 : 1); attempt++) {
-              const duringPage = attempt === 1
+            // The crash variant interrupts twice. For connection loss, keep
+            // the first process alive throughout the interrupted walk.
+            const attempts = mamReconnect ? [disjointLive] : disjointLive ? [false, true] : [false]
+            for (const duringPage of attempts) {
               const start = pages.length
-              pagination.startWalk('interrupt')
+              pagination.startWalk(mamResume ? 'resume' : 'interrupt')
               const filling = await launch(58, {
-                items: items.filter(item => !missing.includes(item)), missing,
-                completed, cut, interrupt: false, automatic: 'disjoint', duringPage,
+                items, missing, completed, cut, interrupt: false, automatic: 'disjoint', duringPage,
+                reconnect: mamReconnect, checkGaps: mamReconnect,
               })
               await filling.wait('watching')
               await expect.poll(() => pagination.interruptedQuery, { timeout: 20_000 }).toBeTruthy()
               filling.proceed({ query: pagination.interruptedQuery })
               await filling.wait('partial-page')
-              // The collector saw 15 without fin. Both persisted gaps were
-              // present at login, including the saved row separating them.
-              expect(pages).toHaveLength(start + 2)
-              expect(filling.messageIds()).toEqual([items[14].id, lower, separator, separator, upper])
-              expect(pages.at(-2)).toMatchObject({ after: lower, delivered: [items[12].id, items[11].id], finished: true })
-              expect(pages.at(-1)).toMatchObject({ after: separator, delivered: [items[14].id], finished: false })
+              // Resumable streams must deliver a contiguous prefix. The
+              // other scenarios deliberately reverse the result order.
+              expect(pages).toHaveLength(start + (mamResume ? 1 : 2))
+              expect(filling.messageIds()).toEqual([items[mamResume ? 13 : 14].id, lower, separator, separator, upper])
+              const firstIds = [items[11].id, items[12].id]
+              expect(pages[start]).toMatchObject({ after: lower, delivered: mamResume ? firstIds : firstIds.reverse(), finished: true })
+              if (!mamResume) expect(pages[start + 1]).toMatchObject({ after: separator, delivered: [items[14].id], finished: false })
               if (duringPage) {
                 liveIds = []
                 const before = (await ids('online', 'sender')).length
@@ -2215,7 +2257,19 @@ it.runIf(ws && (mixedMam || rotationMam || process.env.OMEMO_ANDROID === 'deskto
                 liveIds = undefined
                 items.push(...live)
               }
-              await filling.crash()
+              if (mamReconnect) {
+                surviving = filling
+                pid = filling.processId()
+                expect(pid).toBeTruthy()
+                expect(proxy.clients.size).toBe(1)
+                // Keep the original query registered across a short loss.
+                // For the expired-stream case wait past the one-second window.
+                reconnectAfter = Date.now() + (mamResume ? 250 : 2500)
+                if (mamResume) expect(!!streamId).toBe(true)
+                else pagination.startWalk('continuous')
+                for (const socket of proxy.clients) socket.terminate()
+                filling.proceed()
+              } else await filling.crash()
             }
           } else if (inside) {
             // Exceed the three-page forward budget. The latest preview
@@ -2322,8 +2376,15 @@ it.runIf(ws && (mixedMam || rotationMam || process.env.OMEMO_ANDROID === 'deskto
           liveIds = undefined
           items.push(...live.filter(item => item !== gap))
         }
-        const recovered = await launch(58, { items, cut, completed, gap, interrupt: false,
+        const recovered = surviving ?? await launch(58, { items, cut, completed, gap, interrupt: false,
           checkGaps: disjoint, automatic: automatic ? 'resume' : undefined })
+        if (mamReconnect) {
+          if (mamResume) await expect.poll(() => resumedStream, { timeout: 15_000 }).toBe(true)
+          await recovered.wait('reconnected')
+          expect(freshBindings).toBe(mamResume ? 0 : 1)
+          expect(recovered.processId()).toBe(pid)
+          recovered.proceed()
+        }
         await recovered.wait('locked')
         recovered.unlock()
         recovered.proceed()
@@ -2331,7 +2392,21 @@ it.runIf(ws && (mixedMam || rotationMam || process.env.OMEMO_ANDROID === 'deskto
         await expect.poll(() => published.at(-1)?.id, { timeout: 15_000 }).toBe(3)
         expect(published.at(-1)?.identity).toBe(identity)
         await roundTrip(recovered, false)
-        if (pagination && disjoint) {
+        if (mamReconnect) expect(recovered.processId()).toBe(pid)
+        if (pagination && mamResume) {
+          const first = pagination.pages[resumeAt - 1]
+          const continued = pagination.pages.slice(resumeAt).filter(page => page.delivered.length)
+          // The server completes the original IQ on the replacement socket.
+          // Its old collector cannot commit. A new walk replays both pages.
+          expect(continued).toHaveLength(4)
+          expect(continued[0]).toMatchObject({
+            after: first.last, delivered: [items[13].id, items[14].id], finished: true,
+          })
+          expect(continued.slice(1)).toEqual([
+            first, continued[0],
+            expect.objectContaining({ after: continued[0].last, delivered: [items[15].id], finished: true }),
+          ])
+        } else if (pagination && disjoint) {
           const resumed = pagination.pages.slice(resumeAt)
           const [firstPage, partial] = pagination.pages.slice(resumeAt - 2)
           expect(resumed.filter(page => page.after && page.delivered.length)).toEqual([

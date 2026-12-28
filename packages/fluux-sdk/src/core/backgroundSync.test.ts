@@ -2593,6 +2593,8 @@ describe('catch-up owners (Updating step)', () => {
   })
 
   it('drops the replay owner with the connection, and its late answer cannot clear the next session', async () => {
+    const retry = vi.fn().mockResolvedValue(undefined)
+    Object.assign(mockClient.internal.mam, { resumeInterruptedCatchUps: retry })
     const late = deferred()
     mockClient.internal.waitForReplayIngested.mockReturnValueOnce(late.promise)
     connectionStore.getState().setStatus('reconnecting')
@@ -2610,9 +2612,12 @@ describe('catch-up owners (Updating step)', () => {
     late.resolve()
     await vi.advanceTimersByTimeAsync(0)
     expect(caughtUp()).toBe(true)
+    expect(retry).not.toHaveBeenCalled()
     next.resolve()
     await vi.advanceTimersByTimeAsync(0)
     expect(caughtUp()).toBe(false)
+    expect(retry).toHaveBeenCalledTimes(1)
+    expect(mockClient.internal.mam.catchUpAllConversations).not.toHaveBeenCalled()
   })
 
   it('releases the replay owner when the side effects are torn down', () => {

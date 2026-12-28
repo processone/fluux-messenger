@@ -729,9 +729,16 @@ export function setupBackgroundSyncSideEffects(
     }
     const replayLimit = setTimeout(release, RESUME_REPLAY_LIMIT_MS)
     releaseResumeReplay = release
-    client.internal.waitForReplayIngested(RESUME_REPLAY_LIMIT_MS).then(release, release)
-
     const resumeGeneration = currentGeneration()
+    client.internal.waitForReplayIngested(RESUME_REPLAY_LIMIT_MS).then(() => {
+      const retry = resumeGeneration === currentGeneration() && isResumedSession()
+        ? client.internal.mam.resumeInterruptedCatchUps?.()
+        : undefined
+      // Preserve the usual end-of-replay timing when no walk was interrupted.
+      if (retry) void retry.then(release, release)
+      else release()
+    }, release)
+
     const state = roomStore.getState()
     const eligible = selectRoomsNeedingResumeSeed(
       state.joinedRooms(),

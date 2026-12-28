@@ -94,6 +94,8 @@ function makeHarness(options: {
   manager: E2EEManager
   stores?: ModuleDependencies['stores']
   sendIQ?: ModuleDependencies['sendIQ']
+  getXmpp?: ModuleDependencies['getXmpp']
+  getCurrentJid?: ModuleDependencies['getCurrentJid']
 }): TestHarness {
   const collectors = new Map<string, (stanza: Element) => void>()
   const emitted: { event: string; payload: Record<string, unknown> }[] = []
@@ -112,12 +114,12 @@ function makeHarness(options: {
         pendingResolve = resolve
         pendingReady?.()
       })),
-    getCurrentJid: () => options.jid,
+    getCurrentJid: options.getCurrentJid ?? (() => options.jid),
     emit: () => {},
     emitSDK: ((event: string, payload: Record<string, unknown>) => {
       emitted.push({ event, payload })
     }) as ModuleDependencies['emitSDK'],
-    getXmpp: () => null,
+    getXmpp: options.getXmpp ?? (() => null),
     getE2EEManager: () => options.manager,
     registerMAMCollector: (queryId, collector) => {
       collectors.set(queryId, collector)
@@ -230,6 +232,36 @@ describe('MAM E2EE wiring', () => {
   beforeEach(async () => {
     manager = await makeManagerWithDummyPlugin(ME)
     harness = makeHarness({ jid: ME, manager })
+  })
+
+  it.each(['resume', 'cleared', 'fresh', 'changed account', 'second drop'] as const)('handles a stale encrypted walk after transport replacement (%s)', async mode => {
+    const stores = createMockStores()
+    const gaps = [{ start: 11, startId: 'a11', end: 13, endId: 'a13' }]
+    vi.mocked(stores.chat.getConversationGaps!).mockReturnValue(gaps)
+    let transport = {} as ReturnType<ModuleDependencies['getXmpp']>
+    let jid = ME
+    const { mam } = makeHarness({ jid, manager, stores, getXmpp: () => transport, getCurrentJid: () => jid })
+    const query = vi.spyOn(mam, 'queryArchive').mockResolvedValue({ messages: [], complete: true, page: {} })
+    let finish!: () => void
+    query.mockImplementationOnce(() => new Promise(resolve => {
+      finish = () => resolve({ messages: [], complete: true, page: {} })
+    }))
+    const cached = [{ timestamp: new Date(13), stanzaId: 'a13', encryptedPayload: 'pending' }]
+    const original = mam.catchUpConversationHistory(PEER, cached)
+    transport = {} as typeof transport
+    if (mode === 'cleared') gaps.length = 0
+    if (mode === 'fresh') mam.clearInterruptedCatchUps()
+    if (mode === 'changed account') jid = 'other@example.com'
+    if (mode === 'second drop') query.mockImplementationOnce(async () => {
+      transport = {} as typeof transport
+      throw new Error('dropped during retry')
+    })
+    await mam.resumeInterruptedCatchUps()
+    finish()
+    await original
+    await mam.resumeInterruptedCatchUps()
+    expect(query).toHaveBeenCalledTimes(mode === 'second drop' ? 3 : mode === 'resume' ? 2 : 1)
+    expect(query).toHaveBeenLastCalledWith(expect.objectContaining({ with: PEER, after: 'a11', walkOriginTs: 11 }))
   })
 
   it('automatically repeats an interrupted forward walk from the durable chat edge', async () => {

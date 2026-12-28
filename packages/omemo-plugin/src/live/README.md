@@ -1401,3 +1401,54 @@ again in the latest preview. The driver checks all 18 rows in order
 and exactly once in IndexedDB and the rendered chat before and after
 unlock. The expected expired-key failure stays in place. Both gap markers
 must disappear and the final encrypted exchange must reuse the session.
+
+### Connection loss during multi-gap recovery
+
+Use the same signed rotation build, Android emulator and disposable ejabberd.
+
+```sh
+python3 packages/omemo-plugin/src/live/conversations.py run "$LAB/conversations.apk" "$LAB/bottles" --mixed-mam-reconnect
+```
+
+The setup uses the same cold launches as the disjoint-gap test to leave
+12 and 14–15 missing. From the start of gap filling through the final
+encrypted exchange, Fluux stays in the same process.
+
+Once the desktop observes 15 without the final IQ and saves live messages
+17 and 18, the proxy terminates its WebSocket. The proxy delays the next
+handshake for at least 2.5 seconds, past the lab's one-second XEP-0198
+resumption window. The test requires a fresh XMPP resource binding.
+It covers expired streams. A short interruption with successful stream
+resumption is a separate case.
+
+The driver waits in Settings for background catch-up to restore all 18
+rows in IndexedDB. It never requests a page or supplies a cursor. The
+test checks the repeated walk from 11, the overlapping archive copies of
+17 and 18, both cleared gaps and the original process ID. The chat and
+cache must agree on every row in order, exactly once, before and after
+keychain unlock. The expected expired-key failure stays in place. A live
+exchange in both directions must reuse the OMEMO session.
+
+### Successful XEP-0198 resumption during a partial archive page
+
+Use the same signed rotation build and disposable lab.
+
+```sh
+python3 packages/omemo-plugin/src/live/conversations.py run "$LAB/conversations.apk" "$LAB/bottles" --mixed-mam-resume
+```
+
+The lab sets ejabberd's resumption window to ten seconds. Setup waits
+for the earlier desktop sessions to expire before each offline burst.
+During recovery the proxy preserves server order and stops forwarding
+all traffic from the server after message 14, before 15 and the final
+IQ. It closes the socket and permits a new handshake after 250 ms.
+
+The same desktop process must negotiate XEP-0198 with matching stream
+IDs in enabled, resume and resumed. A fresh resource binding fails the
+test. Only ejabberd can supply the missing suffix. The proxy checks that
+the original page completes with 14 and 15, followed by a bounded retry
+from 11 on the new transport. The driver stays in Settings until the
+cache recovers automatically. All 16 rows must appear in order once in
+both IndexedDB and the chat, including the expected expired-key failure.
+Both gaps must clear and the next live exchange must use the same OMEMO
+session. This scenario covers one-to-one chats.

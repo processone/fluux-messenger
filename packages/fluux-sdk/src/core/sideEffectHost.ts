@@ -56,6 +56,7 @@ export type ChatReadContextResult = ApplyChatReadContext | 'unavailable' | void
 
 /** The archive operations background sync and the history side effects drive. */
 export interface MamSideEffectHost {
+  resumeInterruptedCatchUps?(): Promise<void> | undefined
   captureRoomReplay?(): () => boolean
   shareChatReadContext?(enqueue: (id: string) => void): () => void
   catchUpAllConversations(options?: {
