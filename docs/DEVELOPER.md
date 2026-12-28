@@ -818,7 +818,9 @@ belongs to a sweep that never recorded how it ended, such as one that succeeded 
 quit with its record unsaved: that sweep may have succeeded, so nothing is listed again, and the
 sweep fails once and then records itself done; on Windows the notice that a saved password may
 remain (`login.keychainEraseNotKeptWindows`) says that trying again may not find a password an
-earlier version saved, and to remove one in Credential Manager. A failed listing or delete writes
+earlier version saved, and to remove one in Credential Manager by its whole name, the account
+address followed by `.com.processone.fluux`, since the service's OpenPGP passphrase, end-to-end
+store, MCP token and pointer entries end with the service name too. A failed listing or delete writes
 `failed` into the record, or removes it should that write fail, so the next such erase lists
 again, and while the record cannot be read or written, nothing is listed: either way the sweep
 fails, and each later run of that erase fails with it, so

@@ -182,7 +182,10 @@ PC and does not list again; if saving that record fails, the next logout saves
 it without listing. If Fluux quits during that listing or before saving its
 record, it does not list again either: the next logout or sign-in with
 Remember me unticked says a saved password may remain and that you can remove
-it in Windows Credential Manager. If the listing or an erase failed, or Fluux cannot read or
+it in Windows Credential Manager, where its name is exactly your account address
+followed by `.com.processone.fluux`. Other entries there whose names end in
+`com.processone.fluux`, such as your OpenPGP passphrases, are not sign-ins and
+should stay. If the listing or an erase failed, or Fluux cannot read or
 write that record, in which case it does not list, the erase counts as refused,
 as described below, until the next logout or sign-in with Remember me unticked
 lists again. From then on, Fluux erases the
