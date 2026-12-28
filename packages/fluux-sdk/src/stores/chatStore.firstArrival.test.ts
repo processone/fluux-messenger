@@ -5,6 +5,7 @@ import type { Message } from '../core/types'
 import * as cache from '../utils/messageCache'
 import { setStorageScopeJid } from '../utils/storageScope'
 import { chatStore } from './chatStore'
+import { connectionStore } from './connectionStore'
 import { _resetForTesting, cancel } from './shared/throttledStorage'
 
 const ACCOUNT = 'alice@example.com'
@@ -31,10 +32,12 @@ beforeEach(() => {
   cache._resetDBForTesting()
   setStorageScopeJid(ACCOUNT)
   chatStore.getState().switchAccount(ACCOUNT)
+  connectionStore.getState().setWindowVisible(false)
   _resetForTesting()
 })
 
 afterEach(() => {
+  connectionStore.getState().setWindowVisible(true)
   _resetForTesting()
   setStorageScopeJid(null)
   chatStore.getState().switchAccount(null)

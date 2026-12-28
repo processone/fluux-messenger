@@ -2853,7 +2853,7 @@ export const chatStore = createStore<ChatState>()(
             { increment: !countedBefore, diagnosticKey: badgeMessageKey(incoming) },
           )
           let acceptedMessage = false
-          let firstIncomingPreview = false
+          let persistBackgroundFirstPreview = false
           let duplicate: StoredMessage | undefined
 
           set((state) => {
@@ -2927,9 +2927,10 @@ export const chatStore = createStore<ChatState>()(
             const meta = state.conversationMeta.get(msg.conversationId)
             if (conv && meta) {
               const isActive = isChatReadActive(state, msg.conversationId)
+              const { windowVisible } = connectionStore.getState()
               const read = chatReadTracker.arrivalCounts(arrivalNote, msg, {
                 isActive,
-                windowVisible: connectionStore.getState().windowVisible,
+                windowVisible,
               }, { increment: !countedBefore })
               if (!read) return state
               const { unreadCount } = read
@@ -2955,8 +2956,8 @@ export const chatStore = createStore<ChatState>()(
                 isPreviewableMessage(msg) && shouldReplaceLastMessage(previewSource(meta.lastMessage), msg, 'replace')
                   ? reconcileChatPreviewCandidate(meta.lastMessage, msg)
                   : meta.lastMessage
-              firstIncomingPreview = isLiveArrival && !msg.isOutgoing && !isNoLocalStore(msg)
-                && !meta.lastMessage && !!previewMessage
+              persistBackgroundFirstPreview = !windowVisible && isLiveArrival && !msg.isOutgoing
+                && !isNoLocalStore(msg) && !meta.lastMessage && !!previewMessage
 
               const draft = draftConversationMaps(state)
               draft.patchMeta(msg.conversationId, {
@@ -2977,7 +2978,7 @@ export const chatStore = createStore<ChatState>()(
           reviveArchivedConversation(msg.conversationId, [msg])
           // A background WebView can be killed before the trailing timer runs. Submit the snapshot
           // that makes this chat discoverable before starting its separate archive write.
-          if (firstIncomingPreview) flushKey(getScopedStorageKey(accountScope))
+          if (persistBackgroundFirstPreview) flushKey(getScopedStorageKey(accountScope))
           const metadataRevision = chatMetadataRevision
 
           const writeArrival = !committedIncoming && acceptedMessage && !isNoLocalStore(msg)
