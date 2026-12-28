@@ -807,7 +807,7 @@ erase deletes the account `last_user` names and the accounts the webview passes 
 (`knownLoginAccounts` in `loginMinimum.ts`: the login prefill, a login another account replaced,
 saved minimums, and per-account local and session data, each as stored and in canonical form, and
 each prefill a sign-in under another name replaced, exactly as typed, which `fluux:replaced-login:`
-keys keep until that account's local data is cleared). On such a store, a save that moves
+keys keep, on Windows alone, until that account's local data is cleared). On such a store, a save that moves
 `last_user` off another account first deletes that account's entry, under the spelling `last_user`
 held, so a switch leaves no entry that only the replaced pointer named. It keeps that entry when
 Credential Manager reaches it under the new name too (`SecretStore::same_item`: reading each name
@@ -879,7 +879,12 @@ writes it back on the answer. The desktop reload after logout keeps the mark and
 so a reloaded page without it reports its erases not done and saves no password until it records
 an erase of its own. A page that cannot add itself to the window's page list sends no save or erase
 record, since no later page could name it: its save fails, and its erase sends nothing and reports
-that it is not done. A save asked for after an erase waits,
+that it is not done; its next save or erase tries again. A full `sessionStorage` can refuse the
+writes this needs, as when the first page of a launch first adds itself at logout, so the sign-in
+form's desktop reload also carries an erase the app has not answered in the history entry's state
+(`keepEraseOutcomeAcrossReload`), without its accounts: the page the reload loads takes it out,
+reports the erase not done, saves no password until it records an erase of its own, and marks the
+window again where `sessionStorage` takes writes. A save asked for after an erase waits,
 within the keychain deadline, for the app to answer that it recorded that erase, since a record
 reaching the app after the save would erase it, and fails with `earlier-erase-pending:` when the
 app rejected the record or did not answer. `deleteCredentials` answers whether the latest erase the

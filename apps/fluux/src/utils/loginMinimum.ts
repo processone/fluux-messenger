@@ -83,9 +83,10 @@ export function clearLegacyLoginHistory(jid: string | null, allAccounts: boolean
 
 /**
  * Keep the exact name the login prefill held when a sign-in under another
- * name replaces it. Windows finds a saved sign-in only under the name it was
- * saved with, which the prefill alone held, so a later explicit erase names
- * it from here (knownLoginAccounts) until its account's local data is cleared.
+ * name replaces it, for Windows alone: it finds a saved sign-in only under
+ * the name it was saved with, which the prefill alone held, so a later
+ * explicit erase names it from here (knownLoginAccounts) until its account's
+ * local data is cleared. The other keychains list their items.
  */
 export function retainReplacedLogin(nextJid: string): void {
   const replaced = localStorage.getItem(LAST_LOGIN_JID)

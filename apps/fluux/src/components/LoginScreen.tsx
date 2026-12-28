@@ -18,7 +18,7 @@ import { onSignInAccepted } from '@/utils/signInAccepted'
 import { getResource } from '@/utils/xmppResource'
 import {
   hasSavedCredentials, getCredentials, saveCredentials, deleteCredentials, markCredentialErasePending, isEarlierErasePending,
-  type StoredCredentials,
+  keepEraseOutcomeAcrossReload, type StoredCredentials,
 } from '@/utils/keychain'
 import { savedPasswordKept } from '@/utils/savedPasswordNotice'
 import { platform } from '@/platform'
@@ -104,6 +104,8 @@ export function LoginScreen({ claimConnection }: LoginScreenProps) {
 
     // Clear the flag before reload to prevent infinite reload loop.
     sessionStorage.removeItem('__wry_was_online')
+    // The logout erase the form reports on below may have no answer yet.
+    keepEraseOutcomeAcrossReload()
     console.log('[Fluux] Reloading webview to restore native event delivery after disconnect')
     window.location.reload()
   }, [])
@@ -474,7 +476,8 @@ export function LoginScreen({ claimConnection }: LoginScreenProps) {
     const serverOptions = getConnectionServerOptions(loginJid, server)
     const actualServer = serverOptions.server
 
-    if (platform().nativeKeychain) retainReplacedLogin(loginJid)
+    // Only Windows Credential Manager finds a sign-in by its exact name alone.
+    if (platform().nativeKeychain && platform().os === 'windows') retainReplacedLogin(loginJid)
     if (nativeLogin) retainPreviousLoginMinimum(loginJid)
     // Save JID and server for next time
     // Store the resolved server (not the raw input) so FAST token auto-reconnect

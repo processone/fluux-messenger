@@ -4,7 +4,7 @@ import { LoginScreen } from './LoginScreen'
 import { markConnectActive } from '@/utils/reconnectIntent'
 import { markShuttingDown, resetShutdownStateForTests } from '@/utils/appShutdown'
 import { installStartupCleanup } from '@/utils/startupRecovery'
-import { getCredentials } from '@/utils/keychain'
+import { getCredentials, keepEraseOutcomeAcrossReload } from '@/utils/keychain'
 
 const native = vi.hoisted(() => ({ listen: vi.fn(), invoke: vi.fn(), remove: vi.fn() }))
 vi.mock('@tauri-apps/api/event', () => ({ listen: native.listen }))
@@ -46,6 +46,7 @@ vi.mock('@/utils/keychain', () => ({
   saveCredentials: vi.fn(),
   deleteCredentials: vi.fn(async () => true),
   markCredentialErasePending: vi.fn(),
+  keepEraseOutcomeAcrossReload: vi.fn(),
 }))
 vi.mock('@/config/wellKnownServers', () => ({
   getConnectionServerOptions: (jid: string, server: string) => ({
@@ -106,6 +107,22 @@ describe('LoginScreen — start-up effects during app shutdown', () => {
     await waitFor(() => expect(reloadSpy).toHaveBeenCalled())
     // The mocked reload does not unload this component. Await its remaining
     // credential work so it cannot leak into the next scenario's mocks.
+    await waitFor(() => expect(view.getByDisplayValue(savedCredentials.jid)).toBeInTheDocument())
+  })
+
+  // FLM-2207 review: the reload ends the page that knows whether the app
+  // recorded the logout's erase, so the form hands that outcome to the page
+  // the reload loads first (keychain.test.ts owns what it carries).
+  it('hands the logout erase outcome to the reloaded page before it reloads', async () => {
+    markConnectActive()
+    sessionStorage.setItem('__wry_was_online', '1')
+    vi.mocked(keepEraseOutcomeAcrossReload).mockClear()
+
+    const view = render(<LoginScreen />)
+
+    await waitFor(() => expect(reloadSpy).toHaveBeenCalled())
+    expect(keepEraseOutcomeAcrossReload).toHaveBeenCalledOnce()
+    expect(vi.mocked(keepEraseOutcomeAcrossReload).mock.invocationCallOrder[0]).toBeLessThan(reloadSpy.mock.invocationCallOrder[0])
     await waitFor(() => expect(view.getByDisplayValue(savedCredentials.jid)).toBeInTheDocument())
   })
 

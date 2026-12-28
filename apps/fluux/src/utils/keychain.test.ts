@@ -19,7 +19,7 @@ vi.mock('@tauri-apps/api/core', () => ({
 // Import after mocking
 import {
   hasSavedCredentials, saveCredentials, getCredentials, deleteCredentials, markCredentialErasePending,
-  isEarlierErasePending, resetKeychainLaunchStateForTesting,
+  isEarlierErasePending, keepEraseOutcomeAcrossReload, resetKeychainLaunchStateForTesting,
 } from './keychain'
 import { LAST_LOGIN_JID, retainPreviousLoginMinimum } from './loginMinimum'
 import { savedPasswordKept } from './savedPasswordNotice'
@@ -693,6 +693,8 @@ describe('keychain utilities', () => {
           done.push(await loaded.deleteCredentials({ purpose: 'logout' }))
           await loaded.saveCredentials('user@example.com', 'password', null)
           if (erase) expect((await loaded.markCredentialErasePending()).kept).toBe(true)
+          // As the sign-in form does before its reload on desktop.
+          loaded.keepEraseOutcomeAcrossReload()
         } finally { restoreLoaded() }
       }
 
@@ -733,6 +735,75 @@ describe('keychain utilities', () => {
       try {
         expect(await (await import('./keychain')).deleteCredentials({ purpose: 'logout' })).toBe(false)
       } finally { restoreLoaded() }
+    })
+
+    // FLM-2207 review: the first page of a launch, which restored a saved
+    // sign-in and saved nothing, first adds itself to its window's list at
+    // logout, which a full sessionStorage refuses, so no erase record goes.
+    // The sign-in form's reload carries that outcome: the page it loads, and
+    // one a later reload loads, report the erase not done and save no
+    // password until an erase of their own is recorded.
+    it('carries an unrecorded first-page logout erase through the sign-in form reload', async () => {
+      mockInvoke.mockImplementation((command: string) => Promise.resolve(command === 'save_credentials' ? true : undefined))
+      const warnings = vi.spyOn(console, 'warn').mockImplementation(() => {})
+      const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
+      const refusing = vi.spyOn(sessionStorage, 'setItem').mockImplementation(() => {
+        throw new DOMException('Storage full', 'QuotaExceededError')
+      })
+      try {
+        expect((await markCredentialErasePending()).kept).toBe(false)
+        keepEraseOutcomeAcrossReload()
+      } finally { refusing.mockRestore() }
+      expect(commands()).toEqual([])
+
+      const reload = async () => {
+        vi.resetModules()
+        const loadedPlatform = await import('@/platform')
+        return { restore: loadedPlatform.setPlatformForTesting({ shell: 'desktop', os: 'linux' }), keychain: await import('./keychain') }
+      }
+      try {
+        const formPage = await reload()
+        try {
+          expect(await formPage.keychain.deleteCredentials({ purpose: 'logout' })).toBe(false)
+        } finally { formPage.restore() }
+
+        const laterPage = await reload()
+        try {
+          expect(await laterPage.keychain.deleteCredentials({ purpose: 'logout' })).toBe(false)
+          const refused = await laterPage.keychain.saveCredentials('bob@example.org', 'bob-secret', null).then(() => null, (error: unknown) => error)
+          expect(laterPage.keychain.isEarlierErasePending(refused)).toBe(true)
+          expect(argsOf('save_credentials')).toEqual([])
+          expect((await laterPage.keychain.markCredentialErasePending()).kept).toBe(true)
+          expect(await laterPage.keychain.deleteCredentials()).toBe(true)
+          await laterPage.keychain.saveCredentials('bob@example.org', 'bob-secret', null)
+        } finally { laterPage.restore() }
+        expect(argsOf('save_credentials')).toHaveLength(1)
+      } finally { warnings.mockRestore(); errors.mockRestore() }
+    })
+
+    // FLM-2207 review: a page that sessionStorage once refused to add to its
+    // window's list tries again at its next request, so once writes work
+    // again, an explicit logout or unticked sign-in on the same page records
+    // its erase and runs it, without a reload or a restart.
+    it('records an erase on the same page once sessionStorage takes writes again', async () => {
+      mockInvoke.mockImplementation((command: string) => Promise.resolve(command === 'save_credentials' ? true : undefined))
+      const warnings = vi.spyOn(console, 'warn').mockImplementation(() => {})
+      const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
+      const refusing = vi.spyOn(sessionStorage, 'setItem').mockImplementation(() => {
+        throw new DOMException('Storage full', 'QuotaExceededError')
+      })
+      try {
+        expect(await deleteCredentials({ purpose: 'logout' })).toBe(true)
+        expect((await markCredentialErasePending()).kept).toBe(false)
+        expect(await deleteCredentials()).toBe(false)
+      } finally { refusing.mockRestore() }
+      try {
+        expect((await markCredentialErasePending()).kept).toBe(true)
+        expect(await deleteCredentials()).toBe(true)
+        await saveCredentials('bob@example.org', 'bob-secret', null)
+
+        expect(commands()).toEqual(['delete_credentials', 'delete_credentials', 'record_credential_erase', 'delete_credentials', 'save_credentials'])
+      } finally { warnings.mockRestore(); errors.mockRestore() }
     })
 
     // FLM-2207 review: a sessionStorage that refuses writes after the page

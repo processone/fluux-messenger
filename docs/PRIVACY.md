@@ -158,7 +158,7 @@ because it refused it or did not answer in time, or because the window could
 not keep track of it, is not asked for again on a later read, save or reload:
 a saved password can remain until you log out again or sign in with Remember
 me unticked, and a window that cannot keep track of its erases saves no
-password. On macOS, if you refuse the system's request to remove a password an
+password until it can. On macOS, if you refuse the system's request to remove a password an
 earlier version saved, Fluux asks again only after it restarts or when you
 clear local data. When Fluux could not make sure a saved password was removed,
 the sign-in form, or the chat view after you sign in with Remember me unticked,

@@ -9,6 +9,7 @@ import { markLoggedOut } from '@/utils/reconnectIntent'
 import { LAUNCH_LINK_WAIT_MS } from '@/utils/deepLinkRouter'
 import { LAST_LOGIN_JID } from '@/utils/loginMinimum'
 import { savedPasswordKept } from '@/utils/savedPasswordNotice'
+import { storageKeys } from '@/utils/nativeLocalStorage'
 
 const mockConnect = vi.fn()
 const reviewNative = vi.hoisted(() => ({
@@ -846,6 +847,23 @@ describe('LoginScreen Remember me opt-out with a saved sign-in the form did not 
 
         expect(mockNativeRecord).toHaveBeenCalledOnce()
         expect(mockNativeRecord.mock.calls[0][0].accounts).toContain('alex@bücher.example')
+    })
+
+    // FLM-2207 review: only Windows needs a replaced prefill's exact name,
+    // so a switch on a host whose keychain lists its items keeps none.
+    it.each([
+        ['desktop', 'macos'],
+        ['desktop', 'linux'],
+        ['mobile', 'ios'],
+    ] as const)('keeps no replaced prefill name on %s/%s', async (shell, os) => {
+        setTestPlatform(shell, os)
+        localStorage.setItem('xmpp-last-jid', 'alex@bücher.example')
+        const { container } = render(<LoginScreen />)
+
+        await signIn(container, 'carol@example.com', true)
+
+        expect(localStorage.getItem('xmpp-last-jid')).toBe('carol@example.com')
+        expect(storageKeys(localStorage).filter(key => key.startsWith('fluux:replaced-login:'))).toEqual([])
     })
 
     // FLM-2207 review: when the app refuses the record of an unticked
