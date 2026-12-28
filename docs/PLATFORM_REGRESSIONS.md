@@ -162,11 +162,13 @@ and [iOS](IOS_DEVELOPMENT.md) host guides.
 
 For macOS Quit, sign in through the native proxy on a server with Stream Management
 resumption enabled. In separate runs, use **Quit Fluux Messenger** in the app menu,
-**Command-Q**, **Quit** from the Dock icon, and a scripted quit Apple Event. For each,
-the process must exit, the server must end the stream without retaining a resumable
-session, and a subscribed contact must receive unavailable presence for that resource
-within five seconds. Closing the window is not Quit: the app should stay connected
-and reopen from its Dock icon.
+**Command-Q**, **Quit** from the Dock icon, and a scripted quit Apple Event. For the
+Dock Quit run, close the app window first and verify it is hidden while the contact
+still sees the same resource online. For each Quit action, the process must exit, the
+server must end the stream without retaining a resumable session, and a subscribed
+contact must receive unavailable presence for that resource within five seconds.
+Closing the window is not Quit: the app should stay connected and reopen from its
+Dock icon.
 
 In a disposable macOS guest, repeat with system logout, restart and shutdown, with the
 server and contact outside the guest. Also verify the guest reaches the login screen,
