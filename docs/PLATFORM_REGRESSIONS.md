@@ -161,11 +161,19 @@ and [iOS](IOS_DEVELOPMENT.md) host guides.
 | `secrets` | Remember/reopen a test session, switch to a second remembered account, log out, confirm both accounts' remembered passwords and the last-user pointer are removed while other secrets, such as an OpenPGP passphrase, stay; exercise passphrase unlock where used and keychain denial/retry where available; rotation only where supported. Never capture secret contents in artifacts. |
 
 For macOS Quit, sign in through the native proxy on a server with Stream Management
-resumption enabled. Check **Quit Fluux Messenger** in the app menu and **Command-Q**
-in separate app runs. For each, the process must exit, the server must end the
-stream without retaining a resumable session, and a subscribed contact must receive
-unavailable presence within five seconds. Closing the window is not Quit: the app
-should stay connected and reopen from its Dock icon.
+resumption enabled. In separate runs, use **Quit Fluux Messenger** in the app menu,
+**Command-Q**, **Quit** from the Dock icon, and a scripted quit Apple Event. For each,
+the process must exit, the server must end the stream without retaining a resumable
+session, and a subscribed contact must receive unavailable presence for that resource
+within five seconds. Closing the window is not Quit: the app should stay connected
+and reopen from its Dock icon.
+
+In a disposable macOS guest, repeat with system logout, restart and shutdown, with the
+server and contact outside the guest. Also verify the guest reaches the login screen,
+reboots, or powers off, respectively. Withhold the renderer's shutdown acknowledgment
+in a separate native Quit run to verify that AppKit can proceed at the original two-second
+deadline. A second Quit while cleanup is pending must neither start a new wait nor cut
+short the first one.
 
 For the macOS unread widget, also qualify gallery registration, signed shared-container reads,
 row links, closed-window updates, stale snapshots, sign-out, and app replacement, as listed in
