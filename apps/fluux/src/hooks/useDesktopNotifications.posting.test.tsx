@@ -80,7 +80,7 @@ vi.mock('@fluux/sdk', async (importOriginal) => {
   return {
     ...actual,
     rosterStore: { getState: () => ({ getContact: () => undefined }) },
-    connectionStore: { getState: () => ({ jid: mockJid, windowVisible: mockWindowVisible }) },
+    connectionStore: { getState: () => ({ jid: mockJid, status: mockConnectionStatus, windowVisible: mockWindowVisible }) },
     roomStore: {
       ...actual.roomStore,
       getState: () => ({ ...actual.roomStore.getState(), getRoom: (jid: string) => (jid === 'team@conf.example.com' ? {} : undefined) }),
@@ -766,6 +766,7 @@ describe('useDesktopNotifications posting + guard', () => {
     mockJid = 'debug@cold.fluux.test'
     mockConnectionStatus = 'connecting'
     const { rerender } = renderHook(() => useDesktopNotifications())
+    await act(async () => { await onAction.mock.results[0].value })
     expect(invoke).not.toHaveBeenCalledWith(command)
     expect(navigateToConversation).not.toHaveBeenCalled()
 
@@ -814,6 +815,30 @@ describe('useDesktopNotifications posting + guard', () => {
     expect(listen).not.toHaveBeenCalled()
     expect(invoke).not.toHaveBeenCalledWith('set_notification_listener_ready', expect.anything())
     expect(invoke).not.toHaveBeenCalledWith('take_pending_notification_target')
+  })
+
+  // FLM-2182 preserves FLM-2165's warm routing when foregrounding triggers a reconnect.
+  it('routes a warm Android tap while the account is reconnecting', async () => {
+    restorePlatform()
+    restorePlatform = setPlatformForTesting({ shell: 'mobile', os: 'android' })
+    const command = 'plugin:notification|take_pending_tap'
+    mockConnectionStatus = 'online'
+    const { rerender } = renderHook(() => useDesktopNotifications())
+    await waitFor(() => expect(invoke).toHaveBeenCalledWith(command))
+
+    mockConnectionStatus = 'reconnecting'
+    rerender()
+    const target = {
+      navType: 'conversation', navTarget: 'peer@cold.fluux.test',
+      accountId: 'me@example.com', messageId: 'meeting-notes',
+    }
+    invoke.mockResolvedValueOnce(target)
+    onAction.mock.calls[0][0]({
+      actionId: 'tap', inputValue: null,
+      notification: { id: 1, groupSummary: false, data: {}, attachments: [], extra: target },
+    })
+    await waitFor(() => expect(navigateToConversation).toHaveBeenCalledExactlyOnceWith('peer@cold.fluux.test', 'meeting-notes'))
+    expect(onAction).toHaveBeenCalledTimes(1)
   })
 
   // FLM-2165: a listener from a layout that has closed cannot route Android taps.

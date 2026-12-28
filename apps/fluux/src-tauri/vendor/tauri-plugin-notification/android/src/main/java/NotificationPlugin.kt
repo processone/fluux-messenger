@@ -121,18 +121,16 @@ class NotificationPlugin(private val activity: Activity): Plugin(activity) {
 
   override fun onNewIntent(intent: Intent) {
     super.onNewIntent(intent)
-    onIntent(intent)
+    // Until load initializes the manager, MainActivity keeps the intent for load to read.
+    if (::manager.isInitialized) onIntent(intent)
   }
 
-  fun onIntent(intent: Intent) {
+  private fun onIntent(intent: Intent) {
     if (Intent.ACTION_MAIN != intent.action) {
       return
     }
     val dataJson = manager.handleNotificationActionPerformed(intent, notificationStorage)
     if (dataJson != null) {
-      // A replacement WebView can read the Activity's launch intent again.
-      intent.removeExtra(NOTIFICATION_INTENT_KEY)
-      intent.removeExtra(NOTIFICATION_OBJ_INTENT_KEY)
       // The WebView may not be listening yet. Keep only the latest target, not the message body.
       pendingTap.set(dataJson.getJSObject("notification")?.getJSObject("extra"))
       trigger("actionPerformed", dataJson)

@@ -75,7 +75,7 @@ export function useDesktopNotifications(): void {
   const windowsReadVersionsRef = useRef(new Map<string, number>())
   const windowsPosts = useRef(new Map<string, { key: string; row: MessageRowRef; from: string; receipt: string | undefined }>())
   const { status } = useConnectionStatus()
-  const androidTapAccount = status === 'online' && platform().os === 'android' ? currentAccountId() : null
+  const drainAndroidLaunchTap = useRef<(() => void) | null>(null)
   const prevStatusRef = useRef(status)
   const windowTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const coalescerRef = useRef(
@@ -182,26 +182,35 @@ export function useDesktopNotifications(): void {
             console.warn('[Notifications] Failed to initialize native click routing:', error)
           })
       })
-    } else if (androidTapAccount) {
+    } else if (platform().os === 'android') {
       let drain = Promise.resolve()
-      const takeTap = () => {
+      const takeTap = (launch: boolean) => {
+        const account = currentAccountId()
+        const generation = accountGenerationRef.current
+        const stillCurrent = () => !cancelled && account !== null && currentAccountId() === account
+          && accountGenerationRef.current === generation
         // Serialize reads so a later tap cannot be routed before an earlier reply.
         drain = drain.then(async () => {
-          if (cancelled || currentAccountId() !== androidTapAccount) return
+          if (!stillCurrent() || (launch && connectionStore.getState().status !== 'online')) return
           const target = await invoke<unknown>('plugin:notification|take_pending_tap')
-          if (!cancelled && currentAccountId() === androidTapAccount && target) route(target)
+          if (stillCurrent() && target) route(target)
         }).catch((error) => console.warn('[Notifications] Failed to read Android notification tap:', error))
       }
-      // A tap during listener registration can only be seen by the initial drain.
-      void onAction(takeTap).then((listener) => {
+      const enableLaunchDrain = () => {
+        if (cancelled) return
+        drainAndroidLaunchTap.current = () => takeTap(true)
+        drainAndroidLaunchTap.current()
+      }
+      // Register first so a tap during setup is either signalled or picked up by the launch drain.
+      void onAction(() => takeTap(false)).then((listener) => {
         if (cancelled) void listener.unregister()
         else {
           unlisten = () => { void listener.unregister() }
-          takeTap()
+          enableLaunchDrain()
         }
       }).catch((error) => {
         console.warn('[Notifications] Android action listener unavailable:', error)
-        takeTap()
+        enableLaunchDrain()
       })
     }
 
@@ -246,11 +255,16 @@ export function useDesktopNotifications(): void {
 
     return () => {
       cancelled = true
+      drainAndroidLaunchTap.current = null
       if (desktop) void invoke('set_notification_listener_ready', { ready: false }).catch(() => {})
       unlisten?.()
       unlistenPushTap?.()
     }
-  }, [androidTapAccount])
+  }, [])
+
+  useEffect(() => {
+    if (status === 'online') drainAndroidLaunchTap.current?.()
+  }, [status])
 
   const windowsForeground = usesWindowsForeground()
   const readVersionKey = (kind: WindowsMessageToastKind, target: string) => `${kind}:${getBareJid(target)}`

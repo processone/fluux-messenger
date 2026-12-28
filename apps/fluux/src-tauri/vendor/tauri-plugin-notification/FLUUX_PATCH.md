@@ -52,15 +52,20 @@ immediate notifications through `notify`, which reaches `show`. Setting
 receivers read back with a plain `ObjectMapper`, catching only
 `JSONException`.
 
-`load` reads the launch intent before the WebView can listen, and Tauri does
-not replay `actionPerformed`. The Android plugin now retains just the latest
-tap's `extra` in memory, whether it came from the launch intent or a new
-intent. Fluux listens for `actionPerformed` after sign-in and reads the pending
-target both on listener registration and on that event. `take_pending_tap`
-reads and clears the target atomically, so the two reads cannot route the same
-tap. The command is allowed only by the Android capability. The original
-event payload, notification removal and scheduled-notification behavior are
-unchanged.
+Tauri does not replay `actionPerformed` when the WebView starts listening.
+In a stopped Android task, `MainActivity` can receive `onNewIntent` before
+Tauri has loaded the notification plugin. Android preparation makes the
+activity save that intent so `load` reads the fresh tap. On recreation,
+`MainActivity` strips notification extras from the old launch intent before
+Tauri sees it, so restoring the task cannot replay its original tap.
+
+The plugin retains only the latest tap's `extra` in memory. Fluux subscribes
+for the life of the chat layout and reads on `actionPerformed` even while an
+account is reconnecting. It also checks for a retained launch target after
+sign-in. `take_pending_tap` reads and clears the target atomically, so the two
+reads cannot route the same tap. The command is allowed only by the Android
+capability. The original event payload, notification removal and
+scheduled-notification behavior are unchanged.
 
 To compare this copy with the release, download
 `https://static.crates.io/crates/tauri-plugin-notification/tauri-plugin-notification-2.8.1.crate`,

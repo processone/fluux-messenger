@@ -185,7 +185,9 @@ For the ordinary debug and release-configuration APKs, check that opening a
 posted one-to-one message notification after Android stops the process starts
 Fluux and opens that chat after sign-in. Use `am kill`, not force-stop, and
 verify the original process is gone and the notification remains in the shade.
-A warm tap still opens the chat; an ordinary launch does not replay the tap.
+On debug, also tap after removing the task from Recents, then stop Fluux and
+reopen that task from the launcher. A warm tap still opens the chat; an
+ordinary launch does not replay the tap that started the task.
 See the [Android steps](ANDROID_DEVELOPMENT.md#proxy-generated-configuration-and-limitations).
 
 ### Android push release scenarios

@@ -329,9 +329,13 @@ its process is stopped. For the cold-start check, sign in with a disposable
 remembered account, send a direct message while Fluux is in the background,
 then run `adb shell am kill PACKAGE` for the APK under test. Confirm `adb shell
 pidof PACKAGE` returns no process and tap the surviving message in the shade.
-Fluux must sign in and open the sender's conversation. Verify a warm tap opens
-it too, and an ordinary launch does not reopen the previous target. Use `am kill`,
-not `am force-stop`, which removes the notification you need to tap.
+Fluux must sign in and open the sender's conversation. In debug, also remove
+Fluux from Recents before tapping a surviving alert, so the tap creates the
+activity instead of reusing its task. Background and stop that new process,
+leave its task in Recents, then open Fluux from the launcher. It should open
+the conversation list without replaying the tap that created the task.
+Verify a warm tap still opens the sender's conversation. Use `am kill`, not
+`am force-stop`, which removes the notification you need to tap.
 
 Android preparation preserves Tauri's generated `MainActivity` configuration
 flags and adds `fontScale` and `assetsPaths` so font size and navigation mode
