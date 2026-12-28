@@ -2,6 +2,7 @@ import { test, expect, type Page } from '@playwright/test'
 import type { chatStore, roomStore } from '@fluux/sdk/stores'
 import type { Message, RoomMessage } from '@fluux/sdk'
 import { bootDemo } from './harness/demoBoot'
+import { expectIndexedDocument } from './harness/searchIndex'
 import { withPinWindow } from './harness/pinWindow'
 import { syncEngineGeometry } from './harness/compositorSync'
 import { publishWheelListener } from './harness/wheelInput'
@@ -4237,14 +4238,6 @@ test.describe('Insertion drift while scrolled up', () => {
   })
 })
 
-/**
- * Budget for a search test's precondition that its target is indexed. Index writes run one at a
- * time per account, so the target waits behind the demo's seeded history (seeded through the arrival
- * path, one index write per message). That can take tens of seconds on a loaded WebKit runner; the
- * 5 s poll default failed the cached search precondition there (FLM-214 R1).
- */
-const SEARCH_INDEX_WAIT_MS = 90_000
-
 test('cached search navigation preserves confirmed rows and opaque literal IDs', async ({ page }) => {
   await loadDemo(page)
   await navigateToStressRoom(page)
@@ -4271,26 +4264,11 @@ test('cached search navigation preserves confirmed rows and opaque literal IDs',
   await expect(page.getByText(fixture.target.body, { exact: true })).toHaveCount(0)
   // Cache writes and search indexing finish independently. This scenario starts
   // with an indexed, evicted target before exercising navigation from its result.
-  // The target's index write waits behind the seeded history's.
-  await expect.poll(() => page.evaluate(target => new Promise<boolean>((resolve, reject) => {
-    const request = indexedDB.open('fluux-search-index')
-    request.onerror = () => reject(request.error)
-    request.onsuccess = () => {
-      const db = request.result
-      const tx = db.transaction('search-docs', 'readonly')
-      const documents = tx.objectStore('search-docs').getAll()
-      tx.oncomplete = () => {
-        db.close()
-        resolve(documents.result.some(document => document.conversationId === target.roomJid
-          && document.messageId === target.id && document.occupantId === target.occupantId
-          && document.stanzaId === target.stanzaId && document.body === target.body))
-      }
-      tx.onabort = () => { db.close(); reject(tx.error) }
-    }
-  }), fixture.target), {
-    message: 'precondition: the confirmed target must be indexed before searching',
-    timeout: SEARCH_INDEX_WAIT_MS,
-  }).toBe(true)
+  // It matches the confirmed target's whole identity: an earlier row shares its message ID.
+  await expectIndexedDocument(page, {
+    conversationId: fixture.target.roomJid, messageId: fixture.target.id,
+    occupantId: fixture.target.occupantId, stanzaId: fixture.target.stanzaId, body: fixture.target.body,
+  })
   await page.evaluate(() => { window.location.hash = '#/search' })
   await page.getByPlaceholder('Search messages…').fill('Navigationcached')
   const result = page.locator('[title="Go to message"]')
@@ -4320,27 +4298,8 @@ test.describe('search navigation beyond the resident bound', () => {
   const STRESS_CONTACT_JID = 'stress-contact@fluux.chat'
 
   async function goToSearchResult(page: Page, messageId: string, query: string, conversationName: string) {
-    // Cache writes and search indexing finish independently of the demo seeding, and indexing
-    // the seeded history can take tens of seconds on a loaded WebKit runner.
-    await expect.poll(() => page.evaluate(id => new Promise<boolean>((resolve, reject) => {
-      const request = indexedDB.open('fluux-search-index')
-      request.onerror = () => reject(request.error)
-      request.onsuccess = () => {
-        const db = request.result
-        if (!db.objectStoreNames.contains('search-docs')) {
-          db.close()
-          resolve(false)
-          return
-        }
-        const tx = db.transaction('search-docs', 'readonly')
-        const documents = tx.objectStore('search-docs').getAll()
-        tx.oncomplete = () => {
-          db.close()
-          resolve(documents.result.some(document => document.messageId === id))
-        }
-        tx.onabort = () => { db.close(); reject(tx.error) }
-      }
-    }), messageId), { message: 'precondition: the deep target must be indexed', timeout: SEARCH_INDEX_WAIT_MS }).toBe(true)
+    // Cache writes and search indexing finish independently of the demo seeding.
+    await expectIndexedDocument(page, { messageId })
     await page.evaluate(() => { window.location.hash = '#/search' })
     await page.getByPlaceholder('Search messages…').fill(query)
     const result = page.locator('[data-search-result-id]').filter({ hasText: conversationName })

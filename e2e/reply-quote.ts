@@ -2,6 +2,7 @@ import { test, expect, type Page } from '@playwright/test'
 import type { DemoClient } from '@fluux/sdk/demo'
 import type { useSettingsStore } from '../apps/fluux/src/stores/settingsStore'
 import { bootDemo } from './harness/demoBoot'
+import { expectIndexedDocument } from './harness/searchIndex'
 
 const teamRoom = 'team@conference.fluux.chat'
 const replyId = 'morning-shift-reply'
@@ -30,26 +31,7 @@ async function deliverReplyToUnavailableOccupant(page: Page, nick: string) {
 test('room search preserves the full nickname when the quoted original is unavailable', async ({ page }) => {
   const quote = await deliverReplyToUnavailableOccupant(page, 'Alice/Work')
   // The local search observes a committed index, not the live room store.
-  await expect.poll(() => page.evaluate(async ({ roomJid, id }) => {
-    const name = 'fluux-search-index'
-    if (!(await indexedDB.databases()).some(db => db.name === name)) return false
-    return new Promise<boolean>((resolve, reject) => {
-      const open = indexedDB.open(name)
-      open.onerror = () => reject(open.error)
-      open.onsuccess = () => {
-        const db = open.result
-        if (!db.objectStoreNames.contains('search-docs')) {
-          db.close()
-          resolve(false)
-          return
-        }
-        const tx = db.transaction('search-docs', 'readonly')
-        const docs = tx.objectStore('search-docs').index('conversationId').getAll(roomJid)
-        tx.oncomplete = () => { db.close(); resolve(docs.result.some(doc => doc.messageId === id)) }
-        tx.onabort = () => { db.close(); reject(tx.error) }
-      }
-    })
-  }, { roomJid: teamRoom, id: replyId }), { timeout: 30_000 }).toBe(true)
+  await expectIndexedDocument(page, { conversationId: teamRoom, messageId: replyId }, { timeout: 30_000 })
   await page.locator('[data-nav="search"]').click()
   await page.getByPlaceholder('Search messages…', { exact: true }).fill('covers the morning')
   await page.locator('[data-search-result-id]').filter({ hasText: replyBody }).click({ timeout: 15_000 })
