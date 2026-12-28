@@ -14,6 +14,11 @@ import xml.etree.ElementTree as ET
 HERE = Path(__file__).resolve().parent
 AVD = "fluux_interop"
 PACKAGE = "eu.siacs.conversations"
+DESKTOP_ROTATION = (
+    "mixed-mam-save-failure", "mixed-mam-resume", "mixed-mam-reconnect", "mixed-mam-disjoint-live",
+    "mixed-mam-disjoint", "mixed-mam-inside", "mixed-mam-auto", "mixed-mam-pages", "mixed-mam-overlap",
+    "mixed-mam-live", "mixed-mam", "desktop-rotation", "desktop-rotation-mam",
+)
 # F-Droid 2.21.5+free, version code 4218804
 APK_SHA256 = "a50e5c89c66311079ff2ea6ced51bebf3c6e0dc29f45d52e5c14e69ae31a213a"
 
@@ -203,7 +208,7 @@ def chat_screen():
     tree = screen()
     # A busy emulator can return to the launcher during recovery. Reopen
     # the existing conversation without repeating a send.
-    recovery = os.environ.get("OMEMO_ANDROID") in ("mixed-mam-resume", "mixed-mam-reconnect", "mixed-mam-disjoint-live", "mixed-mam-disjoint", "mixed-mam-inside", "mixed-mam-auto", "mixed-mam-pages", "mixed-mam-overlap", "mixed-mam-live", "mixed-mam", "desktop-rotation-mam", "desktop-rotation", "desktop-mam", "desktop-retry", "desktop-crash", "receipt-restart")
+    recovery = os.environ.get("OMEMO_ANDROID") in (*DESKTOP_ROTATION, "desktop-mam", "desktop-retry", "desktop-crash", "receipt-restart")
     if recovery and find(tree, "com.google.android.apps.nexuslauncher:id/launcher") is not None:
         check_device()
         adb("shell", "am", "start", "-W", "-n", PACKAGE + "/.ui.ConversationActivity")
@@ -356,7 +361,8 @@ image.sysdir.1=system-images/android-34/google_apis/arm64-v8a/
 tag.id=google_apis
 disk.dataPartition.size=3G
 """
-    if scenario in ("mixed-mam-resume", "mixed-mam-reconnect", "mixed-mam-disjoint-live", "mixed-mam-disjoint", "mixed-mam-inside", "mixed-mam-auto", "mixed-mam-pages", "mixed-mam-overlap", "mixed-mam-live", "mixed-mam", "desktop-rotation", "desktop-rotation-mam"):
+    compact = scenario in DESKTOP_ROTATION or scenario == "burst-keys"
+    if compact:
         # Preserve the logical viewport with fewer pixels for software rendering.
         config = config.replace("width=720", "width=540").replace("height=1280", "height=960").replace("density=280", "density=210")
     (avd / "config.ini").write_text(config)
@@ -370,7 +376,7 @@ disk.dataPartition.size=3G
             sdk / "emulator/emulator", "-avd", AVD, "-port", "5580", "-no-window",
             "-no-snapshot", "-no-audio", "-no-boot-anim", "-gpu", "swiftshader_indirect",
         ], env=dict(os.environ, ANDROID_AVD_HOME=str(root)), stdout=subprocess.DEVNULL)
-        boot_limit = 600 if scenario in ("mixed-mam-resume", "mixed-mam-reconnect", "mixed-mam-disjoint-live", "mixed-mam-disjoint", "mixed-mam-inside", "mixed-mam-auto", "mixed-mam-pages", "mixed-mam-overlap", "mixed-mam-live", "mixed-mam", "desktop-rotation", "desktop-rotation-mam") else 240
+        boot_limit = 600 if compact else 240
         deadline = time.monotonic() + boot_limit
         while time.monotonic() < deadline:
             if server.poll() is not None or emulator.poll() is not None:
@@ -385,7 +391,7 @@ disk.dataPartition.size=3G
         else:
             raise TimeoutError("Android or ejabberd boot timed out")
         check_device()
-        if scenario in ("mixed-mam-resume", "mixed-mam-reconnect", "mixed-mam-disjoint-live", "mixed-mam-disjoint", "mixed-mam-inside", "mixed-mam-auto", "mixed-mam-pages", "mixed-mam-overlap", "mixed-mam-live", "mixed-mam", "desktop-rotation-mam", "desktop-rotation", "legacy-rotation", "persistence", "withdrawal", "notifications", "reconnect", "partial-sync", "keychain-unlock", "concurrent", "burst-loss", "burst-expiry", "burst-mam", "dual-recovery", "owner-crash", "owner-reconnect", "competing-takeover", "cascading-crash", "cascading-reconnect", "server-restart", "server-crash", "receipt-restart", "desktop-mam", "desktop-retry", "desktop-crash"):
+        if scenario in (*DESKTOP_ROTATION, "legacy-rotation", "persistence", "withdrawal", "notifications", "reconnect", "partial-sync", "keychain-unlock", "concurrent", "burst-loss", "burst-expiry", "burst-mam", "burst-keys", "dual-recovery", "owner-crash", "owner-reconnect", "competing-takeover", "cascading-crash", "cascading-reconnect", "server-restart", "server-crash", "receipt-restart", "desktop-mam", "desktop-retry", "desktop-crash"):
             adb("shell", "settings", "put", "system", "screen_off_timeout", "900000")
         for setting in ("window_animation_scale", "transition_animation_scale", "animator_duration_scale"):
             adb("shell", "settings", "put", "global", setting, "0")
@@ -432,6 +438,7 @@ if __name__ == "__main__":
     live.add_argument("apk", type=Path)
     live.add_argument("bottles", type=Path)
     scenarios = live.add_mutually_exclusive_group()
+    scenarios.add_argument("--mixed-mam-save-failure", dest="scenario", action="store_const", const="mixed-mam-save-failure")
     scenarios.add_argument("--mixed-mam-resume", dest="scenario", action="store_const", const="mixed-mam-resume")
     scenarios.add_argument("--mixed-mam-reconnect", dest="scenario", action="store_const", const="mixed-mam-reconnect")
     scenarios.add_argument("--mixed-mam-disjoint-live", dest="scenario", action="store_const", const="mixed-mam-disjoint-live")
@@ -458,6 +465,7 @@ if __name__ == "__main__":
     scenarios.add_argument("--server-crash", dest="scenario", action="store_const", const="server-crash")
     scenarios.add_argument("--receipt-restart", dest="scenario", action="store_const", const="receipt-restart")
     scenarios.add_argument("--dual-recovery", dest="scenario", action="store_const", const="dual-recovery")
+    scenarios.add_argument("--burst-keys", dest="scenario", action="store_const", const="burst-keys")
     scenarios.add_argument("--burst-mam", dest="scenario", action="store_const", const="burst-mam")
     scenarios.add_argument("--burst-expiry", dest="scenario", action="store_const", const="burst-expiry")
     scenarios.add_argument("--burst-loss", dest="scenario", action="store_const", const="burst-loss")

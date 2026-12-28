@@ -779,7 +779,8 @@ const competingTakeover = cascadingCrash || scenario === 'competing-takeover'
 const ownerReconnect = scenario === 'owner-reconnect'
 const ownerLoss = serverRestart || competingTakeover || ownerReconnect || scenario === 'owner-crash'
 const dualRecovery = ownerLoss || process.env.OMEMO_ANDROID === 'dual-recovery'
-const reconcileBurst = dualRecovery || process.env.OMEMO_ANDROID === 'burst-mam'
+const recoveryKeys = scenario === 'burst-keys'
+const reconcileBurst = recoveryKeys || dualRecovery || process.env.OMEMO_ANDROID === 'burst-mam'
 const expiredBurst = reconcileBurst || process.env.OMEMO_ANDROID === 'burst-expiry'
 it.runIf(ws && (expiredBurst || process.env.OMEMO_ANDROID === 'burst-loss'))(receiptRestart
   ? 'restores both installations and resolves the missing archive row after ejabberd dies'
@@ -799,6 +800,7 @@ it.runIf(ws && (expiredBurst || process.env.OMEMO_ANDROID === 'burst-loss'))(rec
   ? 'reclaims an interrupted recovery after the owner crashes and its stream expires'
   : dualRecovery
   ? 'serializes overlapping recovery from two independent Fluux devices'
+  : recoveryKeys ? 'keeps encrypted retries pending across a changed, refused or missing Conversations key'
   : reconcileBurst ? 'reconciles an expired encrypted burst through MAM and retries only missing sends'
   : expiredBurst ? 'reports unconfirmed encrypted sends when the interrupted stream expires'
   : 'resumes an encrypted burst after losing acknowledgements and later writes', async () => {
@@ -806,9 +808,10 @@ it.runIf(ws && (expiredBurst || process.env.OMEMO_ANDROID === 'burst-loss'))(rec
   if (!stateRoot) throw new Error('Missing disposable installation directory')
   const fixture = liveMessagingFixture(ws!)
   try {
-    let sender = await fixture.connect('sender', 'desktop', ['omemo2', 'legacy'], {
-      stateRoot, manualArchive: true, rotationClock: Date.now(),
+    const openSender = () => fixture.connect('sender', 'desktop', ['omemo2', 'legacy'], {
+      stateRoot, manualArchive: true, rotationClock: Date.now(), opportunistic: recoveryKeys,
     })
+    let sender = await openSender()
     const contact = sdkContact ? await fixture.connect('legacy', 'phone', ['omemo2', 'legacy']) : undefined
     if (contact) {
       const body = 'Ready' + randomUUID()
@@ -831,7 +834,7 @@ it.runIf(ws && (expiredBurst || process.env.OMEMO_ANDROID === 'burst-loss'))(rec
     const start = androidOwnerLoss ? 0 : (await onlineIds()).length
     const observed = async () => (await onlineIds()).slice(start)
     const cutAfter = 3
-    const pending = sender.burst({ to, bodies, cutAfter, persist: receiptRestart })
+    const pending = sender.burst({ to, bodies, cutAfter, persist: receiptRestart || recoveryKeys })
     const [sent] = await Promise.all([pending, (async () => {
       if (androidOwnerLoss) await drive('check-burst', prefix, String(cutAfter))
       else await expect.poll(observed, { timeout: 10_000 }).toHaveLength(cutAfter)
@@ -865,6 +868,16 @@ it.runIf(ws && (expiredBurst || process.env.OMEMO_ANDROID === 'burst-loss'))(rec
       const messages = status.unconfirmed.map((id, i) => ({ id, body: bodies[i] }))
       const prefixIds = sent.ids.slice(0, cutAfter)
       const missing = sent.ids.slice(cutAfter)
+      if (recoveryKeys) {
+        await drive('check-burst', prefix, String(cutAfter))
+        await drive('stop')
+        const device = Number(recipient.deviceId)
+        const replacement = await fixture.connect('legacy', 'replacement', ['legacy'], {
+          stateRoot, reuseDeviceId: device, manualArchive: true,
+        })
+        await checkRecoveryKeys(sender, openSender, replacement, device, recipient.fingerprint, messages, cutAfter, observed)
+        return
+      }
       // A retry can trigger a separate archive confirmation for its local
       // row. Every read must show a contiguous prefix. Delivery is measured
       // independently by the online log, never by counting MAM replays.
@@ -1224,6 +1237,97 @@ it.runIf(ws && (reconnect || process.env.OMEMO_ANDROID === 'devices'))(concurren
 
 // Read the initial phone's public identity before opening the desktop. The
 // replacement fingerprint comes directly from the independent installation.
+async function checkRecoveryKeys(
+  sender: LivePeer, openSender: () => Promise<LivePeer>, replacement: LivePeer,
+  device: number, originalFingerprint: string, messages: { id: string; body: string }[],
+  cutAfter: number, observed: () => Promise<string[]>,
+) {
+  const ids = messages.map(message => message.id)
+  const prefixIds = ids.slice(0, cutAfter)
+  const missing = ids.slice(cutAfter)
+  expect(replacement.device).toBe(device)
+  expect(replacement.fingerprint === originalFingerprint).toBe(false)
+  const restart = async () => {
+    const previous = sender
+    await previous.logout()
+    sender = await openSender()
+    expect(sender.device).toBe(previous.device)
+    expect(sender.fingerprint === previous.fingerprint).toBe(true)
+  }
+  const blocked = async (reason: 'awaiting-decision' | 'distrusted' | 'missing') => {
+    // Reconcile before any explicit trust refresh. The outbox alone
+    // supplies the original IDs and bodies, including on cold start.
+    const from = await sender.sentCursor()
+    await expect(sender.reconcile({ to })).rejects.toThrow(reason === 'missing'
+      ? 'omemo-no-reachable-devices' : 'omemo-no-trusted-devices')
+    expect(await sender.sentSince({ from, to, allow: '' })).toBe(0)
+    expect(await observed()).toEqual(prefixIds)
+    expect(await sender.outbox(to)).toEqual(messages)
+    const { identities, listUnavailable } = await sender.trust(to)
+    expect(listUnavailable).toBe(false)
+    expect(identities).toHaveLength(1)
+    expect(identities[0].fingerprint === replacement.fingerprint).toBe(true)
+    expect(identities[0]).toMatchObject({ deviceId: device, usedForEncryption: false,
+      ...(reason === 'missing' ? { trust: 'verified' } : { notUsedReason: reason }) })
+    expect(await sender.previousTrust({ jid: to, deviceId: String(device), fingerprint: originalFingerprint })).toBe('verified')
+  }
+  await blocked('awaiting-decision')
+  await restart()
+  await blocked('awaiting-decision')
+  await sender.decide({ peer: to, fingerprint: replacement.fingerprint, decision: 'untrusted' })
+  await restart()
+  await blocked('distrusted')
+  await sender.decide({ peer: to, fingerprint: replacement.fingerprint, decision: 'verified' })
+  // Leave the ID listed but remove the verified bundle before its
+  // first session. The old session at the same ID cannot substitute.
+  await withMissingPhoneBundle(device, async () => {
+    await restart()
+    await blocked('missing')
+  })
+  const recovered = await sender.reconcile({ to })
+  expect(recovered).toMatchObject({ archived: prefixIds, retried: missing, wireIds: missing,
+    outgoing: missing.map(() => ({ format: ['legacy'], hasClearContent: false,
+      recipients: { legacy: [{ device }], omemo2: [] } })) })
+  await expect.poll(observed).toEqual(ids)
+  for (const sample of messages.slice(cutAfter)) {
+    await replacement.wait(sample)
+    expect(await replacement.observe(sample)).toMatchObject({ events: 1, delivered: 1,
+      wire: [{ format: ['legacy'], hasClearContent: false }] })
+  }
+  await restart()
+  expect(await sender.reconcile({ to })).toEqual({ archived: ids, retried: [], wireIds: [], outgoing: [] })
+  expect(await replacement.receivedIds(sender.jid)).toEqual(missing)
+  expect(await observed()).toEqual(ids)
+}
+
+async function withMissingPhoneBundle(device: number, check: () => Promise<void>) {
+  const { XMPPClient } = await import('@fluux/sdk/core')
+  const { xml } = await import('@xmpp/client')
+  const { NS_LEGACY_BUNDLES_PREFIX } = await import('../namespaces')
+  const { pepAccessFor } = await import('../devices')
+  const node = NS_LEGACY_BUNDLES_PREFIX + device
+  class Publisher extends XMPPClient {
+    retractBundle() {
+      return this.sendIQ(xml('iq', { type: 'set' }, xml('pubsub', { xmlns: 'http://jabber.org/protocol/pubsub' },
+        xml('retract', { node }, xml('item', { id: 'current' })))))
+    }
+  }
+  const client = new Publisher()
+  try {
+    await client.connect({ jid: to + '/publisher', password: 'pw-legacy-1', server: ws!, skipDiscovery: true })
+    const pep = pepAccessFor(client)
+    const bundle = (await pep.query(to, node)).find(item => item.id === 'current')
+    if (!bundle) throw new Error('Missing replacement bundle')
+    await client.retractBundle()
+    try {
+      expect(await pep.query(to, node)).toHaveLength(0)
+      await check()
+    } finally { await pep.publish(node, bundle) }
+  } finally {
+    try { await client.disconnect({ invalidateFastToken: true }) } finally { client.destroy() }
+  }
+}
+
 async function phoneIdentity(restore?: import('@fluux/sdk').PEPItem) {
   const { XMPPClient } = await import('@fluux/sdk/core')
   const { pepAccessFor, readOwnDeviceLists } = await import('../devices')
@@ -1892,9 +1996,11 @@ const disjoint = mamReconnect || disjointLive || process.env.OMEMO_ANDROID === '
 const inside = process.env.OMEMO_ANDROID === 'mixed-mam-inside'
 const automatic = disjoint || inside || process.env.OMEMO_ANDROID === 'mixed-mam-auto'
 const mixedLive = automatic || paged || overlap || process.env.OMEMO_ANDROID === 'mixed-mam-live'
-const mixedMam = mixedLive || process.env.OMEMO_ANDROID === 'mixed-mam'
+const saveFailure = process.env.OMEMO_ANDROID === 'mixed-mam-save-failure'
+const mixedMam = saveFailure || mixedLive || process.env.OMEMO_ANDROID === 'mixed-mam'
 const rotationMam = process.env.OMEMO_ANDROID === 'desktop-rotation-mam'
 it.runIf(ws && (mixedMam || rotationMam || process.env.OMEMO_ANDROID === 'desktop-rotation'))(
+  saveFailure ? 'recovers an aborted desktop save from the advanced OMEMO session after a cold restart' :
   mamResume ? 'resumes an incomplete encrypted archive page on the same XEP-0198 stream' :
   mamReconnect ? 'reconnects in place and resumes two encrypted gaps after losing the stream mid-page' :
   disjointLive ? 'preserves direct encrypted deliveries across another crash during multi-gap recovery' :
@@ -2116,7 +2222,7 @@ it.runIf(ws && (mixedMam || rotationMam || process.env.OMEMO_ANDROID === 'deskto
         const starts = new Map<string, number>()
         try {
           await injector.connect({ jid: to + '/held-starts', password: 'pw-legacy-1', server: ws!, skipDiscovery: true })
-          for (const signed of [0, 1, 2, 0, 0]) {
+          for (const signed of saveFailure ? [0, 0, 0] : [0, 1, 2, 0, 0]) {
             const body = nonce('Android')
             let id: string | undefined
             if (signed) {
@@ -2144,7 +2250,8 @@ it.runIf(ws && (mixedMam || rotationMam || process.env.OMEMO_ANDROID === 'deskto
         }
         expect(backlog.size).toBe(items.length)
         const cut = mixedLive ? 2 : 3
-        const first = await launch(58, { items, cut, byCount: mixedLive, completed: [], interrupt: true,
+        const first = await launch(58, { items, cut, byCount: mixedLive, completed: [], interrupt: !saveFailure,
+          saveFailure: saveFailure ? 'abort' : undefined,
           automatic: automatic ? 'initial' : undefined })
         await first.wait('locked')
         expect(forwardedIds).toEqual([...backlog])
@@ -2160,9 +2267,11 @@ it.runIf(ws && (mixedMam || rotationMam || process.env.OMEMO_ANDROID === 'deskto
         }
         first.unlock()
         first.proceed()
-        await first.wait('partial')
+        await first.wait(saveFailure ? 'save-aborted' : 'partial')
         let completed = first.messageIds()
-        if (mixedLive) {
+        if (saveFailure) {
+          expect(completed).toEqual([items[0].id, items[2].id])
+        } else if (mixedLive) {
           expect(completed).toHaveLength(cut)
         } else {
           expect(completed).toEqual(expect.arrayContaining([items[1].id, items[2].id]))
@@ -2377,6 +2486,7 @@ it.runIf(ws && (mixedMam || rotationMam || process.env.OMEMO_ANDROID === 'deskto
           items.push(...live.filter(item => item !== gap))
         }
         const recovered = surviving ?? await launch(58, { items, cut, completed, gap, interrupt: false,
+          saveFailure: saveFailure ? 'recover' : undefined,
           checkGaps: disjoint, automatic: automatic ? 'resume' : undefined })
         if (mamReconnect) {
           if (mamResume) await expect.poll(() => resumedStream, { timeout: 15_000 }).toBe(true)
@@ -2392,6 +2502,10 @@ it.runIf(ws && (mixedMam || rotationMam || process.env.OMEMO_ANDROID === 'deskto
         await expect.poll(() => published.at(-1)?.id, { timeout: 15_000 }).toBe(3)
         expect(published.at(-1)?.identity).toBe(identity)
         await roundTrip(recovered, false)
+        if (saveFailure) {
+          expect(recovered.processId()).not.toBe(first.processId())
+          expect(forwardedIds).toEqual(items.map(item => item.id))
+        }
         if (mamReconnect) expect(recovered.processId()).toBe(pid)
         if (pagination && mamResume) {
           const first = pagination.pages[resumeAt - 1]

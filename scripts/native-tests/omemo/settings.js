@@ -74,6 +74,51 @@ window.addEventListener('DOMContentLoaded', async () => {
     async function expectGap(gap) {
       if ((await probe.read()).some(row => matchesId(row, gap))) throw new Error('unexpected gap fill')
     }
+    async function watchSaveFailure() {
+      const target = mixed.items[1]
+      const row = (await probe.read()).find(row => matchesId(row, target))
+      const payload = new DOMParser().parseFromString(row.encryptedPayload, 'application/xml')
+        .getElementsByTagNameNS('eu.siacs.conversations.axolotl', 'payload')[0]?.textContent
+      if (!payload) throw new Error('missing target ciphertext')
+      probe.matchesPayload = bytes => bytes && btoa(String.fromCharCode(...bytes)) === payload
+      probe.forceCheckpoint = mixed.saveFailure === 'abort'
+      // Only a digest stays in the disposable profile. No session bytes
+      // leave the webview or become inputs to the restarted application.
+      const digest = async bytes => btoa(String.fromCharCode(...new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))))
+      const key = 'lab-checkpoint-' + target.id
+      let before
+      probe.loaded = async bytes => {
+        before = await digest(bytes)
+        if (!probe.forceCheckpoint) probe.restored = localStorage.getItem(key) === before
+      }
+      probe.saved = async bytes => {
+        const after = await digest(bytes)
+        if (!before || before === after || !probe.forceCheckpoint) throw new Error('unexpected checkpoint')
+        localStorage.setItem(key, after)
+        probe.advanced = true
+      }
+      probe.attempts = []
+      probe.before = async message => {
+        const item = mixed.items.find(item => message && matchesId(message, item))
+        if (!item) return
+        probe.attempts.push(item.id)
+        if (probe.forceCheckpoint && probe.aborted) {
+          if (item === target) await new Promise(() => {})
+        }
+      }
+      if (!probe.forceCheckpoint) return
+      const put = IDBObjectStore.prototype.put
+      IDBObjectStore.prototype.put = function (value, ...args) {
+        const request = put.call(this, value, ...args)
+        if (this.name === 'messages-canonical' && matchesId(value, target) &&
+            value.body === target.body && !value.encryptedPayload && probe.advanced) {
+          IDBObjectStore.prototype.put = put
+          this.transaction.addEventListener('abort', () => { probe.aborted = true })
+          request.addEventListener('success', () => this.transaction.abort())
+        }
+        return request
+      }
+    }
     let lastChecked
     function timeline(completed) {
       const rows = [...document.querySelectorAll('[data-conversation-messages] [data-message-row-id]')]
@@ -220,6 +265,7 @@ window.addEventListener('DOMContentLoaded', async () => {
         await wait('return to refusal', ask)
       }
       await step('locked')
+      if (mixed?.saveFailure) await watchSaveFailure()
       if (mixed?.interrupt) {
         async function savedIds() {
           const rows = await probe.read()
@@ -299,6 +345,12 @@ window.addEventListener('DOMContentLoaded', async () => {
         }
       }
       await click('retry keychain', ask)
+      if (mixed?.saveFailure === 'abort') {
+        const ids = [mixed.items[0].id, mixed.items[2].id]
+        await wait('checkpoint then aborted transaction', () => probe.aborted && durable(ids))
+        await step('save-aborted', { ids })
+        return
+      }
       if (mixed?.interrupt) return
       await wait('keychain accepted', () => !ask())
     }
@@ -432,6 +484,12 @@ window.addEventListener('DOMContentLoaded', async () => {
         }
         await wait('recovered durable backlog', () => durable(mixed.items.map(item => item.id)))
         await wait('recovered timeline', () => timeline(mixed.items.map(item => item.id)))
+        if (mixed.saveFailure === 'recover') {
+          current = 'reloaded checkpoint and retried only the aborted message'
+          if (!probe.restored || probe.attempts.length !== 1 || probe.attempts[0] !== mixed.items[1].id) {
+            throw new Error(current)
+          }
+        }
         if (mixed.checkGaps) await wait('closed archive gaps', () => probe.gaps?.().length === 0)
         await step('mixed-checked')
         await openPhone()
@@ -561,6 +619,10 @@ window.addEventListener('DOMContentLoaded', async () => {
       thread: !!get('[data-conversation-messages]'),
       gaps: window.__mixedArchive?.initialGaps?.length,
       rendered: window.__mixedArchive?.rendered,
+      advanced: window.__mixedArchive?.advanced,
+      aborted: window.__mixedArchive?.aborted,
+      restored: window.__mixedArchive?.restored,
+      attempts: window.__mixedArchive?.attempts?.length,
       cache: await window.__mixedArchive?.snapshot?.(),
       terminal: document.body.innerText.includes('[Encrypted message: could not decrypt]'),
       unreadable: document.body.innerText.includes('This message could not be read'),
