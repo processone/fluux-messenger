@@ -66,7 +66,7 @@
         "staySignedIn": "(forbli innlogget)",
         "credentialsLoaded": "Legitimasjon lastet fra nøkkelring",
         "keychainSaveFailed": "Passordet ble ikke lagret fordi systemnøkkelringen er låst eller utilgjengelig.",
-        "keychainEarlierErasePending": "Passordet ble ikke lagret fordi et tidligere lagret passord ikke kunne fjernes ennå. Prøv igjen ved å logge ut, avslutte og åpne Fluux på nytt, gi tilgang hvis systemet spør, og deretter logge inn med «Husk meg».",
+        "keychainEarlierErasePending": "Passordet ble ikke lagret fordi et tidligere lagret passord ikke kunne fjernes ennå. Prøv igjen ved å logge ut, avslutte og åpne Fluux på nytt, og deretter logge inn uten «Husk meg» og gi tilgang hvis systemet spør. Etter det virker «Husk meg» igjen.",
         "keychainEraseNotKept": "Fluux kunne ikke forsikre seg om at det lagrede passordet ble fjernet, så det kan fortsatt ligge på denne enheten. Prøv igjen ved å logge ut, eller logg inn uten å krysse av for «Husk meg».",
         "savedPasswordNotErased": "Det lagrede passordet kunne ikke fjernes fra denne telefonen. Fluux bruker det ikke, og prøver igjen neste gang du logger ut eller logger inn uten «Husk meg». Som en siste utvei fjerner du passordet ved å tømme lagringsplassen til Fluux i Android-innstillingene, men da slettes også alle Fluux-data på denne telefonen, også meldinger du valgte å beholde.",
         "connecting": "Kobler til...",

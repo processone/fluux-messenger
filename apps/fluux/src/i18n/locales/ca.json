@@ -66,7 +66,7 @@
         "staySignedIn": "(mantenir la sessió)",
         "credentialsLoaded": "Credencials carregades del clauer",
         "keychainSaveFailed": "La contrasenya no s'ha desat perquè el clauer del sistema està bloquejat o no està disponible.",
-        "keychainEarlierErasePending": "La contrasenya no s'ha desat perquè encara no s'ha pogut eliminar una contrasenya desada abans. Per tornar-ho a provar, tanca la sessió, surt del Fluux i torna'l a obrir, permet l'accés si el sistema ho demana i inicia la sessió amb «Recorda'm».",
+        "keychainEarlierErasePending": "La contrasenya no s'ha desat perquè encara no s'ha pogut eliminar una contrasenya desada abans. Per tornar-ho a provar, tanca la sessió, surt del Fluux i torna'l a obrir, inicia la sessió sense marcar «Recorda'm» i permet l'accés si el sistema ho demana. Després, «Recorda'm» tornarà a funcionar.",
         "keychainEraseNotKept": "Fluux no ha pogut comprovar que s'hagi eliminat la contrasenya desada, de manera que encara pot ser en aquest dispositiu. Per tornar-ho a provar, tanca la sessió o inicia la sessió sense marcar «Recorda'm».",
         "savedPasswordNotErased": "No s'ha pogut eliminar la contrasenya desada d'aquest telèfon. Fluux no la farà servir i ho tornarà a provar la propera vegada que tanquis la sessió o iniciïs la sessió sense «Recorda'm». Com a últim recurs, esborrar l'emmagatzematge de Fluux a la configuració d'Android elimina la contrasenya, però també esborra totes les dades de Fluux d'aquest telèfon, inclosos els missatges que vas triar conservar.",
         "connecting": "Connectant...",

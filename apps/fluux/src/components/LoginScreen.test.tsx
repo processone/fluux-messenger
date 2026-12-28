@@ -813,6 +813,21 @@ describe('LoginScreen Remember me opt-out with a saved sign-in the form did not 
             .filter(([options]) => options?.recorded !== undefined)
         expect(signInErases).toHaveLength(erases ? 1 : 0)
     })
+
+    // FLM-2197 review: Windows finds a saved sign-in only under the exact
+    // name it was saved with. The sign-in prefill may be the only place that
+    // still holds it, and the sign-in replaces that prefill before it erases.
+    it('erases under the exact name of the prefill the sign-in replaces, on Windows', async () => {
+        setTestPlatform('desktop', 'windows')
+        localStorage.setItem('xmpp-last-jid', 'alex@bücher.example')
+        const { container } = render(<LoginScreen />)
+
+        await signInWithoutRememberMe(container)
+
+        expect(mockNativeRecord).toHaveBeenCalledWith(expect.objectContaining({
+            accounts: expect.arrayContaining(['alex@bücher.example', 'user@example.com']),
+        }))
+    })
 })
 
 // FLM-2167 review: on Android the saved password fills the form only for the
@@ -1340,7 +1355,7 @@ describe('LoginScreen credential validation', () => {
         fireEvent.change(container.querySelector('#password')!, { target: { value: 'typed-secret' } })
         fireEvent.click(screen.getByRole('button', { name: 'login.connect' }))
         await waitFor(() => expect(mockNativeDelete).toHaveBeenCalledOnce())
-        expect(mockNativeRecord).toHaveBeenCalledExactlyOnceWith({ explicit: false, accounts: expect.any(Array), page: expect.any(String), seq: expect.any(Number) })
+        expect(mockNativeRecord).toHaveBeenCalledExactlyOnceWith({ explicit: false, accounts: expect.any(Array), page: expect.any(String), seq: expect.any(Number), earlier: [] })
         expect(mockNativeRecord.mock.invocationCallOrder[0]).toBeLessThan(mockNativeDelete.mock.invocationCallOrder[0])
         await act(() => new Promise(resolve => setTimeout(resolve, 0)))
         expect(mockConnect).not.toHaveBeenCalled()
@@ -1369,7 +1384,7 @@ describe('LoginScreen credential validation', () => {
         fireEvent.click(screen.getByRole('button', { name: 'login.connect' }))
 
         await waitFor(() => expect(mockConnect).toHaveBeenCalledOnce())
-        expect(mockNativeRecord).toHaveBeenCalledExactlyOnceWith({ explicit: false, accounts: expect.any(Array), page: expect.any(String), seq: expect.any(Number) })
+        expect(mockNativeRecord).toHaveBeenCalledExactlyOnceWith({ explicit: false, accounts: expect.any(Array), page: expect.any(String), seq: expect.any(Number), earlier: [] })
         expect(mockNativeDelete).toHaveBeenCalledOnce()
     })
     // FLM-2197 review: an unticked sign-in's erase that the app did not

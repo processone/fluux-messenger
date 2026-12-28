@@ -805,9 +805,13 @@ offers no listing of one service's items, since `CredEnumerateW` filters only by
 and `keyring` targets are `<jid>.<service>`, which it matches only as spelled when saved. There the
 erase deletes the account `last_user` names and the accounts the webview passes in
 (`knownLoginAccounts` in `loginMinimum.ts`: the login prefill, a login another account replaced,
-saved minimums, and per-account local and session data, each as stored and in canonical form). A
-save that moves `last_user` off another account first deletes that account's entry, under the
-spelling `last_user` held, so a switch leaves no entry that only the replaced pointer named. A
+saved minimums, and per-account local and session data, each as stored and in canonical form,
+and the sign-in prefill an unticked sign-in replaces). On such a store, a save that moves
+`last_user` off another account first deletes that account's entry, under the spelling `last_user`
+held, so a switch leaves no entry that only the replaced pointer named; Credential Manager compares
+target names without case, so a save under another case of the same account replaces its entry in
+place. A store that lists its items (`SecretStore::lists_items`) saves to its own slots without
+listing them. A
 sign-in of an account no local data names exactly, such as one an earlier version saved before a
 clear-data logout, stays. A store whose listing fails still erases the account `last_user`
 names and reports the failure. An erase tries each account even after one fails, and keeps
@@ -824,7 +828,11 @@ them in memory for as long as the app runs, and nothing across a restart. Messag
 reach the app in any order, and Tauri starts an async command's body on a task of its own, so the
 arrival order says nothing: every save and erase record carries the page's id, drawn at random when
 the page loads, and its place among that page's requests (`page` and `seq`), in the order its
-callers asked. An erase is recorded (`record_credential_erase`, which touches no store before it
+callers asked. It also names the pages its window loaded before it (`earlier`, a list the webview
+keeps in `sessionStorage` and adds a page to before that page's first request): a request from one
+of them that first reaches the app after it is older than anything the later page asked, so a save
+writes nothing and an erase record records nothing and fails, since that later page may have saved
+a sign-in since. An erase is recorded (`record_credential_erase`, which touches no store before it
 answers) with its mode (explicit for a full wipe) and the accounts the webview remembers, and the
 app starts it at once on the blocking pool, since a `delete_credentials` from the same page can
 arrive first and find nothing; `delete_credentials` runs it too. A save its page asked for before
@@ -858,14 +866,20 @@ keychain deadline, for the app's answer, and the action's own erase, not one the
 meanwhile, takes that wait off its deadline, so the two hold a logout no longer than the erase alone
 did. The deadline is measured on `performance.now()`, which a correction of the date does not move.
 Without the app's answer in time the action goes on, and its erase asks nothing of the app, which
-may have no record to run; an answer that comes later still counts. A save asked for after an erase
-waits, within the keychain deadline, for that erase's answer, since a record reaching the app after
-the save would erase it, and fails with `earlier-erase-pending:` without one. `deleteCredentials`
-answers whether the latest erase the page asked for is done. When it is not, the person is told a
+may have no record to run; an answer that comes later still counts. Until the app answers that it
+recorded the latest erase, the window keeps a note of it in `sessionStorage`, which the desktop
+reload after logout keeps and a restart drops: the reloaded page reports its erases not done and
+saves no password until it records an erase of its own. A save asked for after an erase waits,
+within the keychain deadline, for the app to answer that it recorded that erase, since a record
+reaching the app after the save would erase it, and fails with `earlier-erase-pending:` when the
+app rejected the record or did not answer. `deleteCredentials` answers whether the latest erase the
+window asked for is done. When it is not, the person is told a
 saved password may remain and how to try again: by the sign-in form that logout opens, and in the
 chat view's toasts after a sign-in with Remember me unticked. The Remember me message for a save
-refused this way shows whole, and tells the person to log out and reopen the app before trying
-again, since macOS keeps a refused authorization until the app quits. Unticking Remember me erases
+refused this way shows whole, and tells the person to log out, quit and reopen the app, then sign
+in with Remember me unticked, which asks for the erase again in a new launch, before using Remember
+me again: macOS keeps a refused authorization until the app quits, and the quit drops the erase the
+app still owed, so a Remember me save after it would not ask again. Unticking Remember me erases
 saved sign-ins even when the form did not load them, such as when a link chose the account, and the
 sign-in waits for that erase.
 

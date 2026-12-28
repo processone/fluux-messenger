@@ -403,6 +403,9 @@ impl<S: Backend> SecretStore for Secrets<S> {
         }
         self.set_bundled_slot(account, secret)
     }
+    fn lists_items(&self) -> bool {
+        true
+    }
     /// The combined item's slots, the fresh item's, and the per-account items
     /// a release before the combined item wrote, which startup never imports.
     /// A copy that `delete` erases with its account is named by that account,
@@ -1306,7 +1309,7 @@ mod native {
                     password: "fixture-password".into(),
                     server: None,
                 };
-                assert!(changes.save(store, &credentials, "probe", ask()).unwrap());
+                assert!(changes.save(store, &credentials, "probe", ask(), &[]).unwrap());
             };
             reopen().set(KEPT, "fixture-passphrase").unwrap();
             for pass in ["logout", "explicit wipe", "logout from what an earlier version left", "logout with nothing saved"] {
@@ -1332,7 +1335,7 @@ mod native {
                 if !saved.is_empty() {
                     assert_eq!(crate::credentials::load(&before).unwrap().unwrap().jid, "bob@example.org");
                 }
-                changes.record(pass == "explicit wipe", &[], "probe".into(), ask());
+                assert!(changes.record(pass == "explicit wipe", &[], "probe".into(), ask(), &[]));
                 changes.erase(&reopen()).unwrap();
                 let after = reopen();
                 println!("{pass}: after the erase {:?}", present(&after));

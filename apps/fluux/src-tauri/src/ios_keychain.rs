@@ -54,6 +54,10 @@ impl SecretStore for IosKeychain {
         }
     }
 
+    fn lists_items(&self) -> bool {
+        true
+    }
+
     fn names(&self) -> Result<Vec<String>, String> {
         let found = ItemSearchOptions::new()
             .class(ItemClass::generic_password())

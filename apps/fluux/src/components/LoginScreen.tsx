@@ -474,6 +474,9 @@ export function LoginScreen({ claimConnection }: LoginScreenProps) {
     const serverOptions = getConnectionServerOptions(loginJid, server)
     const actualServer = serverOptions.server
 
+    // Windows finds a saved sign-in only under the exact name it was saved
+    // with, which only this prefill may hold: an unticked sign-in erases it.
+    const replacedPrefill = localStorage.getItem(STORAGE_KEY_JID)
     if (nativeLogin) retainPreviousLoginMinimum(loginJid)
     // Save JID and server for next time
     // Store the resolved server (not the raw input) so FAST token auto-reconnect
@@ -493,7 +496,7 @@ export function LoginScreen({ claimConnection }: LoginScreenProps) {
         // User unchecked "Remember me" - delete stored credentials, also those
         // the form did not load (a link chose the account, or logout hid them)
         try {
-          const recorded = await markCredentialErasePending()
+          const recorded = await markCredentialErasePending({ accounts: replacedPrefill ? [replacedPrefill] : [] })
           const erased = await deleteCredentials({ recorded })
           setLoadedFromKeychain(false)
           // This form is gone once online, so the chat view's toasts say so.

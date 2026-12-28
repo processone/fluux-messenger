@@ -66,7 +66,7 @@
         "staySignedIn": "(ostani prijavljen)",
         "credentialsLoaded": "Vjerodajnice učitane iz privjeska",
         "keychainSaveFailed": "Vaša lozinka nije spremljena jer je sustavski svežanj ključeva zaključan ili nedostupan.",
-        "keychainEarlierErasePending": "Vaša lozinka nije spremljena jer ranije spremljenu lozinku još nije bilo moguće ukloniti. Za ponovni pokušaj odjavite se, zatvorite i ponovno otvorite Fluux, dopustite pristup ako ga sustav zatraži, a zatim se prijavite s opcijom „Zapamti me”.",
+        "keychainEarlierErasePending": "Vaša lozinka nije spremljena jer ranije spremljenu lozinku još nije bilo moguće ukloniti. Za ponovni pokušaj odjavite se, zatvorite i ponovno otvorite Fluux, zatim se prijavite bez opcije „Zapamti me” i dopustite pristup ako ga sustav zatraži. Nakon toga „Zapamti me” ponovno radi.",
         "keychainEraseNotKept": "Fluux nije mogao provjeriti je li spremljena lozinka uklonjena, pa se možda još nalazi na ovom uređaju. Za ponovni pokušaj odjavite se ili se prijavite bez označavanja opcije „Zapamti me”.",
         "savedPasswordNotErased": "Spremljenu lozinku nije bilo moguće ukloniti s ovog telefona. Fluux je neće koristiti i pokušat će ponovno kada se sljedeći put odjavite ili prijavite bez opcije „Zapamti me”. Kao krajnja mjera, brisanje pohrane aplikacije Fluux u postavkama Androida uklanja lozinku, ali briše i sve podatke aplikacije Fluux na ovom telefonu, uključujući poruke koje ste odlučili zadržati.",
         "connecting": "Povezivanje...",

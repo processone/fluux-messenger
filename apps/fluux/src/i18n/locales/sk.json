@@ -66,7 +66,7 @@
         "staySignedIn": "(zostať prihlásený)",
         "credentialsLoaded": "Prihlasovacie údaje načítané z kľúčenky",
         "keychainSaveFailed": "Heslo sa neuložilo, pretože systémový zväzok kľúčov je zamknutý alebo nedostupný.",
-        "keychainEarlierErasePending": "Heslo sa neuložilo, pretože skôr uložené heslo sa zatiaľ nepodarilo odstrániť. Ak to chcete skúsiť znova, odhláste sa, ukončite a znova otvorte Fluux, povoľte prístup, ak oň systém požiada, a potom sa prihláste s voľbou „Zapamätať si ma“.",
+        "keychainEarlierErasePending": "Heslo sa neuložilo, pretože skôr uložené heslo sa zatiaľ nepodarilo odstrániť. Ak to chcete skúsiť znova, odhláste sa, ukončite a znova otvorte Fluux, potom sa prihláste bez voľby „Zapamätať si ma“ a povoľte prístup, ak oň systém požiada. Potom bude „Zapamätať si ma“ opäť fungovať.",
         "keychainEraseNotKept": "Fluux nemohol overiť, že uložené heslo bolo odstránené, takže môže v tomto zariadení zostať. Ak to chcete skúsiť znova, odhláste sa alebo sa prihláste bez začiarknutia „Zapamätať si ma“.",
         "savedPasswordNotErased": "Uložené heslo sa z tohto telefónu nepodarilo odstrániť. Fluux ho nebude používať a skúsi to znova, keď sa nabudúce odhlásite alebo prihlásite bez voľby „Zapamätať si ma“. Krajným riešením je vymazať úložisko aplikácie Fluux v nastaveniach Androidu, čím sa heslo odstráni, ale vymažú sa aj všetky údaje aplikácie Fluux v tomto telefóne vrátane správ, ktoré ste sa rozhodli ponechať.",
         "connecting": "Pripája sa...",

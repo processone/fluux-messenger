@@ -549,6 +549,16 @@ impl credentials::SecretStore for DesktopKeyring {
     fn names(&self) -> Result<Vec<String>, String> {
         secret_service_names(self.0, zbus::blocking::Connection::session)
     }
+
+    #[cfg(target_os = "linux")]
+    fn lists_items(&self) -> bool {
+        true
+    }
+
+    #[cfg(windows)]
+    fn same_item(&self, a: &str, b: &str) -> bool {
+        credentials::same_windows_target(a, b)
+    }
 }
 
 /// The users of a service's Secret Service items, whatever collection holds
@@ -599,9 +609,16 @@ async fn keyring_task<T: Send + 'static>(
 /// [`credentials::Coordinator`]).
 #[cfg(not(target_os = "macos"))]
 #[tauri::command]
-async fn save_credentials(jid: String, password: String, server: Option<String>, page: String, seq: u64) -> Result<bool, String> {
+async fn save_credentials(
+    jid: String,
+    password: String,
+    server: Option<String>,
+    page: String,
+    seq: u64,
+    earlier: Vec<String>,
+) -> Result<bool, String> {
     let credentials = StoredCredentials { jid, password, server };
-    keyring_task("save", move |keyring| credentials::COORDINATOR.save(keyring, &credentials, &page, seq)).await
+    keyring_task("save", move |keyring| credentials::COORDINATOR.save(keyring, &credentials, &page, seq, &earlier)).await
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -625,17 +642,26 @@ fn erase_credentials(coordinator: &credentials::Coordinator) -> Result<(), Strin
 /// of the page right after it cannot lose it, then starts it: a
 /// `delete_credentials` that reached the app first found nothing to erase.
 #[tauri::command]
-fn record_credential_erase(explicit: bool, accounts: Vec<String>, page: String, seq: u64) {
-    drop(credentials::COORDINATOR.record_and_start(explicit, &accounts, page, seq, erase_credentials));
+fn record_credential_erase(explicit: bool, accounts: Vec<String>, page: String, seq: u64, earlier: Vec<String>) -> Result<(), String> {
+    credentials::COORDINATOR
+        .record_and_start(explicit, &accounts, page, seq, &earlier, erase_credentials)
+        .map(drop)
 }
 
 // All macOS consumers use the same serialized cache, including prewarm and
 // OpenPGP. The logical layout is shared with iOS without changing its backend.
 #[cfg(target_os = "macos")]
 #[tauri::command]
-async fn save_credentials(jid: String, password: String, server: Option<String>, page: String, seq: u64) -> Result<bool, String> {
+async fn save_credentials(
+    jid: String,
+    password: String,
+    server: Option<String>,
+    page: String,
+    seq: u64,
+    earlier: Vec<String>,
+) -> Result<bool, String> {
     let credentials = StoredCredentials { jid, password, server };
-    tokio::task::spawn_blocking(move || credentials::COORDINATOR.save(macos_secrets::secrets(), &credentials, &page, seq))
+    tokio::task::spawn_blocking(move || credentials::COORDINATOR.save(macos_secrets::secrets(), &credentials, &page, seq, &earlier))
         .await
         .map_err(|e| format!("Keychain task panicked: {e}"))?
 }
@@ -2819,7 +2845,7 @@ mod tests {
                 password: "fixture-password".into(),
                 server: None,
             };
-            assert!(changes.save(keyring, &credentials, "probe", ask()).unwrap());
+            assert!(changes.save(keyring, &credentials, "probe", ask(), &[]).unwrap());
         };
         let lists_pointer = || keyring.names().unwrap().iter().any(|name| name == "last_user");
         let entry = |jid: &str| format!(r#"{{"jid":"{jid}","password":"fixture-password","server":null}}"#);
@@ -2865,7 +2891,7 @@ mod tests {
             if !saved.is_empty() {
                 assert_eq!(credentials::load(keyring).unwrap().unwrap().jid, "bob@example.org");
             }
-            changes.record(false, known, "probe".into(), ask());
+            assert!(changes.record(false, known, "probe".into(), ask(), &[]));
             changes.erase(keyring).unwrap();
             println!("{pass}: after the erase {:?}", present());
             assert!(present().is_empty());
@@ -2959,7 +2985,7 @@ mod tests {
             assert_ne!(fail_after.as_deref(), Some("duplicates"), "failure injected after duplicates");
             let erase_all = || {
                 let changes = credentials::Coordinator::new();
-                changes.record(false, &[], "probe".into(), 1);
+                assert!(changes.record(false, &[], "probe".into(), 1, &[]));
                 changes.erase(&keyring).unwrap();
             };
             erase_all();
@@ -2975,12 +3001,12 @@ mod tests {
                 let changes = credentials::Coordinator::new();
                 let sign_in = |jid: &str, seq: u64| {
                     let credentials = StoredCredentials { jid: jid.into(), password: "fixture-password".into(), server: None };
-                    assert!(changes.save(&keyring, &credentials, "probe", seq).unwrap());
+                    assert!(changes.save(&keyring, &credentials, "probe", seq, &[]).unwrap());
                 };
                 sign_in("alice@example.com", 1);
                 secret_service_add(PROBE_SERVICE, "last_user", Some("default"), "alice@example.com");
                 assert_eq!(secret_service_count(PROBE_SERVICE, "last_user"), 2);
-                changes.record(false, &[], "probe".into(), 2);
+                assert!(changes.record(false, &[], "probe".into(), 2, &[]));
                 if save_after_logout {
                     sign_in("bob@example.org", 3);
                 }
