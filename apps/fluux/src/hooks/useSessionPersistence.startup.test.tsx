@@ -91,6 +91,14 @@ vi.mock('@fluux/sdk/react', () => ({
 }))
 
 const JID = 'user@example.com'
+// The platforms that remember a password in a native store.
+const SAVED_PASSWORD_PLATFORMS = [
+  { name: 'iPhone', shell: 'mobile', os: 'ios' },
+  { name: 'macOS', shell: 'desktop', os: 'macos' },
+  { name: 'Windows', shell: 'desktop', os: 'windows' },
+  { name: 'Linux', shell: 'desktop', os: 'linux' },
+  { name: 'Android', shell: 'mobile', os: 'android' },
+] as const
 const LOGIN_LINK = 'xmpp:alice@other.example?connect;server=wss://other.example/ws'
 const JOIN_LINK = 'xmpp:team@conference.example.com?join'
 
@@ -225,7 +233,7 @@ describe('useSessionPersistence — startup owner', () => {
       })
 
       it('leaves transient retry at the SDK default for a direct keychain startup', async () => {
-        seedKeychain(jid)
+        seedKeychain(jid, 'process-one.net')
         mockGetCredentials.mockResolvedValue({ jid: ` ${jid} `, password: 'keychain-password', server: '' })
 
         renderHook(() => useSessionPersistence())
@@ -241,7 +249,7 @@ describe('useSessionPersistence — startup owner', () => {
 
       it('keeps JavaScript keepalive and transient retries for the keychain error fallback', async () => {
         seedKeychain(jid, '')
-        mockGetCredentials.mockResolvedValue({ jid, password: 'retry-password', server: 'ignored.example' })
+        mockGetCredentials.mockResolvedValue({ jid, password: 'retry-password', server: null })
         statusHolder.value = 'error'
 
         renderHook(() => useSessionPersistence())
@@ -336,10 +344,11 @@ describe('useSessionPersistence — startup owner', () => {
       expect(localStorage.getItem(`fluux:fast-token:${JID}`)).toBeNull()
     })
 
-    // FLM-2167 review, the captain's choice: a password saved for another
-    // server is not sent to the server chosen since.
-    it('offers no fallback password on Android when it was saved for another server', async () => {
-      setPlatformForTesting({ shell: 'mobile', os: 'android' })
+    // FLM-2167 review, the captain's choice, and FLM-2205 on the other
+    // platforms: a password saved for another server is not sent to the server
+    // chosen since.
+    it.each(SAVED_PASSWORD_PLATFORMS)('offers no fallback password on $name when it was saved for another server', async ({ shell, os }) => {
+      setPlatformForTesting({ shell, os })
       seedFastToken(JID, 'other.example.net')
       seedKeychain(JID, 'other.example.net')
       renderHook(() => useSessionPersistence())
@@ -492,10 +501,11 @@ describe('useSessionPersistence — startup owner', () => {
       expect(getSession()).toBeNull()
     })
 
-    // FLM-2167 review: Android's one record still holds an earlier account when
-    // saving the account entered last failed; startup must not reopen it.
-    it('does not reopen on Android a saved sign-in for another account than the last one entered', async () => {
-      setPlatformForTesting({ shell: 'mobile', os: 'android' })
+    // FLM-2167 review on Android, FLM-2205 on the other platforms: the
+    // keychain still holds an earlier account when the account entered last
+    // was not saved; startup must not reopen it.
+    it.each(SAVED_PASSWORD_PLATFORMS)('does not reopen on $name a saved sign-in for another account than the last one entered', async ({ shell, os }) => {
+      setPlatformForTesting({ shell, os })
       seedKeychain('second@example.com')
       mockGetCredentials.mockResolvedValue({ jid: 'first@example.com', password: 'first-pw', server: 'example.com' })
       const { result, rerender } = renderHook(() => useSessionPersistence())
@@ -506,10 +516,11 @@ describe('useSessionPersistence — startup owner', () => {
       expect(mockConnect).not.toHaveBeenCalled()
     })
 
-    // FLM-2167 review, the captain's choice: the saved password is bound to its
-    // server too, so a server chosen since asks for the password again.
-    it('does not reopen on Android a saved sign-in for another server than the last one entered', async () => {
-      setPlatformForTesting({ shell: 'mobile', os: 'android' })
+    // FLM-2167 review, the captain's choice, and FLM-2205 on the other
+    // platforms: the saved password is bound to its server too, so a server
+    // chosen since asks for the password again.
+    it.each(SAVED_PASSWORD_PLATFORMS)('does not reopen on $name a saved sign-in for another server than the last one entered', async ({ shell, os }) => {
+      setPlatformForTesting({ shell, os })
       seedKeychain(JID, 'other.example.net')
       const { result, rerender } = renderHook(() => useSessionPersistence())
       await waitFor(() => expect(mockGetCredentials).toHaveBeenCalled())

@@ -40,8 +40,8 @@ import { isWebSocketAddress } from '@/utils/webSocketAddress'
 const STORAGE_KEY_SERVER = 'xmpp-last-server'
 const STORAGE_KEY_REMEMBER = 'xmpp-remember-me'
 
-// Android keeps one remembered sign-in in its own store, and this form keeps
-// its rules for it to Android: the other platforms' keychains are unchanged.
+// Android keeps one remembered sign-in in its own store, which orders its
+// logout erase among its saves (keychain.ts), so this form does not run it.
 function usesAndroidSavedSignIn(): boolean {
   const host = platform()
   return host.shell === 'mobile' && host.os === 'android'
@@ -148,8 +148,8 @@ export function LoginScreen({ claimConnection }: LoginScreenProps) {
   // for is not done (see deleteCredentials).
   const [eraseNotKept, setEraseNotKept] = useState(false)
   const passwordKept = useSyncExternalStore(savedPasswordKept.subscribe, savedPasswordKept.getState)
-  // Android: the saved sign-in whose password fills the field, until the
-  // person types their own. Another account or server must not be sent it.
+  // The saved sign-in whose password fills the field, until the person types
+  // their own. Another account or server must not be sent it.
   const autofilledFrom = useRef<{ jid: string; server: string | null } | null>(null)
   const changeTarget = useCallback((next: { jid?: string; server?: string }) => {
     const saved = autofilledFrom.current
@@ -250,13 +250,11 @@ export function LoginScreen({ claimConnection }: LoginScreenProps) {
       // Only check keychain if we previously saved credentials (avoids prompt on first run)
       // Logout opens this form before its keychain erase runs, and that erase
       // can fail: a password it leaves must not reach the form, where the eye
-      // button would show it. Android: a link arriving during the read chooses
-      // the account too, and the record still holds an earlier account or
-      // server when saving the one chosen last failed: neither gets the saved
-      // password.
-      const android = usesAndroidSavedSignIn()
-      const keepSavedPasswordOut = () => getReconnectIntent() === 'logged-out' || (android && linkOwnsForm())
-      const chosenLast = (saved: StoredCredentials) => !android || !savedJid || savedSignInFits(saved, savedJid, savedServer ?? '')
+      // button would show it. A link arriving during the read chooses the
+      // account too, and the keychain still holds an earlier account or server
+      // when the one chosen last was not saved: neither gets the saved password.
+      const keepSavedPasswordOut = () => getReconnectIntent() === 'logged-out' || linkOwnsForm()
+      const chosenLast = (saved: StoredCredentials) => !savedJid || savedSignInFits(saved, savedJid, savedServer ?? '')
       if (usesKeychain && hasSavedCredentials() && !hasLinkPrefill && !keepSavedPasswordOut()) {
         // Wait for browser to paint the login screen before triggering keychain prompt
         // Double requestAnimationFrame ensures the paint has completed
@@ -266,7 +264,7 @@ export function LoginScreen({ claimConnection }: LoginScreenProps) {
         if (credentials && !keepSavedPasswordOut() && chosenLast(credentials)) {
           setJid(credentials.jid.trim())
           setPassword(credentials.password)
-          if (android) autofilledFrom.current = { jid: credentials.jid, server: credentials.server }
+          autofilledFrom.current = { jid: credentials.jid, server: credentials.server }
           setServer(credentials.server || '')
           setLoadedFromKeychain(true)
           setRememberMe(true)

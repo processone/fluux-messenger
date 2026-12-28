@@ -31,14 +31,12 @@ export function standaloneStartupReconnect(): StandaloneStartupReconnect | null 
 }
 
 /**
- * Whether a saved sign-in may sign in to the account and server given. Android
- * binds the saved password to the server it was saved for as well, compared as
- * the connection targets both resolve to, so changing the server asks for the
- * password again; the other platforms match the account only.
+ * Whether a saved sign-in may sign in to the account and server given. A saved
+ * password is bound to the account and the server it was saved for, servers
+ * compared as the connection targets both resolve to, so changing either asks
+ * for the password again.
  */
 export function savedSignInFits(saved: { jid: string; server: string | null }, jid: string, server: string): boolean {
   if (getBareJid(saved.jid.trim()) !== getBareJid(jid.trim())) return false
-  const host = platform()
-  if (host.shell !== 'mobile' || host.os !== 'android') return true
   return getConnectionServerOptions(saved.jid.trim(), saved.server || '').server === getConnectionServerOptions(jid.trim(), server).server
 }

@@ -890,9 +890,16 @@ describe('LoginScreen Remember me opt-out with a saved sign-in the form did not 
     })
 })
 
-// FLM-2167 review: on Android the saved password fills the form only for the
-// account entered last, and never travels with a change to another account.
-describe('LoginScreen saved password on Android', () => {
+// FLM-2167 review on Android, and FLM-2205 on iPhone, macOS, Windows and
+// Linux: the saved password fills the form only for the account entered last,
+// and never travels with a change to another account.
+describe.each([
+    { name: 'iPhone', shell: 'mobile', os: 'ios' },
+    { name: 'macOS', shell: 'desktop', os: 'macos' },
+    { name: 'Windows', shell: 'desktop', os: 'windows' },
+    { name: 'Linux', shell: 'desktop', os: 'linux' },
+    { name: 'Android', shell: 'mobile', os: 'android' },
+] as const)('LoginScreen saved password on $name', ({ shell, os }) => {
     // As the form saves it: the server is the target the empty field resolved to.
     const saved = { jid: 'first@example.com', password: 'first-secret', server: 'example.com' }
 
@@ -910,7 +917,7 @@ describe('LoginScreen saved password on Android', () => {
         useAdvancedModeStore.setState({ advancedMode: false })
         mockHasSavedCredentials.mockReturnValue(true)
         mockGetCredentials.mockResolvedValue(saved)
-        setTestPlatform('mobile', 'android')
+        setTestPlatform(shell, os)
     })
 
     afterEach(() => {
@@ -923,8 +930,8 @@ describe('LoginScreen saved password on Android', () => {
 
     const field = (container: HTMLElement, id: 'jid' | 'password' | 'server') => container.querySelector(`#${id}`) as HTMLInputElement
 
-    // FLM-2167 review, and the captain's choice for the server: a saved
-    // password is bound to its account and server.
+    // FLM-2167 review, and the captain's choice for the server (FLM-2205 on
+    // the other platforms): a saved password is bound to its account and server.
     it.each([
         ['account', LAST_LOGIN_JID, 'second@example.com', 'jid'],
         ['server', 'xmpp-last-server', 'other.example.net', 'server'],
