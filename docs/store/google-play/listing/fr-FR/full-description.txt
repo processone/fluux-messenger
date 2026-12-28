@@ -1,0 +1,13 @@
+Fluux Messenger est une application de messagerie XMPP libre pour Android.
+
+Connectez-vous avec un compte XMPP existant chez le fournisseur de votre choix. Fluux ne crée pas de compte et n'exploite pas le serveur auquel vous vous connectez.
+
+Discutez en privé, rejoignez des salons et partagez des fichiers si votre serveur le permet. L'accès aux salons et la conservation des données dépendent des services XMPP que vous utilisez.
+
+• Ni publicité, ni analyse d'usage, ni Firebase : Fluux n'envoie aucune donnée d'usage à ses développeurs.
+• Vos messages vont de votre téléphone au serveur de votre compte, par une connexion chiffrée.
+• Logiciel libre : le code est public, vous pouvez vérifier ce que fait l'application.
+
+Cette version affiche les notifications pendant que Fluux fonctionne. Les notifications quand l'application est fermée ne sont pas encore incluses.
+
+Fluux Messenger est développé par ProcessOne. Lisez la politique de confidentialité dans Paramètres → À propos.

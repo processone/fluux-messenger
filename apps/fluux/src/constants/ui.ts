@@ -11,6 +11,10 @@ export const MAX_SUGGESTIONS = 50
 
 export const REPORT_ISSUE_URL = 'https://github.com/processone/fluux-messenger/issues'
 
+/** Public, unauthenticated pages Google Play and the in-app link share; GitHub renders the repository's Markdown policy. */
+export const PRIVACY_POLICY_URL = 'https://github.com/processone/fluux-messenger/blob/main/docs/PRIVACY.md'
+export const PRIVACY_POLICY_URL_FR = 'https://github.com/processone/fluux-messenger/blob/main/docs/PRIVACY.fr.md'
+
 export const DRAFT_SAVE_DELAY_MS = 300
 
 /**

@@ -1,0 +1,1 @@
+Première version Android de Fluux Messenger : discussions, salons, partage de fichiers et notifications locales.

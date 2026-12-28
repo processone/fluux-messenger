@@ -1,0 +1,13 @@
+Fluux Messenger is an open-source XMPP messaging app for Android.
+
+Sign in with an existing XMPP account from your chosen provider. Fluux does not create accounts and does not run the server you connect to.
+
+Chat one-to-one, join group rooms and share files when your server supports it. Room access and data retention depend on the XMPP services you use.
+
+• No advertising, no analytics and no Firebase: Fluux sends no usage data to its developers.
+• Your messages go from your phone to the server of your account, over an encrypted connection.
+• Open source: the code is public, so you can check what the app does.
+
+This release shows notifications while Fluux is running. Notifications while the app is closed are not included yet.
+
+Fluux Messenger is developed by ProcessOne. Read the privacy policy from Settings → About.
