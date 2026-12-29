@@ -1,11 +1,11 @@
 import { E2EEPluginError } from '@fluux/sdk'
 import { loadConversationPlaintextOverrides } from '@/stores/conversationPlaintextOverrideStore'
 import { loadOmemoEnabled } from '@/stores/encryptionSettingsStore'
-import { platform } from '@/platform'
+import { supportsOmemoEndpoint } from './omemoAvailability'
 import { knownSealedAccountIdentity, resolveSealedAccountIdentity } from './sealedAccountIdentity'
 
 export function omemoEnabledForAccount(account: string | null): boolean {
-  if (platform().shell !== 'desktop') return false
+  if (!supportsOmemoEndpoint()) return false
   if (!account || !knownSealedAccountIdentity(account)) {
     throw new E2EEPluginError('transient', 'omemo-not-ready', 'The OMEMO account policy could not be resolved')
   }
@@ -17,7 +17,7 @@ export function omemoEnabledForAccount(account: string | null): boolean {
 }
 
 export async function resolveOmemoSendPolicy(account: string | null): Promise<boolean> {
-  if (platform().shell === 'desktop' && account && !knownSealedAccountIdentity(account)) {
+  if (supportsOmemoEndpoint() && account && !knownSealedAccountIdentity(account)) {
     try {
       await resolveSealedAccountIdentity(account)
     } catch (cause) {

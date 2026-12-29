@@ -4,7 +4,7 @@ import type { XMPPClient } from '@fluux/sdk/core'
 import { registerE2EEPlugins } from '@/e2ee/registerPlugins'
 import { endOmemoSleep, pauseOmemoMaintenance, registerOmemo } from '@/e2ee/registerOmemo'
 import { knownSealedAccountIdentity, onSealedAccountIdentityResolved, prepareAccountEncryption } from '@/e2ee/sealedAccountIdentity'
-import { platform } from '@/platform'
+import { supportsOmemoEndpoint } from '@/e2ee/omemoAvailability'
 import { isOpenpgpEnabled, refreshOmemoEnabled, useEncryptionSettingsStore } from '@/stores/encryptionSettingsStore'
 
 /** Register plugins when their account-bound host is ready, including a late mount. */
@@ -20,7 +20,7 @@ export function useE2EEPluginRegistration(
   const manager = useSyncExternalStore(subscribe, getManager, () => null)
 
   useEffect(() => {
-    if (!manager || client.e2ee !== manager || platform().shell !== 'desktop') return
+    if (!manager || client.e2ee !== manager || !supportsOmemoEndpoint()) return
     const account = manager.getAccountJid()
     const current = () => client.e2ee === manager && getStorageScopeJid() === account
     const register = () => {

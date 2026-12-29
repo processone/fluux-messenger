@@ -58,13 +58,19 @@ afterEach(() => {
   resetPlatformDetection()
 })
 
-it.each([
-  { shell: 'web', os: 'macos' },
-  { shell: 'mobile', os: 'ios' },
-] as const)('leaves OMEMO opt-in unavailable on $shell (desktop visibility only)', host => {
-  setPlatformForTesting(host)
+it('does not offer local OMEMO opt-in in the browser', () => {
+  setPlatformForTesting({ shell: 'web', os: 'macos' })
   render(<OmemoSettings />)
   expect(screen.queryByRole('switch', { name: `${label}.label` })).not.toBeInTheDocument()
+})
+
+// FLM-1950: a phone with an available sealed store offers opt-in, not automatic activation.
+it.each(['android', 'ios'] as const)('offers a disabled-by-default OMEMO switch on %s', async (os) => {
+  setPlatformForTesting({ shell: 'mobile', os })
+  render(<OmemoSettings />)
+  const toggle = screen.getByRole('switch', { name: `${label}.label` })
+  await waitFor(() => expect(toggle).toBeEnabled())
+  expect(toggle).toHaveAttribute('aria-checked', 'false')
 })
 
 it('explains why Flatpak on Btrfs cannot opt in and leaves the switch disabled (FLM-1201 part 3)', async () => {

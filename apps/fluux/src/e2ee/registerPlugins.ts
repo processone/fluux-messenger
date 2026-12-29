@@ -19,14 +19,15 @@ import { classifyBoundaryError, OPENPGP_DESCRIPTOR, SequoiaPgpPlugin } from '@fl
 import { createAppDesktopHost } from './appDesktopHost'
 import { setOpenPGPTrustView, type OpenPGPTrustView } from './openpgpTrustView'
 import { OMEMO_ID } from './registerOmemo'
+import { supportsOmemoEndpoint } from './omemoAvailability'
 import { resolveOmemoSendPolicy } from './omemoSendPolicy'
 import { installOmemoProtocolPreference } from './omemoProtocolPreference'
 
 /**
  * Expected plugin IDs are declared before login so messages for a disabled plugin stay pending.
- * Web and mobile have no OMEMO decryptor, so their OMEMO messages stay unsupported.
+ * Browser builds have no sealed native store and do not install OMEMO.
  */
-export const E2EE_PLUGIN_IDS: readonly string[] = platform().shell === 'desktop'
+export const E2EE_PLUGIN_IDS: readonly string[] = supportsOmemoEndpoint()
   ? [OPENPGP_DESCRIPTOR.id, OMEMO_ID]
   : [OPENPGP_DESCRIPTOR.id]
 
@@ -35,7 +36,7 @@ export function configureAccountEncryption(manager: E2EEManager): void {
   for (const jid of Object.keys(loadConversationPlaintextOverrides(account))) {
     manager.setForcedPlaintext({ kind: 'direct', peer: jid }, true)
   }
-  if (platform().shell !== 'desktop') return
+  if (!supportsOmemoEndpoint()) return
   installOmemoProtocolPreference(manager, () => getStorageScopeJid() === account)
   manager.setPlaintextGuard(async (peer) => {
     const enabled = await resolveOmemoSendPolicy(account)

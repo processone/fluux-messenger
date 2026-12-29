@@ -729,3 +729,25 @@ fn btrfs_locator_does_not_change_with_the_mount_uuid() {
 mod rotation;
 #[cfg(target_os = "macos")]
 pub(crate) use rotation::{interrupt_rotation_write, rotation_probe};
+
+
+// FLM-1950: opting in survives relaunch and a missing decision cannot silently disable protection.
+#[test]
+fn mobile_omemo_opt_in_reopens_and_fails_closed_when_missing() {
+    let fixture = Fixture::new();
+    let store = fixture.store(None);
+    assert!(!store.mobile_opt_in(ALICE).unwrap());
+    store.set_mobile_opt_in(ALICE, true).unwrap();
+    store.put(ALICE, NS, REFUSAL.into(), DECISION).unwrap();
+
+    let reopened = fixture.store(None);
+    assert!(reopened.mobile_opt_in("Ａlice@EXAMPLE.ORG.").unwrap());
+    assert!(!reopened.mobile_opt_in("robin@example.org").unwrap());
+    let account = reopened.account(ALICE).unwrap();
+    let marker = account.stem.with_extension("omemo-opt-in");
+    fs::remove_file(marker).unwrap();
+    drop(account);
+    assert!(reopened.mobile_opt_in(ALICE).is_err());
+    reopened.erase_account(ALICE, true).unwrap();
+    assert!(!reopened.mobile_opt_in(ALICE).unwrap());
+}
