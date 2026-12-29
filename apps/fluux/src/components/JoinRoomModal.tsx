@@ -125,8 +125,7 @@ export function JoinRoomModal({ onClose }: JoinRoomModalProps) {
             {t('rooms.roomAddress')}
           </label>
           {/* A room address reads left to right in every locale, so the typed
-              name and the service completing it stay in that order. A service
-              too long to sit beside the name moves to a second line. */}
+              name and the service completing it stay in that order. */}
           <div
             dir="ltr"
             onMouseDown={focusAddressEnd}

@@ -265,7 +265,6 @@ describe('JoinRoomModal', () => {
       await waitFor(() => {
         expect(mockJoinRoom).toHaveBeenCalledWith(joined, 'testuser', undefined)
       })
-      // The privacy check inspects the same room the join goes to.
       expect(mockGetRoomInfo).toHaveBeenCalledWith(joined)
       expect(mockJoinResult).toHaveBeenCalledWith(joined)
       expect(mockSetActiveRoom).toHaveBeenCalledWith(joined)
