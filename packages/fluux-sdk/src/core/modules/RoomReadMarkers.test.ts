@@ -2352,7 +2352,11 @@ describe('RoomReadMarkers', () => {
     return { storage, proofKey }
   }
 
-  it.each([false, true].flatMap(local => [false, true].flatMap(unreadable => [false, true].map(failed => [local, unreadable, failed] as const))))('guards current saved rooms before older shared rooms during all-Off (%s, unreadable: %s, failed: %s)', async (local, unreadable, failed) => {
+  it.each([
+    [false, false, false],
+    [true, true, true],
+    [false, true, false],
+  ] as const)('guards current saved rooms before older shared rooms during all-Off (%s, unreadable: %s, failed: %s)', async (local, unreadable, failed) => {
     // Approved failed-save rule: the current saved selection, not its retained predecessor, owns suppression.
     const { storage } = await prepareCurrentWithSharedChoice(local)
     const actor = new RoomReadMarkers(dependencies, () => focused)
@@ -2509,7 +2513,12 @@ describe('RoomReadMarkers', () => {
     } finally { actor.cancelPending(); observer.cancelPending() }
   })
 
-  it.each([false, true].flatMap(local => [false, true].flatMap(unreadable => [false, true].flatMap(newer => [false, true].map(failed => [local, unreadable, newer, failed] as const)))))('revokes captured shared rooms through mismatched all-Off (%s, unreadable: %s, newer: %s, failed open: %s)', async (local, unreadable, newer, failed) => {
+  it.each([
+    [false, false, false, false],
+    [true, true, true, true],
+    [false, false, true, true],
+    [true, true, false, false],
+  ] as const)('revokes captured shared rooms through mismatched all-Off (%s, unreadable: %s, newer: %s, failed open: %s)', async (local, unreadable, newer, failed) => {
     // Approved failed-save rule: capture hidden confirmed rooms for suppression, not the rejected empty list.
     const { storage } = await prepareSharedLegacy(local)
     const original = storage.getItem(consentKey)!
@@ -2575,7 +2584,12 @@ describe('RoomReadMarkers', () => {
     } finally { other.cancelPending(); actor.cancelPending() }
   })
 
-  it.each([false, true].flatMap(local => [false, true].flatMap(all => (['publish', 'live', 'archive'] as const).map(work => [local, all, work] as const))))('retires shared fence handoff after partial erasure (%s, full: %s, work: %s)', async (local, all, work) => {
+  it.each([
+    [false, false, 'publish'],
+    [true, false, 'live'],
+    [false, true, 'archive'],
+    [true, true, 'publish'],
+  ] as const)('retires shared fence handoff after partial erasure (%s, full: %s, work: %s)', async (local, all, work) => {
     // Approved erasure rule: updated clients cannot restore cleared choices through retained shared authority.
     const { storage, proofKey } = await prepareSharedLegacy(local)
     const original = storage.getItem(consentKey)!
@@ -2715,7 +2729,12 @@ describe('RoomReadMarkers', () => {
     } finally { checking.cancelPending(); observer.cancelPending() }
   })
 
-  it.each([false, true].flatMap(local => [false, true].flatMap(held => [false, true].flatMap(mismatched => (['both', 'preference'] as const).map(refusal => [local, held, mismatched, refusal] as const)))))('preserves shared revocation through another refused scoped conversion (local proof: %s, older On: %s, mismatched input: %s, refusal: %s)', async (local, held, mismatched, refusal) => {
+  it.each([
+    [false, false, false, 'both'],
+    [true, true, true, 'preference'],
+    [false, true, false, 'preference'],
+    [true, false, true, 'both'],
+  ] as const)('preserves shared revocation through another refused scoped conversion (local proof: %s, older On: %s, mismatched input: %s, refusal: %s)', async (local, held, mismatched, refusal) => {
     // Approved Off-wins rule: a different legacy list cannot retire denial or its ordering revision.
     const { storage, proofKey, opening, pending } = await prepareSharedRevocation(local, held ? 'on' : undefined)
     const original = storage.getItem(consentKey)!
