@@ -166,8 +166,8 @@ fn strict_deadline_timer(
     };
     let block = RcBlock::new(move || {
         let offset = deadline_offset_ns(Instant::now(), deadline);
-        // Act before logging: writing a debug line from this queue's thread
-        // took 7 to 13 ms in live quits, which delayed the exit and the reply.
+        // A synchronous debug sink can block, so the callback acts before it
+        // logs.
         fire();
         tracing::debug!(deadline_offset_ns = offset, "Quit deadline timer fired");
     });

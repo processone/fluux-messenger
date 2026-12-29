@@ -1563,8 +1563,8 @@ fn save_exit_window_state(_app: &tauri::AppHandle) {
 fn schedule_tauri_exit(app: &tauri::AppHandle, deadline: Instant) {
     let handle = app.clone();
     let exit = move || {
-        // Exit before logging: on the macOS timer's thread a debug line can
-        // take about 10 ms to write.
+        // A synchronous debug sink can block, so the exit is requested before
+        // it is logged.
         handle.exit(0);
         tracing::debug!("Graceful shutdown fallback forcing the Tauri exit");
     };
