@@ -726,7 +726,6 @@ function ChatLayoutContent() {
     }
   }, [status, sidebarView, activeJid, activeRoomJid, roomCount, activateRoom, navigateToRooms])
 
-  // Ensure container has focus for keyboard shortcuts on mount and when window becomes visible
   useEffect(() => {
     // An open modal keeps focus: from the shell, the next Tab would reach the page behind it.
     const focusContainer = () => {
@@ -737,9 +736,11 @@ function ChatLayoutContent() {
     // Use setTimeout to ensure the element is mounted and any dialogs have closed
     const focusTimer = setTimeout(focusContainer, 100)
 
-    // Re-focus when window becomes visible (e.g., after switching apps)
     const handleVisibilityChange = () => {
-      if (document.visibilityState === 'visible') focusContainer()
+      // WKWebView can preserve field focus across Home; taking it back here dismisses the iOS keyboard.
+      if (document.visibilityState === 'visible' && !containerRef.current?.contains(document.activeElement)) {
+        focusContainer()
+      }
     }
 
     document.addEventListener('visibilitychange', handleVisibilityChange)

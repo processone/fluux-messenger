@@ -65,6 +65,7 @@ export const changelog: ChangelogEntry[] = [
     }, {
       type: 'fixed',
       items: [
+        'On iPhone, you can keep typing in Search after returning from the Home Screen, without tapping the search field again.',
         'Search now leaves out messages and mentions from people you ignore in a room, and the replies quoting them, in the results and the search preview. Older messages and reactions that carry only a nickname stay visible in Search, because Fluux cannot confirm who wrote them, unless you ignored that person in a room that knows people only by nickname.',
         'On Android, if the first message from a contact was saved before Android stopped Fluux, the chat appears in Messages the next time you open the app. You do not need to tap the notification.',
         'On Android, tapping a message notification while Fluux is still running in the background now opens that chat or room. Fluux used to come forward on the screen it was showing',
