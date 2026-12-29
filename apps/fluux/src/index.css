@@ -1576,6 +1576,13 @@ html, body {
   outline-offset: 2px;
 }
 
+/* A field drawn as one box around a text input and fixed text beside it: the
+ * box carries the clicked or keyboard indicator; its input has `no-focus-ring`. */
+.user-interacted .text-field-group:focus-within {
+  outline: 2px solid var(--fluux-focus-ring);
+  outline-offset: 2px;
+}
+
 /* Flush rows must keep their indicator inside scrolling/clipped containers. */
 .user-interacted :is(.focus-ring-inset, .sidebar-row, .command-row, [role^="menuitem"], [role="option"], .window-control, .xmpp-console-entry):focus-visible,
 .user-interacted:not([data-focus-modality="pointer"]) .keyboard-focus-row {
