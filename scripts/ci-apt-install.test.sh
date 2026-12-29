@@ -7,8 +7,9 @@
 # fails the step.
 #
 # Stand-ins replace timeout, sleep, id, dpkg and the two apt helper scripts.
-# The timeout stand-in charges a cut try its limit plus the 10 s kill delay to a
-# clock file and, like a cut apt-get, leaves a process running in the try's own
+# The timeout stand-in logs whether it was given exactly the download-only
+# command, and charges a cut try its limit plus the kill delay it was given to a
+# clock file; like a cut apt-get, a cut try leaves a process running in its own
 # process group. sleep charges the clock its argument.
 #
 # Usage: scripts/ci-apt-install.test.sh
@@ -59,9 +60,11 @@ echo $(( $(cat "$STUB_WORK/clock") + $1 )) > "$STUB_WORK/clock"
 SH
 cat > "$WORK/bin/timeout" <<'SH'
 #!/usr/bin/env bash
-# timeout --kill-after=10 <limit> <command>...
+# timeout --kill-after=<grace> <limit> <command>...
+grace=${1#--kill-after=}
 limit=$2
 shift 2
+download=(bash -c 'apt-get update && apt-get install --download-only -y "$@"' _ libwebkit2gtk-4.1-dev patchelf)
 outcome=$(head -n 1 "$STUB_WORK/outcomes")
 sed -i 1d "$STUB_WORK/outcomes"
 state=clean
@@ -69,15 +72,15 @@ if [ -s "$STUB_WORK/linger.pid" ] && [ -d "/proc/$(cat "$STUB_WORK/linger.pid")"
     ! grep -q '^State:[[:space:]]*Z' "/proc/$(cat "$STUB_WORK/linger.pid")/status" 2>/dev/null; then
     state=still-running
 fi
-if [ "$1" = bash ]; then
-    echo "download $limit $state" >> "$STUB_WORK/log"
+if [ "$*" = "${download[*]}" ]; then
+    echo "download $limit+$grace $state" >> "$STUB_WORK/log"
 else
-    echo "install $limit $*" >> "$STUB_WORK/log"
+    echo "run $limit+$grace $*" >> "$STUB_WORK/log"
 fi
 charge() { echo $(( $(cat "$STUB_WORK/clock") + $1 )) > "$STUB_WORK/clock"; }
 case $outcome in
     cut)
-        charge $((limit + 10))
+        charge $((limit + grace))
         # setsid makes this process, whose number the caller holds, lead a new
         # group; the sleep left in it stands for apt-get outliving timeout.
         exec setsid bash -c '"$REAL_SLEEP" 60 & echo $! > "$STUB_WORK/linger.pid"; echo $! >> "$STUB_WORK/lingerers"; exit 124'
@@ -109,7 +112,7 @@ alive() {
 # Every listed mirror is slow: the case of batch pull request #2587's Rust job.
 status=$(run cut cut cut)
 check "three cut tries fail the step, switching mirrors only between tries" \
-    "$(printf '124\nprepare\ndownload 300 clean\nnext-mirror\ndownload 300 clean\nnext-mirror\ndownload 300 clean')" \
+    "$(printf '124\nprepare\ndownload 300+10 clean\nnext-mirror\ndownload 300+10 clean\nnext-mirror\ndownload 300+10 clean')" \
     "$(printf '%s\n' "$status"; cat "$WORK/log")"
 check "the failed step stays inside its 1,000-second budget" "yes" \
     "$([ "$(cat "$WORK/clock")" -le 1000 ] && echo yes || echo "no: $(cat "$WORK/clock") s")"
@@ -117,12 +120,12 @@ check "the last cut try leaves nothing running" "gone" "$(alive)"
 
 status=$(run cut ok ok)
 check "after a cut try the next mirror delivers and the packages install once, offline" \
-    "$(printf '0\nprepare\ndownload 300 clean\nnext-mirror\ndownload 300 clean\ninstall 240 apt-get install --no-download -y libwebkit2gtk-4.1-dev patchelf')" \
+    "$(printf '0\nprepare\ndownload 300+10 clean\nnext-mirror\ndownload 300+10 clean\nrun 240+10 apt-get install --no-download -y libwebkit2gtk-4.1-dev patchelf')" \
     "$(printf '%s\n' "$status"; cat "$WORK/log")"
 
 status=$(run ok 100)
 check "a failed installation fails the step" \
-    "$(printf '100\nprepare\ndownload 300 clean\ninstall 240 apt-get install --no-download -y libwebkit2gtk-4.1-dev patchelf')" \
+    "$(printf '100\nprepare\ndownload 300+10 clean\nrun 240+10 apt-get install --no-download -y libwebkit2gtk-4.1-dev patchelf')" \
     "$(printf '%s\n' "$status"; cat "$WORK/log")"
 
 [ "$failures" -eq 0 ]
