@@ -4800,6 +4800,25 @@ export async function getMessages<K extends ArchiveKind>(
   return read.status === 'ok' ? read.value : []
 }
 
+export async function getCachedChatIds(scopeJid: string): Promise<string[]> {
+  if (!isIndexedDBAvailable()) return []
+  try {
+    const db = await getDB(scopeJid)
+    const tx = db.transaction(MESSAGES_STORE, 'readonly')
+    const ids: string[] = []
+    // Visit each conversation once without decoding its history.
+    let cursor = await tx.store.index('conversationId').openKeyCursor(undefined, 'nextunique')
+    while (cursor) {
+      ids.push(cursor.key)
+      cursor = await cursor.continue()
+    }
+    return ids
+  } catch (error) {
+    console.warn('Failed to read cached chat IDs:', error)
+    return []
+  }
+}
+
 /** Count every stored message of one kind, across all entities. */
 export async function getTotalMessageCount(kind: ArchiveKind): Promise<number> {
   try {

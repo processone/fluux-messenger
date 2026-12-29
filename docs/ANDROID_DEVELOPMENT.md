@@ -411,10 +411,13 @@ Fluux from Recents before tapping a surviving alert, so the tap creates the
 activity instead of reusing its task. Background and stop that new process,
 leave its task in Recents, then open Fluux from the launcher. It should open
 the conversation list without replaying the tap that created the task.
-Also check a first message from a known contact with no previous chat. The
-message can reach the durable cache before the conversation list is saved;
-tapping its alert should open the chat even if you start Fluux from the
-launcher first. Verify a warm tap still opens the sender's conversation.
+Also check a first message from a known contact with no previous chat. Record
+when the message arrives, when the alert posts, and when `am kill` runs. Stop
+Fluux within two seconds of the alert, then start it from the launcher without
+tapping the notification. Messages should list the contact. Open that row and
+check the cached first message, without another delivery or a server archive
+result. Compare with the same timed run on an unchanged build. In a separate
+run, verify that tapping the surviving alert opens the same chat.
 Use `am kill`, not `am force-stop`, which removes the notification you need
 to tap.
 

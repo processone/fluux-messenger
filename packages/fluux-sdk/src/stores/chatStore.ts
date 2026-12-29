@@ -68,6 +68,8 @@ import {
 import * as notifState from './shared/notificationState'
 import { isRenderableStoredMessage } from '../utils/messageRenderability'
 import { connectionStore } from './connectionStore'
+import { rosterStore } from './rosterStore'
+import { getLocalPart } from '../core/jid'
 import { buildScopedStorageKey, captureStorageScope, getStorageScopeJid } from '../utils/storageScope'
 import { logUnreadRaises } from './shared/unreadLog'
 import { resolveCoverageBottom } from './shared/mamCoverage'
@@ -1077,6 +1079,7 @@ interface ChatState {
   verifyConversationCoverageBottom: (conversationId: string) => Promise<boolean>
   pendingArchiveWrite: (conversationId: string) => Promise<boolean> | undefined
   hasConversation: (id: string) => boolean
+  restoreMissingRosterChats: () => Promise<void>
   archiveConversation: (id: string) => void
   unarchiveConversation: (id: string) => void
   beginReconnectArchiveCapture: () => { isCurrent: () => boolean; finish: () => void }
@@ -3099,6 +3102,32 @@ export const chatStore = createStore<ChatState>()(
 
       hasConversation: (id) => {
         return get().conversations.has(id)
+      },
+
+      restoreMissingRosterChats: async () => {
+        const scope = captureStorageScope()
+        const epoch = chatCacheEpoch
+        const roster = rosterStore.getState()
+        if (!scope.jid || roster.accountJid !== scope.jid || !roster.isLoaded) return
+        const snapshotKey = getScopedStorageKey(scope.jid)
+        const isCurrent = () => scope.isCurrent() && epoch === chatCacheEpoch
+          && unloadedChat?.key !== snapshotKey
+        const canRestore = (id: string) => !get().hasConversation(id) && !get().isArchived(id)
+          && currentChatEntityEpoch(id) === 0 && rosterStore.getState().getContact(id)
+        if (!isCurrent() || ![...roster.contacts.keys()].some(canRestore)) return
+
+        // WebView can commit message rows before its separate conversation snapshot reaches disk.
+        for (const id of await messageCache.getCachedChatIds(scope.jid)) {
+          if (!isCurrent()) return
+          if (!canRestore(id)) continue
+          const [message] = await get().loadMessagesFromCache(id, { peek: true, limit: 1 })
+          if (!isCurrent()) return
+          const contact = canRestore(id)
+          if (!contact || !message || message.isOutgoing) continue
+          get().addConversation({ id, type: 'chat', name: contact.name || getLocalPart(id),
+            unreadCount: message.isRetracted ? 0 : 1, historyFloor: message.timestamp,
+            lastMessage: isPreviewableMessage(message) ? message : undefined })
+        }
       },
 
       archiveConversation: (id) => {
