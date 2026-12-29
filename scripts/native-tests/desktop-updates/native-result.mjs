@@ -111,24 +111,28 @@ export async function writeNativeResult(evidence,root,outcome,{discard=false,rem
   await persist(evidence,outcome)
 }
 
-export function cleanupCommandRecorder(evidence,outcome,record) {
+export function cleanupCommandRecorder(evidence,outcome,record,errors=[]) {
   return command=>{
-    if(!/^[a-z0-9-]+$/.test(command))throw new Error('Invalid cleanup command label')
-    const startedAt=new Date().toISOString()
-    outcome.cleanupCommand=command
-    outcome.cleanupCommandStartedAt=startedAt
-    const temporary=join(evidence,`.native-results-${randomUUID()}.tmp`)
     try {
-      writeFileSync(temporary,JSON.stringify({...outcome,result:'incomplete',cleanup:'pending'},null,2)+'\n',{flag:'wx',mode:0o600})
-      renameSync(temporary,join(evidence,'native-results.json'))
-    } finally {rmSync(temporary,{force:true})}
-    record({event:'native-cleanup-command-start',command,startedAt})
+      if(!/^[a-z0-9-]+$/.test(command))throw new Error('Invalid cleanup command label')
+      const startedAt=new Date().toISOString()
+      outcome.cleanupCommand=command
+      outcome.cleanupCommandStartedAt=startedAt
+      const temporary=join(evidence,`.native-results-${randomUUID()}.tmp`)
+      try {
+        try {
+          writeFileSync(temporary,JSON.stringify({...outcome,result:'incomplete',cleanup:'pending'},null,2)+'\n',{flag:'wx',mode:0o600})
+          renameSync(temporary,join(evidence,'native-results.json'))
+        } finally {rmSync(temporary,{force:true})}
+      } catch(error) {errors.push(error)}
+      record({event:'native-cleanup-command-start',command,startedAt})
+    } catch(error) {errors.push(error)}
   }
 }
 
-export async function runNativeProof({evidence,root,outcome,record,work,cleanup}) {
+export async function runNativeProof({evidence,root,outcome,record,work,cleanup,cleanupErrors=[]}) {
   let failure,failed=false
-  const errors=[]
+  const errors=cleanupErrors
   const clean=async action=>{try {await action()}catch(error){errors.push(error)}}
   try {await work()}
   catch(error) {

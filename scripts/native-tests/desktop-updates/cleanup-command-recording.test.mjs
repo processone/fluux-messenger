@@ -103,3 +103,29 @@ test('The chosen cleanup investigation does not attribute a later action to an e
   assert.equal(final.cleanup,'complete')
   assert.equal(Object.hasOwn(final,'cleanupCommand'),false)
 })
+
+for(const failure of ['result checkpoint','journal'])test(`Review finding: ${failure} write failure cannot prevent restoration`,async t=>{
+  const base=await mkdtemp(join(tmpdir(),'fluux-cleanup-failure-'))
+  t.after(()=>rm(base,{recursive:true,force:true}))
+  const evidence=join(base,'evidence'),root=join(base,'private'),marker=join(base,'restored')
+  await mkdir(evidence);await mkdir(root)
+  const outcome={result:'incomplete',cleanup:'pending'},cleanupErrors=[],journal=[]
+  const record=()=>{}
+  const recorderEvidence=failure==='result checkpoint'?join(base,'not-a-directory'):evidence
+  if(failure==='result checkpoint')writeFileSync(recorderEvidence,'not a directory')
+  const recordCommand=cleanupCommandRecorder(recorderEvidence,outcome,event=>{
+    if(failure==='journal')throw new Error('Journal is unavailable')
+    journal.push(event)
+  },cleanupErrors)
+  const complete=await runNativeProof({evidence,root,outcome,record,cleanupErrors,work:async()=>{},cleanup:[async()=>{
+    recordCommand('security-remove-trusted-cert')
+    execFileSync(process.execPath,['-e',"require('node:fs').writeFileSync(process.argv[1],'restored')",marker])
+  }]})
+  assert.equal(complete,false)
+  assert.equal(await readFile(marker,'utf8'),'restored')
+  const result=JSON.parse(await readFile(join(evidence,'native-results.json'),'utf8'))
+  assert.equal(result.cleanup,'failed')
+  assert.equal(result.result,'incomplete')
+  assert.equal(result.cleanupErrors.length,1)
+  if(failure==='result checkpoint')assert.equal(journal[0].command,'security-remove-trusted-cert')
+})

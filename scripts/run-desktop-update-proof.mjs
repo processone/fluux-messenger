@@ -37,7 +37,8 @@ const journal=join(evidence,'native-events.jsonl')
 await writeFile(journal,'',{flag:'wx',mode:0o600})
 const record=event=>appendFileSync(journal,JSON.stringify(event)+'\n')
 const outcome={head,platform:process.platform,arch:process.arch,scenarios:[],limitations:['Recompiled legacy source, not the publicly signed production binary.','Disposable updater signing, ad-hoc Mac signing and unsigned Windows packages do not qualify production Gatekeeper, notarization or Authenticode.'],cleanup:'pending',result:'incomplete'}
-const recordCleanup=cleanupCommandRecorder(evidence,outcome,record)
+const cleanupErrors=[]
+const recordCleanup=cleanupCommandRecorder(evidence,outcome,record,cleanupErrors)
 let installation,profiles,resources,mapping,services,runtime
 const port=async()=>{
   const server=createServer()
@@ -46,7 +47,7 @@ const port=async()=>{
   await new Promise(resolve=>server.close(resolve))
   return value
 }
-const complete=await runNativeProof({evidence,root,outcome,record,work:async()=>{
+const complete=await runNativeProof({evidence,root,outcome,record,cleanupErrors,work:async()=>{
   const certRoot=join(root,'certificates');await mkdir(certRoot)
   const certificates=await createLocalCertificates(certRoot)
   installation=await hostedInstallation(root,record)

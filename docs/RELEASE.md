@@ -980,9 +980,9 @@ action, the controller attempts to persist its zero-based index as `cleanupActio
 installed app, close the driver, close services, restore profiles, restore credentials/trust,
 remove the owned installation, then restore host mappings. The field is the last successfully
 persisted restoration attempt marker, not proof of the active action or its restoration.
-Restoration continues after a failed action-index checkpoint, which can leave the preceding
-marker on disk. A failed command-start checkpoint stops that command. Before each instrumented cleanup command starts, the controller also atomically
-records its fixed, non-private label and UTC start time as `cleanupCommand` and
+Restoration continues after a failed checkpoint write, which can leave the preceding
+marker on disk; the failed write makes cleanup fail. Before each instrumented cleanup command
+starts, the controller also atomically records its fixed, non-private label and UTC start time as `cleanupCommand` and
 `cleanupCommandStartedAt`; the journal retains the same markers. These are attempted-start
 markers, not proof that the command actually started or completed. They do not impose a
 deadline. The loop removes these fields and the index after all restoration attempts. Interrupted or failed
