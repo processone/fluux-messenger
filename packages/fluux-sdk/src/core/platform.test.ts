@@ -4,14 +4,17 @@ import { buildUserAgentElement } from './userAgent'
 
 afterEach(() => vi.unstubAllGlobals())
 
-describe.each(['android', 'ios'])('Tauri on %s', (os) => {
-  it('identifies the app as mobile from the first XMPP platform read', () => {
-    // Use the globals injected by Tauri so the real plugin reads the host OS.
+describe.each([
+  { family: 'mobile', systems: ['android', 'ios'], type: 'phone', name: 'Fluux Mobile', node: 'https://fluux.io/mobile' },
+  { family: 'desktop', systems: ['macos', 'windows', 'linux', undefined], type: 'pc', name: 'Fluux Desktop', node: 'https://fluux.io/desktop' },
+])('Tauri $family identity', ({ systems, type, name, node }) => {
+  it.each(systems)('uses this identity from the first XMPP platform read (OS plugin value: %s)', (os) => {
+    // Inject only the host readings; the SDK calls the real OS plugin.
     vi.stubGlobal('__TAURI_INTERNALS__', {})
-    vi.stubGlobal('__TAURI_OS_PLUGIN_INTERNALS__', { platform: os, os_type: os })
+    if (os !== undefined) vi.stubGlobal('__TAURI_OS_PLUGIN_INTERNALS__', { platform: os, os_type: os })
 
-    expect.soft(getClientIdentity()).toEqual({ category: 'client', type: 'phone', name: 'Fluux Mobile' })
-    expect.soft(getCapsNode()).toBe('https://fluux.io/mobile')
-    expect(buildUserAgentElement().getChildText('device')).toBe('Fluux Mobile')
+    expect.soft(getClientIdentity()).toEqual({ category: 'client', type, name })
+    expect.soft(getCapsNode()).toBe(node)
+    expect(buildUserAgentElement().getChildText('device')).toBe(name)
   })
 })
