@@ -350,11 +350,13 @@ publishes the bar's side insets, in density-independent pixels, as
 each and the matching `env()` inset, so a WebView that already counts the bar never adds it
 twice, and the display cutout on the other side keeps its own inset. The app's side padding
 and the landscape pane rule in `usePaneMode.ts` both read those two values. Touch menus
-also use them for their bounds, even while open. In Android landscape, expanded code
-uses them to keep the panel and its controls between the side insets; the image and
-avatar viewers use them for their media and controls. The scrims still cover the whole
-window. Gesture navigation and portrait report 0 for both native side insets, so only
-the WebView's own side insets apply.
+also use them for their bounds, even while open. In Android landscape, ordinary dialogs
+keep their panels inside both edges without moving the scrim or changing vertical
+placement. Toasts stay at the reading direction's end, inside the safe width, with the
+same vertical anchor. Expanded code keeps its own panel clearance, and the image and
+avatar viewers use the insets for their media and controls. The scrims still cover the
+whole window. Gesture navigation and portrait report 0 for both native side insets, so
+only the WebView's own side insets apply.
 
 ## Proxy, generated configuration and limitations
 

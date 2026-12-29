@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { test, expect, devices, type Locator, type Page } from '@playwright/test'
 import type { DemoClient } from '@fluux/sdk/demo'
+import type { useToastStore } from '../apps/fluux/src/stores/toastStore'
 import { bootDemo } from './harness/demoBoot'
 import { activateChat } from './harness/scrollHarness'
 
@@ -155,3 +156,59 @@ test('avatar Close clears the physical side bar in left-to-right and right-to-le
   await close.tap()
   await expect(viewer).toBeHidden()
 })
+
+// The Android landscape layout must keep dialog panels inside the shared bounds
+// without moving the full-window scrim or changing vertical placement.
+test('Room Settings clears either Android side bar without moving the scrim', async ({ page }) => {
+  // Layout, not the opening scale, determines whether the panel clears the bar.
+  await page.addStyleTag({ content: '[data-modal="true"] > .modal-panel-in { animation-name: none; }' })
+  // Opening the room remounts the theme hook, which would otherwise restore the browser OS.
+  await page.evaluate(() => {
+    const demo = window as unknown as { __setPlatformForTesting(host: { shell: 'web'; os: 'android' }): void }
+    demo.__setPlatformForTesting({ shell: 'web', os: 'android' })
+  })
+  await page.locator('[data-nav="rooms"]').tap()
+  await page.locator('[data-room-jid="team@conference.fluux.chat"]').tap()
+  await page.getByRole('button', { name: 'Room actions', exact: true }).tap()
+  await page.getByText('Manage room', { exact: true }).tap()
+  await page.getByText('Room Settings', { exact: true }).tap()
+
+  const modal = page.locator('[data-modal="true"]')
+  const panel = modal.locator('.fluux-glass')
+  const close = panel.getByRole('button', { name: 'Close', exact: true })
+  const scrim = modal.locator('.modal-scrim')
+  await expect(panel.getByRole('heading', { name: 'Room Settings', exact: true })).toBeVisible()
+  await expect(page.locator('html')).toHaveAttribute('data-platform', 'android')
+  const original = (await panel.boundingBox())!
+  for (const side of ['left', 'right'] as const) {
+    await nativeBar(page, side)
+    await clearsSide(page, panel, side, 'Room Settings panel')
+    await clearsSide(page, close, side, 'Room Settings Close')
+    expect((await panel.boundingBox())!.y).toBe(original.y)
+    expect(await bounds(scrim)).toEqual({ left: 0, right: PIXEL.width })
+  }
+  await close.tap()
+  await expect(panel).toBeHidden()
+})
+
+for (const [direction, end] of [['ltr', 'right'], ['rtl', 'left']] as const) {
+  test(`Android ${direction} toast and Dismiss clear the side bar at inline end`, async ({ page }) => {
+    const notice = 'Copied to clipboard'
+    await page.evaluate(({ direction, notice }) => {
+      document.documentElement.dir = direction
+      const { __toastStore } = window as unknown as { __toastStore: typeof useToastStore }
+      __toastStore.getState().addToast('success', notice, 0)
+    }, { direction, notice })
+    const stack = page.locator('[data-toast-stack]')
+    const toast = stack.getByRole('status').filter({ hasText: notice })
+    const dismiss = toast.getByRole('button', { name: 'Dismiss', exact: true })
+    const message = toast.getByText(notice, { exact: true })
+    await expect(message).toBeVisible()
+    await nativeBar(page, end)
+    await clearsSide(page, toast, end, 'Toast')
+    await clearsSide(page, message, end, 'Toast message')
+    await clearsSide(page, dismiss, end, 'Toast Dismiss')
+    await dismiss.tap()
+    await expect(toast).toBeHidden()
+  })
+}
