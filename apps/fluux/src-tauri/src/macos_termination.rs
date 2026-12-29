@@ -74,6 +74,7 @@ struct Shutdown {
 static SHUTDOWN: OnceLock<Shutdown> = OnceLock::new();
 static DEFERRED: DeferredQuit = DeferredQuit::new();
 static FALLBACK: OnceLock<DispatchRetained<DispatchSource>> = OnceLock::new();
+static TAURI_EXIT: OnceLock<DispatchRetained<DispatchSource>> = OnceLock::new();
 
 pub(super) fn install(
     deadline: Arc<OnceLock<Instant>>,
@@ -169,6 +170,16 @@ fn strict_deadline_timer(
     let start = DispatchTime::try_from(remaining).expect("quit delay is at most two seconds");
     timer.set_timer(start, DispatchTime::FOREVER.0, 0);
     timer
+}
+
+/// Runs the forced Tauri exit for app-menu Quit and Command-Q at the shared
+/// deadline. Only the first call arms a timer, so that deadline never moves.
+/// The timer stays in a static: releasing the last reference to a dispatch
+/// source frees its handler before it fires.
+pub(super) fn exit_at(deadline: Instant, exit: impl Fn() + Send + Sync + 'static) {
+    TAURI_EXIT
+        .get_or_init(|| strict_deadline_timer(deadline, exit))
+        .activate();
 }
 
 extern "C-unwind" {
@@ -270,6 +281,19 @@ mod tests {
         let fired_at = receive.recv_timeout(Duration::from_secs(2));
         timer.cancel();
         assert!(fired_at.expect("the queued fallback did not run") >= deadline);
+    }
+
+    #[test]
+    fn menu_quit_exit_fallback_fires_after_scheduling_returns() {
+        // The menu Quit and Command-Q fallback must still exit when the
+        // interface never acknowledges, and not before its deadline.
+        let deadline = Instant::now() + Duration::from_millis(100);
+        let (send, receive) = mpsc::channel();
+        exit_at(deadline, move || {
+            let _ = send.send(Instant::now());
+        });
+        let fired_at = receive.recv_timeout(Duration::from_secs(2));
+        assert!(fired_at.expect("the exit fallback never fired") >= deadline);
     }
 
     #[test]

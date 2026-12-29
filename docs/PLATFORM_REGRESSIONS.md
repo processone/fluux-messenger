@@ -175,7 +175,8 @@ server and contact outside the guest. Also verify the guest reaches the login sc
 reboots, or powers off, respectively. Withhold the renderer's shutdown acknowledgment
 in a separate native Quit run to verify that AppKit can proceed at the original two-second
 deadline. A second Quit while cleanup is pending must neither start a new wait nor cut
-short the first one.
+short the first one. Withhold it too in separate app-menu Quit and Command-Q runs: the
+forced exit must fire within 10 ms after that deadline, never before it.
 
 For the macOS unread widget, also qualify gallery registration, signed shared-container reads,
 row links, closed-window updates, stale snapshots, sign-out, and app replacement, as listed in

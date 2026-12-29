@@ -1562,9 +1562,18 @@ fn save_exit_window_state(_app: &tauri::AppHandle) {
 
 fn schedule_tauri_exit(app: &tauri::AppHandle, deadline: Instant) {
     let handle = app.clone();
+    let exit = move || {
+        tracing::debug!("Graceful shutdown fallback forcing the Tauri exit");
+        handle.exit(0);
+    };
+    // While macOS quits, a sleeping thread can wake tens of milliseconds past
+    // the deadline; the strict timer fires on it.
+    #[cfg(target_os = "macos")]
+    macos_termination::exit_at(deadline, exit);
+    #[cfg(not(target_os = "macos"))]
     std::thread::spawn(move || {
         std::thread::sleep(deadline.saturating_duration_since(Instant::now()));
-        handle.exit(0);
+        exit();
     });
 }
 
@@ -2888,6 +2897,7 @@ fn main() {
                 return;
             }
             api.prevent_exit();
+            tracing::debug!("Tauri exit deferred for graceful shutdown");
             save_exit_window_state(_app_handle);
             emit_graceful_shutdown(_app_handle, &keepalive_flag_for_run);
             schedule_tauri_exit(_app_handle, deadline);
