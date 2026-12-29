@@ -32,28 +32,32 @@ check() {
 list="$WORK/apt-mirrors.txt"
 printf 'http://azure.archive.ubuntu.com/ubuntu/\tpriority:1\nhttps://archive.ubuntu.com/ubuntu/\tpriority:2\nhttps://security.ubuntu.com/ubuntu/\tpriority:3\n' > "$list"
 
+# A nonzero exit would fail the install step, so each switch asserts it too.
 out=$(bash "$NEXT" "$list")
+status=$?
 check "a cut try moves the Azure mirror behind archive.ubuntu.com" \
-    "$(printf 'https://archive.ubuntu.com/ubuntu/\tpriority:1\nhttps://security.ubuntu.com/ubuntu/\tpriority:2\nhttp://azure.archive.ubuntu.com/ubuntu/\tpriority:3')" \
-    "$(cat "$list")"
+    "$(printf '0 https://archive.ubuntu.com/ubuntu/\tpriority:1\nhttps://security.ubuntu.com/ubuntu/\tpriority:2\nhttp://azure.archive.ubuntu.com/ubuntu/\tpriority:3')" \
+    "$status $(cat "$list")"
 check "the notice names the mirror the next try asks first" \
     "::notice::Next apt try asks https://archive.ubuntu.com/ubuntu/ first; http://azure.archive.ubuntu.com/ubuntu/ moves to the end" \
     "$out"
 
 bash "$NEXT" "$list" >/dev/null
+status=$?
 check "a second cut try moves archive.ubuntu.com behind security.ubuntu.com" \
-    "$(printf 'https://security.ubuntu.com/ubuntu/\tpriority:1\nhttp://azure.archive.ubuntu.com/ubuntu/\tpriority:2\nhttps://archive.ubuntu.com/ubuntu/\tpriority:3')" \
-    "$(cat "$list")"
+    "$(printf '0 https://security.ubuntu.com/ubuntu/\tpriority:1\nhttp://azure.archive.ubuntu.com/ubuntu/\tpriority:2\nhttps://archive.ubuntu.com/ubuntu/\tpriority:3')" \
+    "$status $(cat "$list")"
 
 # apt orders by priority, not by line: the mirror with the lowest number is first.
 printf 'https://archive.ubuntu.com/ubuntu/\tpriority:2\nhttp://azure.archive.ubuntu.com/ubuntu/\tpriority:1\n' > "$list"
 bash "$NEXT" "$list" >/dev/null
+status=$?
 check "the first mirror is the lowest priority number, wherever its line is" \
-    "$(printf 'https://archive.ubuntu.com/ubuntu/\tpriority:1\nhttp://azure.archive.ubuntu.com/ubuntu/\tpriority:2')" \
-    "$(cat "$list")"
+    "$(printf '0 https://archive.ubuntu.com/ubuntu/\tpriority:1\nhttp://azure.archive.ubuntu.com/ubuntu/\tpriority:2')" \
+    "$status $(cat "$list")"
 
 # Metadata other than a priority could restrict a mirror to some files; leave it.
-# Each of these still exits 0, so the retry wrapper goes on to the next try.
+# Each of these still exits 0, so the install script goes on to the next try.
 printf 'http://azure.archive.ubuntu.com/ubuntu/\tpriority:1 type:deb\nhttps://archive.ubuntu.com/ubuntu/\tpriority:2\n' > "$list"
 before=$(cat "$list")
 bash "$NEXT" "$list" >/dev/null

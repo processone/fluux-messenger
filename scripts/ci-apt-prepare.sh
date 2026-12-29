@@ -3,8 +3,9 @@
 # Make apt give up on a stalled mirror quickly instead of waiting out the job.
 #
 # Retries and timeouts apply per file inside one apt run; scripts/ci-retry.sh
-# bounds the whole run. The Microsoft package source is dropped because no job
-# installs from it, yet a refusal from it fails every `apt-get update`.
+# or scripts/ci-apt-install.sh bounds the whole run. The Microsoft package
+# source is dropped because no job installs from it, yet a refusal from it fails
+# every `apt-get update`.
 #
 set -euo pipefail
 

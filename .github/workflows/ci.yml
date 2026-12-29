@@ -93,6 +93,9 @@ jobs:
       - name: Test the apt mirror switch
         run: scripts/ci-apt-next-mirror.test.sh
 
+      - name: Test the bounded apt install
+        run: scripts/ci-apt-install.test.sh
+
       # The PR's file list comes from the API rather than `git diff`: it is the
       # diff GitHub itself computes, so it is immune to force-pushes, rebases
       # and shallow clones, and needs no fetch-depth tuning. A failure here
