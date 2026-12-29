@@ -165,11 +165,11 @@ fn strict_deadline_timer(
         )
     };
     let block = RcBlock::new(move || {
-        tracing::debug!(
-            deadline_offset_ns = deadline_offset_ns(Instant::now(), deadline),
-            "Quit deadline timer fired"
-        );
+        let offset = deadline_offset_ns(Instant::now(), deadline);
+        // Act before logging: writing a debug line from this queue's thread
+        // took 7 to 13 ms in live quits, which delayed the exit and the reply.
         fire();
+        tracing::debug!(deadline_offset_ns = offset, "Quit deadline timer fired");
     });
     unsafe { timer.set_event_handler_with_block(RcBlock::as_ptr(&block)) };
     let remaining = deadline.saturating_duration_since(Instant::now());

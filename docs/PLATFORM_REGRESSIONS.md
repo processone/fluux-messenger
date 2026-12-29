@@ -178,7 +178,9 @@ deadline. A second Quit while cleanup is pending must neither start a new wait n
 short the first one. Withhold it too in separate app-menu Quit and Command-Q runs. In
 each withheld run, the debug line `Quit deadline timer fired` records `deadline_offset_ns`,
 the signed time from the armed deadline to the timer callback; it must be between 0 and
-10 ms, and the app must then exit normally.
+10 ms. The forced exit line `Graceful shutdown fallback forcing the Tauri exit`, or
+AppKit's `AppKit termination accepted reason=fallback`, must come at most 2010 ms after
+the deferral line, and the app must then exit normally.
 
 For the macOS unread widget, also qualify gallery registration, signed shared-container reads,
 row links, closed-window updates, stale snapshots, sign-out, and app replacement, as listed in
