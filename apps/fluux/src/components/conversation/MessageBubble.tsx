@@ -652,6 +652,7 @@ export const MessageBubble = memo(function MessageBubble({
     const anchor = event.currentTarget
     longPressFired.current = false
     longPressTimer.current = setTimeout(() => {
+      longPressTimer.current = null
       if (!hasMessageActionsRef.current) return
       longPressFired.current = true
       setActionAnchor(anchor)

@@ -52,7 +52,7 @@ describe('message right-click menu', () => {
     expect(m).toHaveStyle({ left: '120px', top: '80px' })
     const items = within(m).getAllByRole('button').map((b) => b.getAttribute('aria-label') ?? b.textContent)
     expect(items.slice(0, 4)).toEqual(['chat.reactWith', 'chat.reactWith', 'chat.reactWith', 'chat.moreReactions'])
-    expect(items.slice(4, 7)).toEqual(['chat.reply', 'chat.copyMessage', 'chat.saveMessage'])
+    expect(items.slice(4)).toEqual(['chat.reply', 'chat.copyMessage', 'chat.saveMessage'])
     fireEvent.click(within(m).getByRole('button', { name: 'chat.reply' }))
     expect(p.onReply).toHaveBeenCalledOnce()
     expect(menu()).toBeNull()
@@ -74,13 +74,29 @@ describe('message right-click menu', () => {
     return fireEvent(target, event)
   }
 
-  it('shows one touch sheet and no pointer menu when a held message also produces a touch contextmenu', () => {
+  it('opens no pointer menu for a touch contextmenu while the hold is still pending', () => {
     vi.useFakeTimers()
     try {
       render(<MessageBubble {...props()} />)
       const text = screen.getByText('Hello, world!')
       fireEvent.touchStart(text.closest('[data-msg-chrome]')!)
+      act(() => { vi.advanceTimersByTime(300) })
+      expect(touchContextMenu(text)).toBe(false)
+      expect(menu()).toBeNull()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('shows one touch sheet and no pointer menu for a touch contextmenu after the hold fired and the finger lifted', () => {
+    vi.useFakeTimers()
+    try {
+      render(<MessageBubble {...props()} />)
+      const text = screen.getByText('Hello, world!')
+      const chrome = text.closest('[data-msg-chrome]')!
+      fireEvent.touchStart(chrome)
       act(() => { vi.advanceTimersByTime(500) })
+      fireEvent.touchEnd(chrome)
       expect(screen.getByRole('dialog', { name: 'chat.moreOptions' })).toBeInTheDocument()
       expect(touchContextMenu(text)).toBe(false)
       expect(menu()).toBeNull()
