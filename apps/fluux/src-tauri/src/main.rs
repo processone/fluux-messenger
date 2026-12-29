@@ -19,6 +19,8 @@ mod keychain_refusal;
 mod macos_menu_quit;
 #[cfg(any(target_os = "macos", test))]
 mod macos_secrets;
+#[cfg(target_os = "macos")]
+mod macos_termination;
 
 // The iOS localStorage file format, tested in the native host test suite.
 #[cfg(test)]
@@ -198,7 +200,8 @@ use tauri::menu::{MenuBuilder, PredefinedMenuItem, SubmenuBuilder};
 use keyring::Entry;
 use serde::Serialize;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
+use std::time::{Duration, Instant};
 #[cfg(any(target_os = "linux", target_os = "windows"))]
 use tauri::{
     menu::{Menu, MenuItem},
@@ -964,6 +967,10 @@ fn erase_credentials(coordinator: &credentials::Coordinator) -> Result<(), Strin
 /// Exit the app (called by frontend after graceful disconnect)
 #[tauri::command]
 fn exit_app(app: tauri::AppHandle) {
+    #[cfg(target_os = "macos")]
+    if macos_termination::complete_pending() {
+        return;
+    }
     app.exit(0);
 }
 
@@ -1535,20 +1542,42 @@ fn set_keep_in_tray(
     })
 }
 
+const GRACEFUL_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(2);
+
+fn emit_graceful_shutdown(app: &tauri::AppHandle, keepalive_running: &AtomicBool) {
+    keepalive_running.store(false, Ordering::Relaxed);
+    let _ = app.emit("graceful-shutdown", ());
+}
+
+fn save_exit_window_state(_app: &tauri::AppHandle) {
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    {
+        let _ = _app.save_window_state(
+            StateFlags::SIZE | StateFlags::POSITION | StateFlags::MAXIMIZED | StateFlags::FULLSCREEN,
+        );
+        #[cfg(target_os = "macos")]
+        window_behavior::keep_normal_position(_app);
+    }
+}
+
+fn schedule_tauri_exit(app: &tauri::AppHandle, deadline: Instant) {
+    let handle = app.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(deadline.saturating_duration_since(Instant::now()));
+        handle.exit(0);
+    });
+}
+
 #[cfg(any(target_os = "linux", target_os = "windows"))]
 fn begin_graceful_shutdown(
     app: &tauri::AppHandle,
-    keepalive_running: &Arc<AtomicBool>,
-    graceful_shutdown_started: &Arc<AtomicBool>,
+    keepalive_running: &AtomicBool,
+    graceful_shutdown_deadline: &OnceLock<Instant>,
 ) {
-    keepalive_running.store(false, Ordering::Relaxed);
-    graceful_shutdown_started.store(true, Ordering::Relaxed);
-    let _ = app.emit("graceful-shutdown", ());
-    let handle = app.clone();
-    std::thread::spawn(move || {
-        std::thread::sleep(std::time::Duration::from_secs(2));
-        handle.exit(0);
-    });
+    let deadline = Instant::now() + GRACEFUL_SHUTDOWN_TIMEOUT;
+    let _ = graceful_shutdown_deadline.set(deadline);
+    emit_graceful_shutdown(app, keepalive_running);
+    schedule_tauri_exit(app, deadline);
 }
 
 /// The display server GTK actually opened the window on, read on the main
@@ -1827,18 +1856,10 @@ fn main() {
     let keepalive_running = Arc::new(AtomicBool::new(true));
     let keepalive_flag_for_setup = keepalive_running.clone();
     let keepalive_flag_for_run = keepalive_running.clone();
-    // Tracks whether graceful shutdown has already started so we only prevent
-    // the first exit request. The second request (from frontend or fallback
-    // timer) is allowed to complete and terminate the app.
-    let graceful_shutdown_started = Arc::new(AtomicBool::new(false));
-    let graceful_shutdown_flag_for_run = graceful_shutdown_started.clone();
-    // Tray "Quit" (and the Linux no-tray X-close) start the graceful shutdown
-    // themselves, so they must claim the flag too. Otherwise the frontend's
-    // follow-up `exit_app` looks like a *first* exit request to the run handler
-    // below, which prevents it — leaving the 2s fallback timer as the only way
-    // out, i.e. every tray quit force-killed instead of exiting cleanly.
-    // Underscore-prefixed: only the linux/windows cfg blocks below consume it.
-    let _graceful_shutdown_flag_for_setup = graceful_shutdown_started.clone();
+    // Tray and native quits start cleanup before Tauri sees an exit request.
+    // On macOS, arrival of an AppKit quit must not restart that deadline.
+    let graceful_shutdown_deadline = Arc::new(OnceLock::new());
+    let _graceful_shutdown_deadline_for_setup = graceful_shutdown_deadline.clone();
 
     let app = tauri::Builder::default()
         // Single-instance guard MUST be the first plugin registered (Tauri
@@ -2450,7 +2471,7 @@ fn main() {
                     .tooltip("Fluux Messenger")
                     .on_menu_event({
                         let keepalive_flag = keepalive_flag_for_setup.clone();
-                        let graceful_shutdown_flag = _graceful_shutdown_flag_for_setup.clone();
+                        let graceful_shutdown_deadline = _graceful_shutdown_deadline_for_setup.clone();
                         let last_window_state = last_window_state.clone();
                         let window_hidden_to_tray = window_hidden_to_tray.clone();
                         move |app, event| match event.id.as_ref() {
@@ -2534,7 +2555,7 @@ fn main() {
                                 begin_graceful_shutdown(
                                     app,
                                     &keepalive_flag,
-                                    &graceful_shutdown_flag,
+                                    &graceful_shutdown_deadline,
                                 );
                             }
                             _ => {}
@@ -2597,7 +2618,7 @@ fn main() {
                 let last_window_state_for_close = last_window_state.clone();
                 let window_hidden_to_tray_for_close = window_hidden_to_tray.clone();
                 let keepalive_flag_for_close = keepalive_flag_for_setup.clone();
-                let graceful_shutdown_flag_for_close = _graceful_shutdown_flag_for_setup.clone();
+                let graceful_shutdown_deadline_for_close = _graceful_shutdown_deadline_for_setup.clone();
                 let app_handle_for_close = app.handle().clone();
                 main_window.on_window_event(move |event| {
                     if let WindowEvent::CloseRequested { api, .. } = event {
@@ -2632,7 +2653,7 @@ fn main() {
                             begin_graceful_shutdown(
                                 &app_handle_for_close,
                                 &keepalive_flag_for_close,
-                                &graceful_shutdown_flag_for_close,
+                                &graceful_shutdown_deadline_for_close,
                             );
                             return;
                         }
@@ -2673,7 +2694,7 @@ fn main() {
                     .tooltip("Fluux Messenger")
                     .on_menu_event({
                         let keepalive_flag = keepalive_flag_for_setup.clone();
-                        let graceful_shutdown_flag = _graceful_shutdown_flag_for_setup.clone();
+                        let graceful_shutdown_deadline = _graceful_shutdown_deadline_for_setup.clone();
                         let log_dir_for_tray = log_dir.clone();
                         let window_hidden_to_tray = window_hidden_to_tray.clone();
                         move |app, event| match event.id.as_ref() {
@@ -2701,7 +2722,7 @@ fn main() {
                                 begin_graceful_shutdown(
                                     app,
                                     &keepalive_flag,
-                                    &graceful_shutdown_flag,
+                                    &graceful_shutdown_deadline,
                                 );
                             }
                             _ => {}
@@ -2828,6 +2849,17 @@ fn main() {
         .build(context)
         .expect("error while building tauri application");
 
+    #[cfg(target_os = "macos")]
+    {
+        let handle = app.handle().clone();
+        let keepalive = keepalive_flag_for_run.clone();
+        if !macos_termination::install(graceful_shutdown_deadline.clone(), move || {
+            emit_graceful_shutdown(&handle, &keepalive);
+        }) {
+            tracing::warn!("Could not register the AppKit graceful termination delegate");
+        }
+    }
+
     app.run(move |_app_handle, _event| {
         // Handle clicking dock icon to show window again (macOS only)
         #[cfg(target_os = "macos")]
@@ -2842,38 +2874,23 @@ fn main() {
         if let RunEvent::Exit = &_event {
             window_behavior::keep_normal_position(_app_handle);
         }
-        // Handle app termination: request graceful shutdown (all platforms)
         if let RunEvent::ExitRequested { api, .. } = &_event {
-            // First exit request: trigger graceful shutdown and delay exit.
-            // Subsequent request: allow exit to proceed.
-            if graceful_shutdown_flag_for_run.swap(true, Ordering::Relaxed) {
+            // An in-flight system quit must finish through AppKit, even if a
+            // normal Tauri quit or its fallback was queued first.
+            #[cfg(target_os = "macos")]
+            if macos_termination::owns_exit() {
+                api.prevent_exit();
                 return;
             }
 
-            // Stop the keepalive thread to prevent 100% CPU on exit
-            keepalive_flag_for_run.store(false, Ordering::Relaxed);
-            // Save window state including position (macOS and Windows only)
-            #[cfg(any(target_os = "macos", target_os = "windows"))]
-            {
-                let _ = _app_handle.save_window_state(
-                    StateFlags::SIZE
-                        | StateFlags::POSITION
-                        | StateFlags::MAXIMIZED
-                        | StateFlags::FULLSCREEN,
-                );
-                #[cfg(target_os = "macos")]
-                window_behavior::keep_normal_position(_app_handle);
+            let deadline = Instant::now() + GRACEFUL_SHUTDOWN_TIMEOUT;
+            if graceful_shutdown_deadline.set(deadline).is_err() {
+                return;
             }
-            // Emit event to frontend for graceful disconnect
-            let _ = _app_handle.emit("graceful-shutdown", ());
-            // Prevent immediate exit - frontend will call exit_app after disconnect
             api.prevent_exit();
-            // Set a fallback timer to force exit after 2 seconds
-            let handle = _app_handle.clone();
-            std::thread::spawn(move || {
-                std::thread::sleep(std::time::Duration::from_secs(2));
-                handle.exit(0);
-            });
+            save_exit_window_state(_app_handle);
+            emit_graceful_shutdown(_app_handle, &keepalive_flag_for_run);
+            schedule_tauri_exit(_app_handle, deadline);
         }
     });
 }
