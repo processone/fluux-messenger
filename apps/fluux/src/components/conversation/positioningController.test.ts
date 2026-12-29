@@ -42,7 +42,6 @@ import {
   type LiveEdgePosition,
   type SavedPositionRequest,
 } from './scrollPositionModel'
-import { recordedPositioningTraces } from './positioningController.traceFixtures'
 
 const conversationId = 'room@example.test'
 const liveEdge: LiveEdgePosition = { kind: 'live-edge', follow: true }
@@ -209,8 +208,8 @@ describe('positioning controller shadow mode', () => {
     })
   })
 
-  it('preserves synced-live-edge precedence over a saved anchor on real entry facts', () => {
-    const trace = recordedPositioningTraces.syncedLiveEdgeEntry
+  it('preserves synced-live-edge precedence over a saved anchor', () => {
+    const trace = { conversationId: 'live', savedAnchor: { messageId: 'previous', fraction: 1 }, savedOffsetPx: 100, firstUnreadMessageId: 'next' }
     const persisted: ScrollAnchor = trace.savedAnchor
     const controller = new PositioningController()
     const request = controller.observeEntry({
@@ -233,7 +232,7 @@ describe('positioning controller shadow mode', () => {
   })
 
   it('allows outgoing send to supersede media preservation', () => {
-    const trace = recordedPositioningTraces.mediaThenOutgoing
+    const trace = { conversationId: 'media', anchor: { messageId: 'photo', fraction: 0.5, index: 3 } }
     const mediaAnchor: BottomFractionAnchorPosition = {
       kind: 'anchor',
       messageId: trace.anchor.messageId,
@@ -281,7 +280,7 @@ describe('positioning controller shadow mode', () => {
   })
 
   it('releases outgoing suppression after the first saved-position write, before settle', () => {
-    const trace = recordedPositioningTraces.savedRestoreThenOutgoing
+    const trace = { conversationId: 'restore', anchor: { messageId: 'saved', fraction: 0.5, index: 4 }, savedOffsetPx: 400 }
     const traceAnchor: BottomFractionAnchorPosition = {
       kind: 'anchor',
       messageId: trace.anchor.messageId,

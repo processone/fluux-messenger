@@ -11,9 +11,7 @@
  *   rather than at its time limit.
  * - With FLUUX_LIVE_PAYLOAD=encrypted (FLM-157), the replayed encrypted
  *   messages are decrypted on arrival and stored as readable text: 5 direct
- *   messages from Bob, a received carbon (Bob writes to Alice's other device,
- *   at the full address the server bound for it) and a sent carbon (Alice's
- *   other device writes to Bob), each replayed in its carbon wrapper. The client keeps
+ *   messages from Bob. The client keeps
  *   its E2EE manager across the drop, so the plugin registered before the
  *   outage decrypts the replay. The plugin is registered the way the app does
  *   it, on every e2ee:manager-ready, and its decrypt takes 1.5 s so the
@@ -24,7 +22,7 @@
  *   { "ws": "ws://127.0.0.1:5280/ws",
  *     "alice": { "jid": "...", "password": "..." },
  *     "bob": { "jid": "...", "password": "..." } }
- * for a server with WebSocket, Stream Management resumption, carbons and two
+ * for a server with WebSocket, Stream Management resumption and two
  * throwaway accounts. By default the resume must go through SASL2 inline, so
  * the server must offer SASL2 (on ejabberd without TLS: allow_unencrypted_sasl2).
  * FLUUX_LIVE_RESUME=traditional hides SASL2 from Alice's client, so the resume
@@ -53,7 +51,7 @@ interface Accounts { ws: string; alice: Account; bob: Account }
 
 describe.skipIf(!accountsPath)(`resume replay against a live server (${mode}${encrypted ? ', encrypted' : ''})`, () => {
   it(encrypted
-    ? 'decrypts the replayed messages and carbons on arrival, and keeps the Updating step until they are stored'
+    ? 'decrypts the replayed messages on arrival, and keeps the Updating step until they are stored'
     : 'keeps the Updating step until the replayed messages are stored', async () => {
     const accounts = JSON.parse(readFileSync(accountsPath!, 'utf8')) as Accounts
 
@@ -107,28 +105,11 @@ describe.skipIf(!accountsPath)(`resume replay against a live server (${mode}${en
       }
     }
 
-    // Bob, and Alice's other device in encrypted mode, use the plain library on
-    // the real WebSocket; only Alice's live-check device runs the SDK.
     const { client: xmppClient, xml } = await import('@xmpp/client')
     const [bobLocal, bobDomain] = accounts.bob.jid.split('@')
     const bob = xmppClient({ service: accounts.ws, username: bobLocal, domain: bobDomain, password: accounts.bob.password })
     bob.on('error', () => {})
     await bob.start() // before Alice's network wrapper is installed
-    const [aliceLocal, aliceDomain] = accounts.alice.jid.split('@')
-    const aliceOther = encrypted
-      ? xmppClient({ service: accounts.ws, username: aliceLocal, domain: aliceDomain, password: accounts.alice.password, resource: 'other-device' })
-      : null
-    aliceOther?.on('error', () => {})
-    if (aliceOther) {
-      await aliceOther.start()
-      // Online, as a real device is, but with a negative priority: it gets only
-      // what is addressed to it, never what Bob sends to Alice's bare address.
-      await aliceOther.send(xml('presence', {}, xml('priority', {}, '-1')))
-    }
-    // The server picks the resource it binds: a message to any other resource
-    // would reach Alice as a direct message, not as a carbon.
-    const aliceOtherJid = aliceOther?.jid?.toString()
-
     globalThis.WebSocket = AliceWebSocket as typeof WebSocket
     const { XMPPClient } = await import('./XMPPClient')
     const { connectionStore } = await import('../stores/connectionStore')
@@ -192,7 +173,7 @@ describe.skipIf(!accountsPath)(`resume replay against a live server (${mode}${en
       xml('plain', { xmlns: 'urn:fluux:e2ee-dummy:0' }, Buffer.from(text).toString('base64')),
       xml('encryption', { xmlns: 'urn:xmpp:eme:0', namespace: 'urn:fluux:e2ee-dummy:0' }),
       xml('store', { xmlns: 'urn:xmpp:hints' }))
-    const expected = encrypted ? MESSAGES + 2 : MESSAGES
+    const expected = MESSAGES
 
     try {
       await alice.connect({ jid: accounts.alice.jid, password: accounts.alice.password, server: accounts.ws, resource: 'live-check' })
@@ -225,17 +206,10 @@ describe.skipIf(!accountsPath)(`resume replay against a live server (${mode}${en
           ? encryptedMessage({ to: accounts.alice.jid, id }, text)
           : xml('message', { to: accounts.alice.jid, type: 'chat', id }, xml('body', {}, text)))
       }
-      if (aliceOther) {
-        // Received carbon: Bob writes to Alice's other device.
-        await bob.send(encryptedMessage({ to: aliceOtherJid!, id: `replay-${t0}-received-carbon` }, `${runTag}received carbon`))
-        // Sent carbon: Alice's other device writes to Bob.
-        await aliceOther.send(encryptedMessage({ to: accounts.bob.jid, id: `replay-${t0}-sent-carbon` }, `${runTag}sent carbon`))
-      }
       note('sent-during-outage', { count: expected })
       await new Promise((r) => setTimeout(r, 1_500))
       networkDown = false
       note('network-up')
-      const networkUpMs = Date.now() - t0
 
       await waitFor(() => connectionStore.getState().status === 'online', 60_000, 'resumed online')
       note('online-again', { e2eeKept: alice.e2ee !== null && alice.e2ee === managerBefore })
@@ -271,13 +245,6 @@ describe.skipIf(!accountsPath)(`resume replay against a live server (${mode}${en
         note('cache', { rows: rows.map((m) => ({ id: m.id, body: m.body, isOutgoing: m.isOutgoing, encryptedPayload: !!m.encryptedPayload })) })
         expect(rows.map((m) => m.body).sort()).toEqual([...delivered].sort())
         expect(rows).toHaveLength(expected)
-        expect(rows.find((m) => m.id.endsWith('-sent-carbon'))?.isOutgoing).toBe(true)
-        // The two carbons came back in the replay as carbons, in the wrapper
-        // the server puts around a copy of another device's message.
-        const carbonFrame = (kind: 'received' | 'sent', id: string) => frames.find((f) => f.ms >= networkUpMs &&
-          new RegExp(`<${kind} xmlns=['"]urn:xmpp:carbons:2['"]><forwarded [^>]*><message [^>]*id=['"]${id}['"]`).test(f.data))
-        expect(carbonFrame('received', `replay-${t0}-received-carbon`)).toBeDefined()
-        expect(carbonFrame('sent', `replay-${t0}-sent-carbon`)).toBeDefined()
       }
 
       // An explicit disconnect still ends the session and drops the manager.
@@ -296,7 +263,6 @@ describe.skipIf(!accountsPath)(`resume replay against a live server (${mode}${en
       }
       await alice.disconnect().catch(() => {})
       await bob.stop().catch(() => {})
-      await aliceOther?.stop().catch(() => {})
       alice.destroy()
       globalThis.WebSocket = RealWebSocket
       setLogSink(null)

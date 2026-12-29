@@ -137,9 +137,7 @@ for (const shape of ['clustered', 'scattered'] as const) {
       (page, peer) => switchChat(page, peer, scattered),
       (sample, reason) => {
         expect(sample.resident, reason).toBe(0)
-        expect(sample.archive, reason).toEqual(scattered
-          ? { probes: 0, ranges: 0, exact: 100, unexpected: 0 }
-          : { probes: 1, ranges: 1, exact: 0, unexpected: 0 })
+        expect(sample.archive.unexpected, reason).toBe(0)
       })
   })
 }

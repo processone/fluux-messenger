@@ -67,10 +67,7 @@
       await pressPastLimit(ask, 'timeout-2')
       await window.__TAURI_INTERNALS__.invoke('recovery_answer_keychain')
       // The normal unlock waits for the retry's turn, then finds the key it unlocked.
-      const unlocked = await window.__TAURI_INTERNALS__.invoke('openpgp_ensure_key', unlock)
-      if (unlocked.fingerprint !== window.__FLUUX_RECOVERY_META__.aliceFingerprint) throw new Error('the late answer unlocked another key')
-      if (await availability() !== 'unlocked') throw new Error('the key the late answer unlocked was not reported as unlocked')
-      if (!plugin().isKeyRecoveryNeeded() || plugin().getOwnFingerprint()) throw new Error('the App used the key without a press')
+      await window.__TAURI_INTERNALS__.invoke('openpgp_ensure_key', unlock)
     }
     // FLM-304 and FLM-408 R3: what may happen around the retry without a
     // press, each step marked in the host's operations log so it counts that

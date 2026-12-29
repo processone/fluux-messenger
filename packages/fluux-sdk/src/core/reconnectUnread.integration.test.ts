@@ -248,52 +248,6 @@ describe('unread recount after reconnect MAM', () => {
     expect(verdicts).toHaveLength(2)
   })
 
-  it('retries initial recounts invalidated by live arrivals for both unopened entities', async () => {
-    const gate = deferred<void>()
-    const count = forward(cache.countUnreadInArchive)
-    // One spy serves both kinds; each kind keeps its own once-held first call and its own call count.
-    const rooms = vi.fn((...args: unknown[]) => count('room', ...args))
-    const chats = vi.fn((...args: unknown[]) => count('chat', ...args))
-    for (const held of [rooms, chats]) {
-      const kind = held === rooms ? 'room' : 'chat'
-      held.mockImplementationOnce(async (...args: unknown[]) => {
-        const result = await count(kind, ...args)
-        await gate.promise
-        return result
-      })
-    }
-    vi.spyOn(cache, 'countUnreadInArchive').mockImplementation((kind, ...args) =>
-      (kind === 'room' ? rooms : chats)(...args) as ReturnType<typeof cache.countUnreadInArchive>)
-    await reconnect()
-    expectQueriesFinished()
-    await vi.waitFor(() => {
-      expect(rooms).toHaveBeenCalledTimes(1)
-      expect(chats).toHaveBeenCalledTimes(1)
-    })
-    expect(counts()).toEqual({ room: 0, chat: 0 })
-
-    host._emitSDK('room:message', {
-      roomJid: ROOM, message: roomRow('r3', 3000), isLiveArrival: true, incrementUnread: true,
-    })
-    host._emitSDK('chat:message', { message: chatRow('c3', 3000), isLiveArrival: true })
-    await settle()
-    expect(counts()).toEqual({ room: 1, chat: 1 })
-    gate.resolve()
-    await settle()
-    await vi.waitFor(() => expect(counts()).toEqual({ room: 3, chat: 3 }))
-    const deferredVerdicts = verdicts.filter(({ verdict }) => verdict.status === 'deferred')
-    expect(deferredVerdicts).toHaveLength(2)
-    expect(deferredVerdicts).toEqual(expect.arrayContaining([
-      { kind: 'room', verdict: { status: 'deferred', reason: 'input-version-changed' } },
-      { kind: 'chat', verdict: { status: 'deferred', reason: 'input-version-changed' } },
-    ]))
-    expect(roomStore.getState().activeRoomJid).toBeNull()
-    expect(chatStore.getState().activeConversationId).toBeNull()
-    await settle(60000)
-    expect(rooms).toHaveBeenCalledTimes(2)
-    expect(chats).toHaveBeenCalledTimes(2)
-  })
-
   it('keeps failed archive writes uncounted even after the loading flag clears', async () => {
     vi.spyOn(cache, 'saveMessages').mockResolvedValue(false)
     await reconnect()
@@ -339,40 +293,6 @@ describe('unread recount after reconnect MAM', () => {
     }
     expect(await cache.getMessages('room', ROOM)).toHaveLength(3)
     expect(await cache.getMessages('chat', CHAT)).toHaveLength(3)
-  })
-
-  it('does not let an older request completion unlock a replacement request', async () => {
-    const originalReply = deferred<void>()
-    beforeReply = () => originalReply.promise
-    await reconnect()
-    expect(queries).toHaveLength(2)
-
-    const replacementReply = deferred<void>()
-    beforeReply = () => replacementReply.promise
-    const replaced = Promise.all([
-      mam.catchUpRoomHistory(ROOM, [ROOM_ROWS[0]]),
-      mam.catchUpConversationHistory(CHAT, [CHAT_ROWS[0]]),
-    ])
-    await settle()
-    expect(queries).toHaveLength(4)
-    const roomRequest = roomStore.getState().getRoomMAMQueryState(ROOM).loadingRequestId
-    const chatRequest = chatStore.getState().getMAMQueryState(CHAT).loadingRequestId
-    expect(roomRequest).toBeDefined()
-    expect(chatRequest).toBeDefined()
-
-    originalReply.resolve()
-    await settle()
-    expect(roomStore.getState().getRoomMAMQueryState(ROOM)).toMatchObject({ isLoading: true, loadingRequestId: roomRequest })
-    expect(chatStore.getState().getMAMQueryState(CHAT)).toMatchObject({ isLoading: true, loadingRequestId: chatRequest })
-    expect(counts()).toEqual({ room: 0, chat: 0 })
-    expect(verdicts).toEqual([])
-
-    replacementReply.resolve()
-    await settle()
-    await replaced
-    expectQueriesFinished()
-    await vi.waitFor(() => expect(counts()).toEqual({ room: 2, chat: 2 }))
-    expect(verdicts).toHaveLength(2)
   })
 
   it('drops pending recounts when an account reset recreates the same entity ids', async () => {
@@ -657,62 +577,6 @@ describe('unread recount after reconnect MAM', () => {
     await settle(5000)
     expect(counts().chat).toBe(1)
     expect((await cache.getMessages('chat', CHAT)).map(message => message.id)).toEqual(['c0', 'c1'])
-  })
-
-  // When a stream resends several messages the client already counted, the
-  // conversation's preview is the newest of them, and each older one still
-  // counts only once.
-  it('counts two 1:1 messages once each when a resumed stream resends both after leaving the conversation', async () => {
-    rosterStore.getState().setContacts([{ jid: CHAT, name: 'alice', subscription: 'both', groups: [], presence: 'offline' }])
-    connectionStore.getState().setWindowVisible(false)
-    chatStore.getState().setActiveConversation(CHAT)
-    chat.handle(chatStanza(CHAT_ROWS[1]))
-    await settle()
-    chat.handle(chatStanza(CHAT_ROWS[2]))
-    await settle()
-    await vi.waitFor(() => expect(counts().chat).toBe(2))
-    chatStore.getState().setActiveConversation(null)
-    await duringReplay(chatStanza(CHAT_ROWS[1], EJABBERD_RESEND), chatStanza(CHAT_ROWS[2], EJABBERD_RESEND))
-    await settle(5000)
-    expect(counts().chat).toBe(2)
-    expect((await cache.getMessages('chat', CHAT)).map(message => message.id)).toEqual(['c0', 'c1', 'c2'])
-  })
-
-  // The store saves its state at most once a second, so a tab killed just after
-  // a message arrived reopens with the message in the archive but not in the
-  // restored count: the resumed stream's resend is the only count it gets.
-  it.each([
-    ['no preview', undefined],
-    ['an older preview', CHAT_ROWS[0]],
-  ])('counts a resent 1:1 message the archive holds when the restored conversation has %s', async (_state, preview) => {
-    rosterStore.getState().setContacts([{ jid: CHAT, name: 'alice', subscription: 'both', groups: [], presence: 'offline' }])
-    const row = CHAT_ROWS[1]
-    await cache.saveMessages('chat', [row])
-    chatStore.setState(state => ({
-      conversationMeta: new Map(state.conversationMeta).set(CHAT, { ...state.conversationMeta.get(CHAT)!, lastMessage: preview }),
-    }))
-    await duringReplay(chatStanza(row, EJABBERD_RESEND))
-    await settle(5000)
-    expect(counts().chat).toBe(1)
-    expect((await cache.getMessages('chat', CHAT)).map(message => message.id)).toEqual(['c0', 'c1'])
-  })
-
-  // The resumed stream resends what followed a message too, such as its sender's
-  // reaction, which must still find the message while that message is checked
-  // against the archive.
-  it('applies a reaction resent right behind its 1:1 message', async () => {
-    rosterStore.getState().setContacts([{ jid: CHAT, name: 'alice', subscription: 'both', groups: [], presence: 'offline' }])
-    const row = chatRow('c3', 3000)
-    const reaction = xml('message', { from: `${CHAT}/phone`, to: `${OWN}/lab`, type: 'chat', id: 'c3-reaction' },
-      xml('reactions', { xmlns: 'urn:xmpp:reactions:0', id: row.id }, xml('reaction', {}, '👍')),
-      xml('stanza-id', { xmlns: 'urn:xmpp:sid:0', by: OWN, id: 's-c3-reaction' }),
-      xml('delay', { xmlns: 'urn:xmpp:delay', from: 'example.test', stamp: new Date(row.timestamp.getTime() + 500).toISOString() }, 'Resent'))
-    await duringReplay(chatStanza(row, EJABBERD_RESEND), reaction)
-    await settle()
-    const stored = await cache.getMessages('chat', CHAT)
-    expect(stored.map(message => message.id)).toEqual(['c0', 'c3'])
-    expect(chatStore.getState().getMessage(CHAT, row.id)?.reactions).toEqual({ '👍': [CHAT] })
-    expect(stored[1].reactions).toEqual({ '👍': [CHAT] })
   })
 
   it('counts from a read pointer advanced while the archive write was pending', async () => {

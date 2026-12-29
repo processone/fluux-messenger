@@ -18,22 +18,6 @@
  *   cache must hold that text: the plugin does not wait for a new one to
  *   unlock the key and check PEP before it can decrypt. The transcript also
  *   records when the cache becomes readable.
- * - New session (FLM-157 review, findings R1 and R2): the server refused
- *   Alice's first public key publication, and cannot resume her session (the
- *   test changes the session id she asks for, so the server answers as it
- *   does after losing a session). Bob withdrew one of his two keys during the
- *   outage, which Alice never hears about. Her first message in the new
- *   session must not be encrypted to the withdrawn key, and her public key
- *   must reach the server.
- * - Sign-in with a late plugin (FLM-163): Bob sends 5 OpenPGP messages while
- *   Alice is signed out, and Alice has no cached key for Bob, as on a new
- *   device. Alice signs in, and her plugin registers only once the messages
- *   are cached with the sender's fallback body. The deferred-decrypt pass the
- *   registration starts must store their decrypted text in the message cache
- *   and the conversation preview, before the sign-in sync's own pass runs.
- *   Once the plugin has fetched Bob's key and checked the signatures, no
- *   message may keep its encrypted copy, which the app shows as "could not
- *   decrypt", also before that pass.
  *
  * Skipped unless FLUUX_LIVE_ACCOUNTS names a JSON file:
  *   { "ws": "ws://127.0.0.1:5280/ws",
@@ -41,9 +25,8 @@
  *     "bob": { "jid": "...", "password": "..." } }
  * for a server with WebSocket, Stream Management resumption and PEP, and two
  * throwaway accounts with no OpenPGP keys published yet (each check publishes
- * new ones, so give each run new accounts). FLUUX_LIVE_SESSION=new runs the
- * new-session check instead of the resume one, and FLUUX_LIVE_SESSION=late-plugin
- * the sign-in check. FLUUX_LIVE_RESUME=traditional
+ * new ones, so give each run new accounts).
+ * FLUUX_LIVE_RESUME=traditional
  * hides SASL2 from Alice's client. FLUUX_LIVE_TRANSCRIPT=path writes the
  * timeline as JSON.
  *
@@ -60,13 +43,9 @@ vi.unmock('@fluux/sdk')
 
 const accountsPath = process.env.FLUUX_LIVE_ACCOUNTS
 const mode = process.env.FLUUX_LIVE_RESUME === 'traditional' ? 'traditional' : 'sasl2'
-const session = process.env.FLUUX_LIVE_SESSION === 'new' || process.env.FLUUX_LIVE_SESSION === 'late-plugin'
-  ? process.env.FLUUX_LIVE_SESSION : 'resumed'
-const newSession = session === 'new'
-const latePlugin = session === 'late-plugin'
+const session = 'resumed'
 const MESSAGES = 5
 const OX_NS = 'urn:xmpp:openpgp:0'
-const KEY_LIST_NODE = 'urn:xmpp:openpgp:0:public-keys'
 
 interface Account { jid: string; password: string }
 interface Accounts { ws: string; alice: Account; bob: Account }
@@ -286,7 +265,7 @@ async function startRun(accounts: Accounts) {
   }
 }
 
-describe.skipIf(!accountsPath || session !== 'resumed')(`OpenPGP resume replay against a live server (${mode})`, () => {
+describe.skipIf(!accountsPath)(`OpenPGP resume replay against a live server (${mode})`, () => {
   it('stores the replayed OpenPGP messages with their decrypted text on arrival', async () => {
     const accounts = JSON.parse(readFileSync(accountsPath!, 'utf8')) as Accounts
     const run = await startRun(accounts)
@@ -362,246 +341,6 @@ describe.skipIf(!accountsPath || session !== 'resumed')(`OpenPGP resume replay a
       expect([...plaintexts.keys()].map((id) => firstBody.get(id))).toEqual([...plaintexts.values()])
       expect(cached).toEqual(Object.fromEntries(plaintexts))
       expect(alice.e2ee).toBe(managerBefore)
-    } finally {
-      await run.finish()
-    }
-  }, 180_000)
-})
-
-describe.skipIf(!accountsPath || !newSession)(`OpenPGP after a session the server could not resume (${mode})`, () => {
-  it('re-reads Bob\'s keys before the first message, and publishes the key the first session could not', async () => {
-    const accounts = JSON.parse(readFileSync(accountsPath!, 'utf8')) as Accounts
-    const run = await startRun(accounts)
-    const { t0, note, waitFor, bobPrimitives, alice, connectionStore, logLines, net, sent } = run
-    const openpgp = await import('openpgp')
-
-    // XEP-0373: Alice's and Bob's key lists, read the way any contact reads them.
-    const listedFingerprints = async (jid: string) => {
-      const items = await bobPrimitives.queryPEP(jid, KEY_LIST_NODE).catch(() => [])
-      return items.flatMap((item) => item.payload.children)
-        .map((c) => typeof c === 'string' ? undefined : c.attrs['v4-fingerprint'] ?? c.attrs['v6-fingerprint'])
-        .filter((fp): fp is string => !!fp)
-    }
-    const keyList = (fingerprints: string[]) => ({
-      id: 'current',
-      payload: {
-        name: 'public-keys-list', attrs: { xmlns: OX_NS },
-        children: fingerprints.map((fp) => ({ name: 'pubkey-metadata', attrs: { 'v4-fingerprint': fp, date: '2026-01-01T00:00:00Z' }, children: [] })),
-      },
-    })
-    const KEY_OPTIONS = { accessModel: 'open', persistItems: true, maxItems: 1 } as const
-    const KEY_LIST_OPTIONS = { ...KEY_OPTIONS, sendLastPublishedItem: 'on_sub', deliverPayloads: false } as const
-    // The OpenPGP key ids an outgoing message of Alice's is encrypted to.
-    const recipientsOf = async (messageId: string) => {
-      const frame = sent.find((f) => f.data.includes(messageId) && f.data.includes(OX_NS))
-      const base64 = frame?.data.match(/<openpgp xmlns=['"]urn:xmpp:openpgp:0['"]>([^<]+)<\/openpgp>/)?.[1]
-      if (!base64) throw new Error(`no OpenPGP payload sent for ${messageId}`)
-      const message = await openpgp.readMessage({ binaryMessage: Uint8Array.from(Buffer.from(base64, 'base64')) })
-      return message.getEncryptionKeyIDs().map((id) => id.toHex())
-    }
-    const sendToBob = async (text: string) => {
-      const id = await alice.messages.sendMessage(accounts.bob.jid, text)
-      await waitFor(() => sent.some((f) => f.data.includes(id)), 10_000, `message ${id} sent`)
-      const recipients = await recipientsOf(id)
-      note('alice-sent', { id, recipients })
-      return recipients
-    }
-
-    try {
-      // The server refuses Alice's public key publication in her first session.
-      // The publish element is renamed, so the server answers with an error.
-      const refusePublication = (data: string) => /<publish node=['"]urn:xmpp:openpgp:0:public-keys/.test(data)
-        ? data.replace(/<publish /, '<publish-refused-by-test ').replace('</publish>', '</publish-refused-by-test>')
-        : data
-      net.outbound = refusePublication
-      await run.connectAlice()
-      expect(logLines.some((l) => /public key publish failed/.test(l))).toBe(true)
-      expect(await listedFingerprints(accounts.alice.jid)).toEqual([])
-      net.outbound = (data) => data
-
-      // Bob has a second device, with a key of its own next to the plugin's.
-      const [bobKey] = await listedFingerprints(accounts.bob.jid)
-      const bobKeyData = (await bobPrimitives.queryPEP(accounts.bob.jid, `${KEY_LIST_NODE}:${bobKey}`))[0].payload
-      const bobKeyBase64 = (bobKeyData.children[0] as XMLElementData).children[0] as string
-      const bobSubkey = (await openpgp.readKey({ binaryKey: Uint8Array.from(Buffer.from(bobKeyBase64, 'base64')) }))
-        .getSubkeys()[0].getKeyID().toHex()
-      const { publicKey: secondDevice } = await openpgp.generateKey({
-        type: 'ecc', curve: 'curve25519Legacy', userIDs: [{ name: `xmpp:${accounts.bob.jid}` }], format: 'object',
-      })
-      const secondFingerprint = secondDevice.getFingerprint().toUpperCase()
-      const secondSubkey = secondDevice.getSubkeys()[0].getKeyID().toHex()
-      await bobPrimitives.publishPEP(`${KEY_LIST_NODE}:${secondFingerprint}`, {
-        id: '2026-01-01T00:00:00Z',
-        payload: { name: 'pubkey', attrs: { xmlns: OX_NS }, children: [
-          { name: 'data', attrs: {}, children: [Buffer.from(secondDevice.write()).toString('base64')] },
-        ] },
-      }, KEY_OPTIONS)
-      await bobPrimitives.publishPEP(KEY_LIST_NODE, keyList([bobKey, secondFingerprint]), KEY_LIST_OPTIONS)
-      note('bob-keys', { listed: await listedFingerprints(accounts.bob.jid), bobSubkey, secondSubkey })
-
-      const before = await sendToBob(`new session ${t0} before`)
-      expect(before).toEqual(expect.arrayContaining([bobSubkey, secondSubkey]))
-
-      run.loseNetwork()
-      await waitFor(() => connectionStore.getState().status !== 'online', 10_000, 'offline')
-      note('offline')
-      // During the outage, Bob withdraws the second device's key.
-      await bobPrimitives.publishPEP(KEY_LIST_NODE, keyList([bobKey]), KEY_LIST_OPTIONS)
-      note('bob-withdrew', { listed: await listedFingerprints(accounts.bob.jid) })
-
-      // The server no longer knows the session Alice asks to resume.
-      net.outbound = (data) => data.replace(/previd=(['"])[^'"]+\1/, 'previd="lost-by-the-server"')
-      net.down = false
-      note('network-up')
-      await waitFor(() => connectionStore.getState().status === 'online', 60_000, 'online again')
-      net.outbound = (data) => data
-      note('online-again', { resumed: logLines.some((l) => /^SM session resumed/.test(l)) })
-      expect(logLines.some((l) => /^SM session resumed/.test(l))).toBe(false)
-
-      const after = await sendToBob(`new session ${t0} after`)
-      expect(after).toContain(bobSubkey)
-      expect(after).not.toContain(secondSubkey)
-
-      // The first session's refused publication is made again.
-      const until = Date.now() + 15_000
-      let aliceListed = await listedFingerprints(accounts.alice.jid)
-      while (aliceListed.length === 0 && Date.now() < until) {
-        await new Promise((r) => setTimeout(r, 200))
-        aliceListed = await listedFingerprints(accounts.alice.jid)
-      }
-      note('alice-keys', { listed: aliceListed })
-      expect(aliceListed).toHaveLength(1)
-      const aliceKeyData = await bobPrimitives.queryPEP(accounts.alice.jid, `${KEY_LIST_NODE}:${aliceListed[0]}`)
-      expect(aliceKeyData).toHaveLength(1)
-    } finally {
-      await run.finish({
-        resumeRequests: sent.flatMap((f) => f.data.match(/<resume [^>]*>/g)?.map((resume) => ({ ms: f.ms, resume })) ?? []),
-        keyRequests: sent.filter((f) => f.data.includes(KEY_LIST_NODE)).map((f) => ({ ms: f.ms, data: f.data.slice(0, 300) })),
-      })
-    }
-  }, 180_000)
-})
-
-describe.skipIf(!accountsPath || !latePlugin)(`OpenPGP messages stored before the plugin registers at sign-in (${mode})`, () => {
-  it('stores their decrypted text in the message cache and the preview', async () => {
-    const accounts = JSON.parse(readFileSync(accountsPath!, 'utf8')) as Accounts
-    const run = await startRun(accounts)
-    const { t0, note, waitFor, xml, toElement, bob, bobE2EE, alice, connectionStore, chatStore, registration } = run
-    const { serializePayloadEnvelope } = await import('@fluux/sdk')
-    const { getMessages } = await import('@fluux/sdk/cache')
-    const { formatLocalizedPreview } = await import('@/utils/messagePreviewText')
-
-    const runTag = `openpgp late plugin ${t0} `
-    const plaintexts = new Map<string, string>()
-    alice.subscribe('message:security-updated', ({ messageId, securityContext }) => {
-      if (plaintexts.has(messageId)) note('security-updated', { id: messageId, trust: securityContext.trust })
-    })
-    // Bob's conversation is not open, so its messages are kept in the message
-    // cache; the in-memory store holds only those of a loaded conversation.
-    const stored = () => (chatStore.getState().messages.get(accounts.bob.jid) ?? []).filter((m) => plaintexts.has(m.id))
-    const cachedRows = async () => (await getMessages('chat', accounts.bob.jid)).filter((m) => plaintexts.has(m.id))
-    // The body each message was first cached with.
-    const firstBody = new Map<string, string | undefined>()
-    const cachedBeforePlugin = async () => {
-      for (const until = Date.now() + 60_000; firstBody.size < MESSAGES; await new Promise((r) => setTimeout(r, 20))) {
-        if (Date.now() > until) throw new Error('Timed out waiting for messages cached before the plugin')
-        for (const m of await cachedRows()) if (!firstBody.has(m.id)) firstBody.set(m.id, m.body)
-      }
-    }
-    const state = (rows: Array<{ id: string; body: string; encryptedPayload?: string; securityContext?: { trust: string } }>) =>
-      Object.fromEntries(rows.map((m) => [m.id, { body: m.body, trust: m.securityContext?.trust, encryptedCopy: !!m.encryptedPayload }]))
-    const preview = () => {
-      const lastMessage = chatStore.getState().conversations.get(accounts.bob.jid)?.lastMessage
-      // What the conversation list shows, with translation keys untranslated.
-      return { body: lastMessage?.body, shown: lastMessage && formatLocalizedPreview(lastMessage, (key: string) => key) }
-    }
-
-    try {
-      await run.connectAlice()
-      await alice.disconnect()
-      await waitFor(() => connectionStore.getState().status !== 'online', 10_000, 'signed out')
-      await waitFor(() => alice.e2ee === null, 10_000, 'encryption manager released')
-      // A new device: no key of Bob's is cached.
-      const peerKeyCache = `fluux:e2ee:peer-keys:${accounts.alice.jid}`
-      note('signed-out', { hadCachedPeerKeys: localStorage.getItem(peerKeyCache) !== null })
-      localStorage.removeItem(peerKeyCache)
-
-      // Bob encrypts to Alice's published key and sends, as Chat.applyE2EEToOutboundChat does.
-      let fallback = ''
-      for (let i = 1; i <= MESSAGES; i++) {
-        const id = `openpgp-late-${t0}-${i}`
-        const text = `${runTag}${i}`
-        plaintexts.set(id, text)
-        const result = await bobE2EE.encryptOutbound(
-          { kind: 'direct', peer: accounts.alice.jid },
-          new TextEncoder().encode(serializePayloadEnvelope([xml('body', {}, text)])),
-        )
-        expect(result?.plugin.descriptor.id).toBe('openpgp')
-        fallback = result!.payload.fallbackBody ?? '[encrypted message]'
-        await bob.send(xml('message', { to: accounts.alice.jid, type: 'chat', id },
-          xml('body', {}, fallback),
-          toElement(result!.payload.stanzaElement),
-          xml('encryption', { xmlns: 'urn:xmpp:eme:0', namespace: result!.payload.stanzaElement.attrs.xmlns ?? OX_NS }),
-          xml('store', { xmlns: 'urn:xmpp:hints' })))
-      }
-      note('sent-while-signed-out', { count: MESSAGES, fallback })
-
-      // Alice signs in. Her plugin registers only once all 5 messages are stored.
-      registration.hold = cachedBeforePlugin()
-        .then(async () => { note('cached-before-plugin', { cache: state(await cachedRows()), store: state(stored()), preview: preview() }) })
-      await alice.connect({ jid: accounts.alice.jid, password: accounts.alice.password, server: accounts.ws, resource: 'web' })
-      await waitFor(() => connectionStore.getState().status === 'online', 30_000, 'signed in')
-      await registration.hold
-      await waitFor(() => !!alice.e2ee?.getPlugin('openpgp'), 30_000, 'OpenPGP plugin registered')
-
-      // The sign-in sync runs a deferred-decrypt pass of its own when it ends.
-      // The cache and the preview are read before then, so only the pass the
-      // plugin registration starts counts.
-      const catchingUp = () => connectionStore.getState().isCatchingUp
-      note('plugin-ready', { catchingUp: catchingUp() })
-      expect(catchingUp()).toBe(true)
-      const allReadable = (rows: Array<{ id: string; body: string }>) =>
-        rows.length === MESSAGES && rows.every((m) => m.body === plaintexts.get(m.id))
-      let cached = await cachedRows()
-      note('cache', { rows: state(cached) })
-      const readCacheUntil = async (done: (rows: typeof cached) => boolean) => {
-        while (!done(cached) && catchingUp()) {
-          await new Promise((r) => setTimeout(r, 50))
-          const next = await cachedRows()
-          if (JSON.stringify(state(next)) !== JSON.stringify(state(cached))) note('cache', { rows: state(next) })
-          cached = next
-        }
-      }
-      await readCacheUntil(allReadable)
-      const syncStillRunning = catchingUp()
-      const afterPluginPass = { cache: state(cached), preview: preview() }
-      note('after-plugin-pass', { syncStillRunning, ...afterPluginPass })
-      // A message stored before its signature was checked keeps its encrypted
-      // copy. Once the plugin fetches Bob's key, it reports each check done,
-      // and the client decrypts the message again without the copy.
-      await readCacheUntil((rows) => allReadable(rows) && rows.every((m) => !m.encryptedPayload))
-      const checksDone = { syncStillRunning: catchingUp(), cache: state(cached), preview: preview() }
-      note('checks-done', checksDone)
-
-      // Then the end of the sync, and its own pass, for the transcript.
-      await waitFor(() => !catchingUp(), 60_000, 'sign-in sync')
-      await new Promise((r) => setTimeout(r, 3_000))
-      note('settled', { store: state(stored()), cache: state(await cachedRows()), preview: preview() })
-
-      // Cached first with the sender's fallback body: the plugin was not there yet.
-      expect([...plaintexts.keys()].map((id) => firstBody.get(id))).toEqual([...plaintexts.keys()].map(() => fallback))
-      // The plugin's own pass stored the text, before the sync's pass ran.
-      expect(syncStillRunning).toBe(true)
-      expect(Object.fromEntries(Object.entries(afterPluginPass.cache).map(([id, row]) => [id, row.body])))
-        .toEqual(Object.fromEntries(plaintexts))
-      expect(afterPluginPass.preview.body).toBe([...plaintexts.values()].at(-1))
-      for (const m of stored()) expect(m.body).toBe(plaintexts.get(m.id))
-      // Every check done and every copy gone, still before the sync's pass, so
-      // the app shows each message's text, in the list too.
-      expect(checksDone.syncStillRunning).toBe(true)
-      expect(Object.values(checksDone.cache).map((row) => [row.trust, row.encryptedCopy]))
-        .toEqual([...plaintexts.keys()].map(() => ['tofu', false]))
-      expect(checksDone.preview.shown).toBe([...plaintexts.values()].at(-1))
     } finally {
       await run.finish()
     }

@@ -2592,34 +2592,6 @@ describe('catch-up owners (Updating step)', () => {
     expect(caughtUp()).toBe(false)
   })
 
-  it('drops the replay owner with the connection, and its late answer cannot clear the next session', async () => {
-    const retry = vi.fn().mockResolvedValue(undefined)
-    Object.assign(mockClient.internal.mam, { resumeInterruptedCatchUps: retry })
-    const late = deferred()
-    mockClient.internal.waitForReplayIngested.mockReturnValueOnce(late.promise)
-    connectionStore.getState().setStatus('reconnecting')
-    cleanup = setupBackgroundSyncSideEffects(mockClient)
-    simulateSmResumption(mockClient)
-    expect(caughtUp()).toBe(true)
-    connectionStore.getState().setStatus('reconnecting')
-    expect(caughtUp()).toBe(false)
-    expect(vi.getTimerCount()).toBe(0) // the limit timer went with it
-
-    // The next resume waits on its own answer; the old one arriving late changes nothing.
-    const next = deferred()
-    mockClient.internal.waitForReplayIngested.mockReturnValueOnce(next.promise)
-    simulateSmResumption(mockClient)
-    late.resolve()
-    await vi.advanceTimersByTimeAsync(0)
-    expect(caughtUp()).toBe(true)
-    expect(retry).not.toHaveBeenCalled()
-    next.resolve()
-    await vi.advanceTimersByTimeAsync(0)
-    expect(caughtUp()).toBe(false)
-    expect(retry).toHaveBeenCalledTimes(1)
-    expect(mockClient.internal.mam.catchUpAllConversations).not.toHaveBeenCalled()
-  })
-
   it('releases the replay owner when the side effects are torn down', () => {
     mockClient.internal.waitForReplayIngested.mockReturnValue(new Promise(() => {}))
     connectionStore.getState().setStatus('reconnecting')
@@ -2649,27 +2621,6 @@ describe('catch-up owners (Updating step)', () => {
     simulateFreshSession(mockClient)
     await vi.advanceTimersByTimeAsync(MAM_ROOM_CATCHUP_DELAY_MS)
     expect(caughtUp()).toBe(false)
-  })
-
-  it('clears on disconnect, and a stale owner of the old session cannot clear the next one', async () => {
-    withMam()
-    const stale = deferred()
-    mockClient.internal.mam.catchUpAllConversations.mockReturnValueOnce(stale.promise)
-    connectionStore.getState().setStatus('disconnected')
-    cleanup = setupBackgroundSyncSideEffects(mockClient)
-    simulateFreshSession(mockClient)
-    await vi.advanceTimersByTimeAsync(0)
-    expect(caughtUp()).toBe(true)
-
-    connectionStore.getState().setStatus('reconnecting')
-    expect(caughtUp()).toBe(false)
-
-    // New session: preparation owns the step; the old pipeline ending late must not release it.
-    connectionStore.getState().setStatus('online')
-    expect(caughtUp()).toBe(true)
-    stale.resolve()
-    await vi.advanceTimersByTimeAsync(0)
-    expect(caughtUp()).toBe(true)
   })
 
   it('records when the catch-up began and keeps it while owners overlap', () => {

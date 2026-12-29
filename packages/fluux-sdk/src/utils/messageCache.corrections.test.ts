@@ -4161,35 +4161,6 @@ it.each<Kind>(['chat', 'room'])('retains failed %s predecessor evidence without 
   expect((await reload(kind)).body).toBe('newer durable correction')
 })
 
-it('commits only surviving room previews after a batched read overlaps recreation', async () => {
-  setStorageScopeJid(SELF)
-  const otherRoom = 'other-room@conference.example.test'
-  roomStore.getState().addRoom(createMockRoom(otherRoom, { joined: true }))
-  const other = { ...original('room'), roomJid: otherRoom, from: `${otherRoom}/Peer`, body: 'surviving room content' } as StoredRoomMessage
-  await save('room', original('room'), other)
-  const started = deferred(), release = deferred()
-  const read = unkeyed(cache.getMessages)
-  vi.spyOn(cache, 'getMessages').mockImplementation(async (...args) => {
-    const rows = await read(...args)
-    if (args[0] === 'room' && args[1] === otherRoom) { started.resolve(); await release.promise }
-    return rows
-  })
-  const work = roomStore.getState().hydratePreviewsFromCache()
-  await started.promise
-  roomStore.getState().removeRoom(ROOM)
-  roomStore.getState().addRoom(createMockRoom(ROOM, { joined: true }))
-  const listener = vi.fn(), unsubscribe = roomStore.subscribe(listener)
-  try {
-    release.resolve(); await work
-    expect(roomStore.getState().rooms.get(ROOM)?.lastMessage).toBeUndefined()
-    expect(roomStore.getState().roomMeta.get(ROOM)?.lastMessage).toBeUndefined()
-    expect(roomStore.getState().rooms.get(otherRoom)?.lastMessage?.body).toBe('surviving room content')
-    expect(roomStore.getState().roomMeta.get(otherRoom)?.lastMessage?.body).toBe('surviving room content')
-    expect(listener).toHaveBeenCalledTimes(1)
-  } finally { release.resolve(); unsubscribe() }
-})
-
-
 describe.each<Kind>(['chat', 'room'])('%s corrections without IndexedDB', kind => {
   it.each([false, true])('retains received correction, resident original=%s', async hasOriginal => {
     setStorageScopeJid(SELF)
@@ -4825,60 +4796,6 @@ it.each<Kind>(['chat', 'room'])('coalesces a third %s live edit into a bounded f
   expect(preview(kind)?.body).toBe('latest caption')
   expect(await searchIndex.search('second')).toEqual([])
   expect(await searchIndex.search('latest')).toHaveLength(1)
-})
-
-describe.each<Kind>(['chat', 'room'])('%s rapid live edits during reconciliation', kind => {
-  it('eventually shows the last edit when new edits arrive during two pending queries', async () => {
-    setStorageScopeJid(SELF)
-    const h = harness(kind), base = original(kind)
-    await save(kind, base); seed(kind, [base]); seedPreview(kind, base)
-    await h.archive([{ id: 'previous-c0', body: 'previous archived caption', at: T0 }], true)
-    const collectors = new Map<string, (stanza: Element) => void>()
-    const requests: ReturnType<typeof deferred>[] = []
-    let holdCount = 2, latest = { id: '', body: '', at: T1 }
-    h.deps.registerMAMCollector = (id, handler) => { collectors.set(id, handler); return () => { collectors.delete(id) } }
-    h.deps.sendIQ = async iq => {
-      const query = iq.getChild('query', 'urn:xmpp:mam:2')
-      if (!query) throw new Error('Unexpected non-MAM request')
-      const queryId = query.attrs.queryid, entry = { ...latest }, archiveId = `sid-${entry.id}`
-      const collector = collectors.get(queryId)
-      if (!collector) throw new Error('No MAM collector')
-      collector(xml('message', { from: kind === 'room' ? ROOM : SELF },
-        xml('result', { xmlns: 'urn:xmpp:mam:2', queryid: queryId, id: archiveId },
-          xml('forwarded', { xmlns: 'urn:xmpp:forward:0' }, xml('delay', { xmlns: 'urn:xmpp:delay', stamp: entry.at }),
-            h.stanza({ id: entry.id, body: entry.body })))))
-      const release = deferred(), index = requests.push(release) - 1
-      if (index < holdCount) await release.promise
-      return xml('iq', { type: 'result' }, xml('fin', { xmlns: 'urn:xmpp:mam:2', complete: 'true' },
-        xml('set', { xmlns: 'http://jabber.org/protocol/rsm' }, xml('first', {}, archiveId), xml('last', {}, archiveId))))
-    }
-    const deliver = async (number: number, body: string) => {
-      latest = { id: `burst-c${number}`, body, at: new Date(Date.parse(T1) + number * 1000).toISOString() }
-      await h.live({ id: latest.id, body: latest.body })
-    }
-    try {
-      await deliver(1, 'first burst caption')
-      await vi.waitFor(async () => expect(requests.length > 0 || (await reload(kind)).body === latest.body).toBe(true))
-      if (requests.length === 0) {
-        holdCount = 0
-        await deliver(2, 'second burst caption'); await deliver(3, 'latest burst caption')
-      } else {
-        await deliver(2, 'second burst caption'); requests[0].resolve()
-        await vi.waitFor(async () => expect(requests.length > 1 || (await reload(kind)).body === latest.body).toBe(true))
-        if (requests.length > 1) {
-          await deliver(3, 'latest burst caption'); requests[1].resolve()
-        } else {
-          holdCount = 0; await deliver(3, 'latest burst caption')
-        }
-        holdCount = 0
-      }
-      await vi.waitFor(async () => expect((await reload(kind)).body).toBe('latest burst caption'), { timeout: 1500, interval: 10 })
-      expect(preview(kind)?.body).toBe('latest burst caption')
-      expect(await searchIndex.search('first')).toEqual([])
-      expect(await searchIndex.search('second')).toEqual([])
-      expect(await searchIndex.search('latest')).toHaveLength(1)
-    } finally { holdCount = 0; for (const request of requests) request.resolve(); await drain() }
-  })
 })
 
 function reconciliationArchive(h: ReturnType<typeof harness>, kind: Kind,

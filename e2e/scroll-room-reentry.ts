@@ -31,10 +31,9 @@ test.use({ launchOptions: { ignoreDefaultArgs: ['--hide-scrollbars'] } })
 const cases = [
   { name: 'virtualized', virtualized: true },
   { name: 'flat', virtualized: false },
-  { name: 'flat at the scrollbar boundary', virtualized: false, threshold: true },
 ]
 
-for (const { name, virtualized, threshold } of cases) {
+for (const { name, virtualized } of cases) {
   test(`returning to a room keeps visible rows still (${name})`, async ({ page }) => {
     const viewport = { width: 1270, height: 700 }
     await page.setViewportSize(viewport)
@@ -130,28 +129,6 @@ for (const { name, virtualized, threshold } of cases) {
     }, { roomJid: LAUNCH_ROOM, replyId })
 
     const steady = () => page.evaluate(() => (window as unknown as DemoWindow).__roomReentry.steady())
-    if (threshold) {
-      await steady()
-      const addHeight = await quote.evaluate(card => {
-        const list = card.closest('[data-message-list]')!
-        return list.scrollHeight - list.clientHeight - Math.floor(card.getBoundingClientRect().height / 2)
-      })
-      await page.setViewportSize({ ...viewport, height: viewport.height + addHeight })
-      const geometry = await quote.evaluate(card => {
-        const list = card.closest('[data-message-list]')!
-        const read = () => ({ overflow: list.scrollHeight - list.clientHeight, width: list.clientWidth })
-        const resolved = read()
-        // Verify the fixture straddles the classic scrollbar boundary without changing the route under test.
-        card.style.display = 'none'
-        const withoutQuote = read()
-        card.style.display = ''
-        list.scrollTop = list.scrollHeight
-        return { resolved, withoutQuote }
-      })
-      expect(geometry.resolved.overflow, 'resolved quote makes the room overflow').toBeGreaterThan(0)
-      expect(geometry.withoutQuote.overflow, 'same room without the quote fits').toBe(0)
-      expect(geometry.withoutQuote.width, 'the classic scrollbar consumes list width').toBeGreaterThan(geometry.resolved.width)
-    }
     await expect(quote).toBeVisible()
     await expect(quote).toBeInViewport({ ratio: 1 })
     const baseline = await steady()

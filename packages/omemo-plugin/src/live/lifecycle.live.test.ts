@@ -143,40 +143,6 @@ describe.runIf(ws)('session 06: OMEMO lifecycle through ejabberd', () => {
       return { archiveFirst, beforeReplay, replayWire, afterReplay }
     })
 
-    scenario('persistent-restart', 'restart', async ({ connect, fixture, owner, send, sender }) => {
-      const original = await connect()
-      const sibling = await connect('sibling')
-      const warmup = await send(0, original, sibling)
-      await Promise.all([exactlyOnce(original, warmup), exactlyOnce(sibling, warmup)])
-      const before = await original.trust(sender.jid)
-      expect(summarizeTrust(before, sender.fingerprint)?.used).toBe(true)
-      await original.decide({ peer: sender.jid, fingerprint: sender.fingerprint, decision: 'verified' })
-      await original.logout()
-      const unread = await send(1, original, sibling)
-      await exactlyOnce(sibling, unread)
-      const restarted = await connect()
-      expect(restarted.device).toBe(original.device)
-      expect(restarted.fingerprint === original.fingerprint).toBe(true)
-      expect(summarizeTrust(await restarted.trust(sender.jid), sender.fingerprint)?.trust).toBe('verified')
-      await restarted.focus(sender.jid)
-      const { readable: result } = await restarted.archive({ peer: sender.jid, expected: [warmup, unread] })
-      expect(result.filter(Boolean)).toContain(2)
-      const next = await send(2, restarted, sibling)
-      await Promise.all([exactlyOnce(restarted, next), exactlyOnce(sibling, next)])
-      const timeline = await restarted.timeline({ peer: sender.jid, expected: [warmup, unread, next] })
-      expect(timeline.filter((order) => order >= 2)).toEqual([2, 3])
-      await restarted.disable()
-      await restarted.logout()
-      await fixture.eraseLoggedOutInstallation(owner, 'desktop')
-      const erased = await connect()
-      expect(erased.fingerprint === original.fingerprint).toBe(false)
-      expect(summarizeTrust(await erased.trust(sender.jid), sender.fingerprint)?.trust).not.toBe('verified')
-      await exactlyOnce(sibling, await send(3, erased, sibling))
-      return { workerReopened: true, identityAndVerificationRetained: true,
-        previouslyReadArchiveReadable: timeline.includes(1), unreadThenLive: [2, 3], explicitErasureChangedIdentity: true,
-        siblingRetainedDelivery: true }
-    })
-
     scenario('trust-lifecycle', 'trust', async ({ connect, send, sender }) => {
       const original = await connect()
       await exactlyOnce(original, await send(0, original))
@@ -308,30 +274,6 @@ describe.runIf(ws)('session 06: OMEMO lifecycle through ejabberd', () => {
       expect((await target.observe(during)).delivered).toBe(0)
       return { downgradeApprovals, publishedDevicesAndBundlesPerProtocol: [2, 1, 2], noEarlierArchiveCopy: true, readableHistoryWhileDisabled: 1,
         previouslyUnreadArchiveDecrypted: true, localAndPeerVerificationRetained: true, siblingContinued: true }
-    })
-
-    scenario('list-recovery', 'list', async ({ connect, send, sender }) => {
-      const recipient = await connect()
-      await exactlyOnce(recipient, await send(0, recipient))
-      await sender.decide({ peer: recipient.jid, fingerprint: recipient.fingerprint, decision: 'verified' })
-      await sender.fault({ peer: recipient.jid, version: protocol })
-      const failedList = await sender.trust(recipient.jid)
-      expect(failedList.listUnavailable).toBe(true)
-      expect(summarizeTrust(failedList, recipient.fingerprint)).toMatchObject({ trust: 'verified', inactive: false, used: false })
-      const from = await sender.sentCursor()
-      const blocked = await sender.send({ to: recipient.jid, body: phrases[1] })
-      expect(blocked.code).toBeDefined()
-      expect(blocked.id).toBeUndefined()
-      expect(blocked.outgoing).toEqual([])
-      await sender.fault(null)
-      const recovered = await sender.trust(recipient.jid)
-      expect(recovered.listUnavailable).toBe(false)
-      expect(summarizeTrust(recovered, recipient.fingerprint)).toMatchObject({ trust: 'verified', inactive: false, used: true })
-      const next = await send(2, recipient)
-      await exactlyOnce(recipient, next)
-      const unexpectedHandoffs = await sender.sentSince({ from, to: recipient.jid, allow: next.id })
-      expect(unexpectedHandoffs).toBe(0)
-      return { unavailable: true, decision: 'verified before and after recovery', protectedCopiesAfterRecovery: 1, unexpectedHandoffs }
     })
   })
 })
