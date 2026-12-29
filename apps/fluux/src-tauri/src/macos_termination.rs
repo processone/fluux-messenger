@@ -12,6 +12,10 @@ use core_foundation::{
     base::{CFTypeRef, TCFType},
     runloop::{CFRunLoop, CFRunLoopRef, CFRunLoopWakeUp},
 };
+use dispatch2::{
+    _dispatch_source_type_timer, dispatch_source_timer_flags_t, DispatchObject, DispatchQoS,
+    DispatchQueue, DispatchRetained, DispatchSource, DispatchTime, GlobalQueueIdentifier,
+};
 use objc2::{
     ffi,
     rc::autoreleasepool,
@@ -21,7 +25,7 @@ use objc2::{
 use objc2_app_kit::{NSApplication, NSApplicationTerminateReply, NSModalPanelRunLoopMode};
 use objc2_foundation::{NSArray, NSRunLoopCommonModes};
 
-use super::{run_at_shutdown_deadline, GRACEFUL_SHUTDOWN_TIMEOUT};
+use super::GRACEFUL_SHUTDOWN_TIMEOUT;
 
 const IDLE: u8 = 0;
 const WAITING: u8 = 1;
@@ -69,6 +73,7 @@ struct Shutdown {
 
 static SHUTDOWN: OnceLock<Shutdown> = OnceLock::new();
 static DEFERRED: DeferredQuit = DeferredQuit::new();
+static FALLBACK: OnceLock<DispatchRetained<DispatchSource>> = OnceLock::new();
 
 pub(super) fn install(
     deadline: Arc<OnceLock<Instant>>,
@@ -131,14 +136,39 @@ unsafe extern "C-unwind" fn should_terminate(
         let deadline = Instant::now() + GRACEFUL_SHUTDOWN_TIMEOUT;
         let first = shutdown.deadline.set(deadline).is_ok();
         let deadline = shutdown.deadline.get().copied().unwrap_or(deadline);
-        // Run-loop timers can be coalesced. Use the same sleep-thread watchdog
-        // that bounds the Tauri exit to wake AppKit at the shared deadline.
-        run_at_shutdown_deadline(deadline, || schedule_appkit_reply("fallback"));
+        FALLBACK
+            .get_or_init(|| strict_deadline_timer(deadline, || schedule_appkit_reply("fallback")))
+            .activate();
         tracing::debug!("AppKit termination deferred for graceful shutdown");
         if first {
             (shutdown.begin)();
         }
     })
+}
+
+fn strict_deadline_timer(
+    deadline: Instant,
+    fire: impl Fn() + Send + Sync + 'static,
+) -> DispatchRetained<DispatchSource> {
+    // Ordinary sleeps and run-loop timers can add coalescing delay. The
+    // strict timer uses zero leeway without cutting short renderer cleanup.
+    let queue = DispatchQueue::global_queue(GlobalQueueIdentifier::QualityOfService(
+        DispatchQoS::UserInitiated,
+    ));
+    let timer = unsafe {
+        DispatchSource::new(
+            std::ptr::addr_of!(_dispatch_source_type_timer).cast_mut(),
+            0,
+            dispatch_source_timer_flags_t::DISPATCH_TIMER_STRICT.0 as usize,
+            Some(&queue),
+        )
+    };
+    let block = RcBlock::new(fire);
+    unsafe { timer.set_event_handler_with_block(RcBlock::as_ptr(&block)) };
+    let remaining = deadline.saturating_duration_since(Instant::now());
+    let start = DispatchTime::try_from(remaining).expect("quit delay is at most two seconds");
+    timer.set_timer(start, DispatchTime::FOREVER.0, 0);
+    timer
 }
 
 extern "C-unwind" {
@@ -184,6 +214,9 @@ fn reply_to_appkit(reason: &str) {
         return;
     };
     DEFERRED.reply(|| {
+        if let Some(timer) = FALLBACK.get() {
+            timer.cancel();
+        }
         tracing::debug!(%reason, "AppKit termination accepted");
         NSApplication::sharedApplication(mtm).replyToApplicationShouldTerminate(true);
     });
@@ -193,7 +226,7 @@ fn reply_to_appkit(reason: &str) {
 mod tests {
     use super::*;
     use objc2_foundation::{NSDate, NSPort, NSRunLoop};
-    use std::{cell::Cell, sync::mpsc};
+    use std::{cell::Cell, sync::mpsc, time::Duration};
 
     #[test]
     fn system_quit_starts_once_and_only_replies_after_cleanup_or_fallback() {
@@ -224,6 +257,19 @@ mod tests {
             NSApplicationTerminateReply::TerminateNow
         );
         assert_eq!(cleanups.get(), 1);
+    }
+
+    #[test]
+    fn native_quit_timer_preserves_the_cleanup_window() {
+        let deadline = Instant::now() + Duration::from_millis(100);
+        let (send, receive) = mpsc::channel();
+        let timer = strict_deadline_timer(deadline, move || {
+            let _ = send.send(Instant::now());
+        });
+        timer.activate();
+        let fired_at = receive.recv_timeout(Duration::from_secs(2));
+        timer.cancel();
+        assert!(fired_at.expect("the queued fallback did not run") >= deadline);
     }
 
     #[test]

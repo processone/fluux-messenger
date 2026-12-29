@@ -1560,16 +1560,12 @@ fn save_exit_window_state(_app: &tauri::AppHandle) {
     }
 }
 
-fn run_at_shutdown_deadline(deadline: Instant, finish: impl FnOnce() + Send + 'static) {
-    std::thread::spawn(move || {
-        std::thread::sleep(deadline.saturating_duration_since(Instant::now()));
-        finish();
-    });
-}
-
 fn schedule_tauri_exit(app: &tauri::AppHandle, deadline: Instant) {
     let handle = app.clone();
-    run_at_shutdown_deadline(deadline, move || handle.exit(0));
+    std::thread::spawn(move || {
+        std::thread::sleep(deadline.saturating_duration_since(Instant::now()));
+        handle.exit(0);
+    });
 }
 
 #[cfg(any(target_os = "linux", target_os = "windows"))]
