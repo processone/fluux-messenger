@@ -29,9 +29,9 @@ import {
   NS_VCARD_UPDATE,
 } from './namespaces'
 import {
-  getCachedPlatform,
   getCapsNodeForPlatform,
   getClientNameForPlatform,
+  getPlatform,
 } from './platform'
 
 // Client identity type based on platform
@@ -43,10 +43,9 @@ export interface ClientIdentity {
 
 /**
  * Get client identity for the current platform.
- * Falls back to 'web' if platform not yet detected.
  */
 export function getClientIdentity(): ClientIdentity {
-  const platform = getCachedPlatform() || 'web'
+  const platform = getPlatform()
   return {
     category: 'client',
     type: platform === 'mobile' ? 'phone' : platform === 'desktop' ? 'pc' : 'web',
@@ -56,11 +55,9 @@ export function getClientIdentity(): ClientIdentity {
 
 /**
  * Get caps node URL for the current platform.
- * Falls back to web if platform not yet detected.
  */
 export function getCapsNode(): string {
-  const platform = getCachedPlatform() || 'web'
-  return getCapsNodeForPlatform(platform)
+  return getCapsNodeForPlatform(getPlatform())
 }
 
 // Features this client always supports. Features that depend on runtime
