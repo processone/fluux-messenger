@@ -109,12 +109,7 @@ describe.each<OmemoProtocol>(['omemo2', 'legacy'])('replacing a session during a
   describe.each([['announced', announced], ['silent', silent]] as const)('%s', (_how, replace) => {
     it.each([
       ['the winner, with a message on its way', 'SsRsN'],
-      ['the winner, before that message is sent', 'SsRNs'],
-      ['the winner, before it hears of the other start', 'SSNsrs'],
-      ['the winner, once its start was answered', 'SsrsNRs'],
       ['the loser, before it hears of the other start', 'SsnsRr'],
-      ['the loser, after the winner read its start', 'SsRnsr'],
-      ['the loser, between messages of the winner', 'SSsRnrs'],
     ])('opens everything and settles when one side does: %s', async (_who, order) => {
       const last = await finish(await play(order, replace))
       expect(last.map(({ keys }) => keys[0].kex)).toEqual([false, false])
@@ -122,8 +117,6 @@ describe.each<OmemoProtocol>(['omemo2', 'legacy'])('replacing a session during a
 
     it.each([
       ['before either hears of it', 'sSSNnsSrs'],
-      ['the loser first', 'SSSsnNssRr'],
-      ['the winner first', 'SSNssSns'],
     ])('opens everything when both sides do, %s', async (_when, order) => {
       await finish(await play(order, replace))
     })

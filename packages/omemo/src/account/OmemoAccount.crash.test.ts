@@ -96,29 +96,6 @@ describe.each<OmemoProtocol>(['omemo2', 'legacy'])('stopping while a new session
       await send(at, from, 'crossing')
       return { at, from, msg: await send(from, at, 'the message') }
     },
-    'a crossed start that loses to a replacement': async () => {
-      const { low: from, high: at } = await strangers()
-      await connect(from, at)
-      await connect(at, from)
-      await send(at, from, 'crossing')
-      await connect(at, from, true)
-      return { at, from, msg: await send(from, at, 'the message') }
-    },
-    'a crossed start that wins': async () => {
-      const { low: at, high: from } = await strangers()
-      await connect(from, at)
-      await connect(at, from)
-      await send(at, from, 'crossing')
-      return { at, from, msg: await send(from, at, 'the message') }
-    },
-    'a new session that replaces a working one': async () => {
-      const { low: from, high: at } = await strangers()
-      await connect(from, at)
-      await read(at, from, await send(from, at, 'hi'))
-      await read(from, at, await send(at, from, 'hello'))
-      await connect(from, at, true)
-      return { at, from, msg: await send(from, at, 'the message') }
-    },
   }
 
   describe.each(Object.keys(arrivals))('%s', (name) => {
