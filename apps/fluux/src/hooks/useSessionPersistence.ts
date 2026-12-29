@@ -319,14 +319,11 @@ export function useSessionPersistence(claimConnection?: (jid: string) => Promise
         await ensureDeepLinkRouter()
         if (startupObsolete(epoch)) return
       }
-      const session = restorableSession()
+      const session = getSession()
       if (session) {
         await reconnectFromSession(epoch, session)
         return
       }
-      // The form would have retired it; the FAST token and the keychain below
-      // check the stored choice themselves.
-      if (getSession()) clearSession()
       const standalone = standaloneStartupReconnect()
       if (standalone?.kind === 'fast-token') {
         await connectWithFastToken(epoch, standalone.jid, standalone.server)
@@ -350,6 +347,10 @@ export function useSessionPersistence(claimConnection?: (jid: string) => Promise
     // disconnect can accidentally trigger an "auto-reconnect on reload".
     if (autoReconnectCheckedRef.current || status !== 'disconnected') return
     autoReconnectCheckedRef.current = true
+    // The form would have retired a session that no longer fits the stored
+    // choice, so it goes whether or not anything else reconnects; the FAST
+    // token and the keychain check that choice themselves.
+    if (getSession() && !restorableSession()) clearSession()
 
     // Surviving credentials do not override logout or this desktop session's
     // cancellation. Both stops survive reload; only logout survives a fresh

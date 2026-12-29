@@ -550,10 +550,15 @@ describe('useSessionPersistence — startup owner', () => {
         expect(getSession()).toBeNull()
       })
 
-      it('expects no reconnect when nothing else is saved', () => {
+      it('does not reconnect, and removes it, when nothing else is saved', async () => {
         localStorage.setItem('xmpp-last-jid', 'second@example.com')
         localStorage.setItem('xmpp-last-server', 'example.com')
         expect(startupReconnectExpected()).toBe(false)
+        const { result } = renderHook(() => useSessionPersistence())
+        expect(result.current.startupPending).toBe(false)
+        await flush()
+        expect(mockConnect).not.toHaveBeenCalled()
+        expect(getSession()).toBeNull()
       })
 
       it('signs in with it when it fits the account and server stored', async () => {
