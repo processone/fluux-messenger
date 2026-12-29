@@ -20,4 +20,10 @@ if pgrep -x apt-get >/dev/null || pgrep -x apt >/dev/null || pgrep -x dpkg >/dev
 fi
 
 # Bounded like the tries themselves: a stalled recovery must not consume the job deadline.
-timeout --kill-after=10 120 dpkg --configure -a
+timeout --kill-after=10 120 dpkg --configure -a || exit
+
+# --next-mirror: the cut try was a download, most likely from a slow mirror, so
+# the next try asks the runner's next Ubuntu mirror first.
+if [ "${1:-}" = --next-mirror ]; then
+    "$(dirname "${BASH_SOURCE[0]}")/ci-apt-next-mirror.sh"
+fi
