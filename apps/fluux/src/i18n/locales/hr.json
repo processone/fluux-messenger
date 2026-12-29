@@ -851,7 +851,7 @@
             "previewVerification": "Šifrirana poruka · čeka provjeru",
             "encryptedDecrypting": "Šifrirana poruka, dešifriranje...",
             "encryptedDisabled": "Šifriranje je isključeno. Uključite ga u postavkama",
-            "omemoWasOff": "Šifrirana poruka: OMEMO je bio isključen na ovom uređaju",
+            "omemoWasOff": "OMEMO je bio isključen · Šifrirana poruka",
             "omemoWasOffTooltip": "OMEMO je bio isključen kad je poruka stigla. Ovaj je uređaj ne može pročitati.",
             "unsupportedMethodTooltip": "Šifrirano pomoću {{method}}, metoda koju ovaj uređaj još ne podržava",
             "unsupportedMessage": "Šifrirana poruka: {{method}} nije podržan",

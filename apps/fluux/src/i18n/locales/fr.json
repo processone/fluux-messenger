@@ -821,7 +821,7 @@
             "previewVerification": "Message chiffré · vérification en attente",
             "encryptedDecrypting": "Message chiffré, déchiffrement...",
             "encryptedDisabled": "Chiffrement désactivé. Activez-le dans les paramètres",
-            "omemoWasOff": "Message chiffré : OMEMO était désactivé sur cet appareil",
+            "omemoWasOff": "OMEMO était désactivé · Message chiffré",
             "omemoWasOffTooltip": "OMEMO était désactivé à la réception de ce message. Cet appareil ne peut pas le lire.",
             "unsupportedMethodTooltip": "Chiffré avec {{method}}, méthode non prise en charge sur cet appareil",
             "unsupportedMessage": "Message chiffré: {{method}} non pris en charge",

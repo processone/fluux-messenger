@@ -853,7 +853,7 @@
             "previewVerification": "Missatge xifrat · pendent de verificació",
             "encryptedDecrypting": "Missatge xifrat, desxifrant...",
             "encryptedDisabled": "Xifratge desactivat. Activeu-lo a la configuració",
-            "omemoWasOff": "Missatge xifrat: l’OMEMO estava desactivat en aquest dispositiu",
+            "omemoWasOff": "L’OMEMO estava desactivat · Missatge xifrat",
             "omemoWasOffTooltip": "L’OMEMO estava desactivat quan va arribar aquest missatge. Aquest dispositiu no el pot llegir.",
             "unsupportedMethodTooltip": "Xifrat amb {{method}}, un mètode que aquest dispositiu encara no admet",
             "unsupportedMessage": "Missatge xifrat: {{method}} no compatible",

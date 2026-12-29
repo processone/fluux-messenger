@@ -72,7 +72,7 @@ it.each(['android', 'ios'] as const)('explains unreadable OMEMO and asks before 
     const i18n = createInstance()
     await i18n.init({ lng: 'en', resources: { en: { translation: en } } })
     const notification = buildLocalMessageNotification({ kind: 'chat', entity: conversation, message }, i18n.t.bind(i18n), 'en', false)
-    const notice = 'Encrypted message: OMEMO was off on this device'
+    const notice = 'OMEMO was off · Encrypted message'
     expect(notification).toMatchObject({ title: 'Sam', body: notice, messageId: 'library-plans' })
     expect(message.body).toBe('[This message is OMEMO-encrypted.]')
     expect(message.encryptedPayload).toBeUndefined()

@@ -849,7 +849,7 @@
             "previewVerification": "Krypteret besked · afventer verificering",
             "encryptedDecrypting": "Krypteret besked, dekrypterer...",
             "encryptedDisabled": "Kryptering deaktiveret. Aktivér den i indstillingerne",
-            "omemoWasOff": "Krypteret besked: OMEMO var slået fra på denne enhed",
+            "omemoWasOff": "OMEMO var slået fra · Krypteret besked",
             "omemoWasOffTooltip": "OMEMO var slået fra, da beskeden kom. Enheden kan ikke læse den.",
             "unsupportedMethodTooltip": "Krypteret med {{method}}, en metode, som denne enhed endnu ikke understøtter",
             "unsupportedMessage": "Krypteret besked: {{method}} understøttes ikke",

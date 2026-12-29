@@ -855,7 +855,7 @@
             "previewVerification": "Šifrirano sporočilo · čaka na preverjanje",
             "encryptedDecrypting": "Šifrirano sporočilo, dešifriranje...",
             "encryptedDisabled": "Šifriranje je izklopljeno. Vklopite ga v nastavitvah",
-            "omemoWasOff": "Šifrirano sporočilo: OMEMO je bilo v tej napravi izklopljeno",
+            "omemoWasOff": "OMEMO je bilo izklopljeno · Šifrirano sporočilo",
             "omemoWasOffTooltip": "Ko je sporočilo prispelo, je bilo OMEMO izklopljeno. Ta naprava ga ne more prebrati.",
             "unsupportedMethodTooltip": "Šifrirano z {{method}}, metoda, ki je ta naprava še ne podpira",
             "unsupportedMessage": "Šifrirano sporočilo: {{method}} ni podprto",

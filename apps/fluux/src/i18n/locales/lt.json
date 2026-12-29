@@ -853,7 +853,7 @@
             "previewVerification": "Užšifruotas pranešimas · laukiama patvirtinimo",
             "encryptedDecrypting": "Užšifruota žinutė, iššifruojama...",
             "encryptedDisabled": "Šifravimas išjungtas. Įjunkite jį nustatymuose",
-            "omemoWasOff": "Užšifruotas pranešimas: šiame įrenginyje OMEMO buvo išjungta",
+            "omemoWasOff": "OMEMO buvo išjungta · Užšifruotas pranešimas",
             "omemoWasOffTooltip": "Gavus šį pranešimą OMEMO buvo išjungta. Šis įrenginys negali jo perskaityti.",
             "unsupportedMethodTooltip": "Užšifruota naudojant {{method}}, šis metodas dar nepalaikomas šiame įrenginyje",
             "unsupportedMessage": "Šifruotas pranešimas: {{method}} nepalaikomas",

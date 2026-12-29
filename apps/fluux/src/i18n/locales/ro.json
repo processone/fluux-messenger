@@ -853,7 +853,7 @@
             "previewVerification": "Mesaj criptat · așteaptă verificarea",
             "encryptedDecrypting": "Mesaj criptat, decriptare...",
             "encryptedDisabled": "Criptarea este dezactivată. Activați-o din setări",
-            "omemoWasOff": "Mesaj criptat: OMEMO era dezactivat pe acest dispozitiv",
+            "omemoWasOff": "OMEMO era dezactivat · Mesaj criptat",
             "omemoWasOffTooltip": "OMEMO era dezactivat la primirea mesajului. Acest dispozitiv nu îl poate citi.",
             "unsupportedMethodTooltip": "Criptat cu {{method}}, o metodă pe care acest dispozitiv nu o acceptă încă",
             "unsupportedMessage": "Mesaj criptat: {{method}} neacceptat",

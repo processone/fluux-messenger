@@ -849,7 +849,7 @@
             "previewVerification": "Salattu viesti · odottaa vahvistusta",
             "encryptedDecrypting": "Salattu viesti, puretaan salausta...",
             "encryptedDisabled": "Salaus poistettu käytöstä. Ota se käyttöön asetuksissa",
-            "omemoWasOff": "Salattu viesti: OMEMO oli pois käytöstä tällä laitteella",
+            "omemoWasOff": "OMEMO oli pois käytöstä · Salattu viesti",
             "omemoWasOffTooltip": "OMEMO oli pois käytöstä, kun viesti saapui. Tämä laite ei voi lukea sitä.",
             "unsupportedMethodTooltip": "Salattu menetelmällä {{method}}, tätä menetelmää tämä laite ei vielä tue",
             "unsupportedMessage": "Salattu viesti: {{method}} ei tueta",

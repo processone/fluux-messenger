@@ -851,7 +851,7 @@
             "previewVerification": "Krüptitud sõnum · ootab kinnitamist",
             "encryptedDecrypting": "Krüpteeritud sõnum, dekrüpteerimine...",
             "encryptedDisabled": "Krüpteerimine on välja lülitatud. Lülitage see seadetes sisse",
-            "omemoWasOff": "Krüptitud sõnum: OMEMO oli selles seadmes välja lülitatud",
+            "omemoWasOff": "OMEMO oli välja lülitatud · Krüptitud sõnum",
             "omemoWasOffTooltip": "Sõnumi saabudes oli OMEMO välja lülitatud. See seade ei saa seda lugeda.",
             "unsupportedMethodTooltip": "Krüptitud meetodiga {{method}}, seda meetodit see seade veel ei toeta",
             "unsupportedMessage": "Krüpteeritud sõnum: {{method}} pole toetatud",

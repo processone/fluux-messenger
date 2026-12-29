@@ -849,7 +849,7 @@
             "previewVerification": "Krypterat meddelande · väntar på verifiering",
             "encryptedDecrypting": "Krypterat meddelande, dekrypterar...",
             "encryptedDisabled": "Kryptering inaktiverad. Aktivera den i inställningarna",
-            "omemoWasOff": "Krypterat meddelande: OMEMO var avstängt på den här enheten",
+            "omemoWasOff": "OMEMO var avstängt · Krypterat meddelande",
             "omemoWasOffTooltip": "OMEMO var avstängt när meddelandet kom. Den här enheten kan inte läsa det.",
             "unsupportedMethodTooltip": "Krypterat med {{method}}, en metod som den här enheten inte stöder ännu",
             "unsupportedMessage": "Krypterat meddelande: {{method}} stöds inte",

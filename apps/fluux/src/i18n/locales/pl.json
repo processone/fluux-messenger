@@ -855,7 +855,7 @@
             "previewVerification": "Zaszyfrowana wiadomość · oczekuje na weryfikację",
             "encryptedDecrypting": "Wiadomość zaszyfrowana, odszyfrowywanie...",
             "encryptedDisabled": "Szyfrowanie wyłączone. Włącz je w ustawieniach",
-            "omemoWasOff": "Zaszyfrowana wiadomość: OMEMO było wyłączone na tym urządzeniu",
+            "omemoWasOff": "OMEMO było wyłączone · Zaszyfrowana wiadomość",
             "omemoWasOffTooltip": "OMEMO było wyłączone w chwili odebrania wiadomości. To urządzenie nie może jej odczytać.",
             "unsupportedMethodTooltip": "Zaszyfrowano metodą {{method}}, ta metoda nie jest jeszcze obsługiwana na tym urządzeniu",
             "unsupportedMessage": "Wiadomość zaszyfrowana: {{method}} nie jest obsługiwane",

@@ -854,7 +854,7 @@
             "previewVerification": "Šifrovaná správa · čaká na overenie",
             "encryptedDecrypting": "Šifrovaná správa, dešifrovanie...",
             "encryptedDisabled": "Šifrovanie je vypnuté. Zapnite ho v nastaveniach",
-            "omemoWasOff": "Šifrovaná správa: OMEMO bolo na tomto zariadení vypnuté",
+            "omemoWasOff": "OMEMO bolo vypnuté · Šifrovaná správa",
             "omemoWasOffTooltip": "Pri prijatí správy bolo OMEMO vypnuté. Toto zariadenie ju nedokáže prečítať.",
             "unsupportedMethodTooltip": "Šifrované pomocou {{method}}, metóda, ktorú toto zariadenie zatiaľ nepodporuje",
             "unsupportedMessage": "Šifrovaná správa: {{method}} nie je podporovaný",
