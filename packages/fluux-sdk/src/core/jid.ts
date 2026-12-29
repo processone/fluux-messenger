@@ -223,9 +223,10 @@ export function matchNameOrJid(name: string, jid: string, query: string): boolea
  */
 export type JidValidation = { valid: true } | { valid: false; reason: 'empty' | 'malformed' }
 
-// RFC 7622 §3.3.1 — characters disallowed in a localpart (resource separator
-// '/' and the '@' delimiter are checked structurally below).
-const FORBIDDEN_LOCALPART_CHARS = /["&'<>:]/
+// RFC 7622 §3.3.1 — characters disallowed in a localpart, except '@', which the
+// split below already refuses. A '/' before the '@' would also start the
+// resourcepart (RFC 7622 §3.1), so the address would have no localpart.
+const FORBIDDEN_LOCALPART_CHARS = /["&'/<>:]/
 
 /**
  * Local, network-free validation of a user-entered JID (e.g. a login field).
