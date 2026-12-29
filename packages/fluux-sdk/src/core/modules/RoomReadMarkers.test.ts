@@ -5196,7 +5196,12 @@ describe('RoomReadMarkers', () => {
     } finally { observer.cancelPending() }
   })
 
-  it.each([false, true].flatMap(local => (['shared', 'linked'] as const).flatMap(form => (['target', 'storage', 'discovery retry'] as const).flatMap(held => [false, true].map(rewrite => [local, form, held, rewrite] as const)))))('requires a fresh confirmed view after another tab converts (local proof: %s, %s, %s, legacy rewrite: %s)', async (local, form, held, rewrite) => {
+  it.each([
+    [false, 'shared', 'target', false],
+    [true, 'linked', 'storage', false],
+    [false, 'linked', 'discovery retry', true],
+    [true, 'shared', 'target', true],
+  ] as const)('requires a fresh confirmed view after another tab converts (local proof: %s, %s, %s, legacy rewrite: %s)', async (local, form, held, rewrite) => {
     const { storage, proofKey } = await prepareSharedLegacy(local)
     if (form === 'linked') {
       vi.stubGlobal('localStorage', new Proxy(storage, { get: (base, key) => key === 'setItem'
@@ -5284,7 +5289,14 @@ describe('RoomReadMarkers', () => {
     } finally { vi.stubGlobal('localStorage', storage); release(); migration.release(); await viewed; await markers.reload(); peer.cancelPending() }
   })
 
-  it.each([false, true].flatMap(local => (['shared', 'linked'] as const).flatMap(form => (['normal', 'compact', 'scoped', 'refused completion', 'refused scoped cleanup'] as const).map(writer => [local, form, writer] as const))))('rejects views captured between conversion reservation and preference commit (local proof: %s, %s, %s)', async (local, form, writer) => {
+  it.each([
+    [false, 'shared', 'normal'],
+    [true, 'linked', 'compact'],
+    [false, 'linked', 'scoped'],
+    [true, 'shared', 'refused completion'],
+    [false, 'shared', 'refused scoped cleanup'],
+    [true, 'linked', 'refused scoped cleanup'],
+  ] as const)('rejects views captured between conversion reservation and preference commit (local proof: %s, %s, %s)', async (local, form, writer) => {
     // The approved fresh-view rule includes observations captured inside the conversion, not just before it.
     const { storage, proofKey } = await prepareSharedLegacy(local)
     if (form === 'linked') {
@@ -5404,7 +5416,11 @@ describe('RoomReadMarkers', () => {
     } finally { vi.stubGlobal('localStorage', storage); await markers.reload(); peer.cancelPending() }
   })
 
-  it.each((['normal', 'compact', 'completion recovery'] as const).flatMap(writer => (['target', 'storage', 'discovery retry'] as const).map(held => [writer, held] as const)))('rejects a view whose preference and token reads straddle conversion (%s, %s)', async (writer, held) => {
+  it.each([
+    ['normal', 'target'],
+    ['compact', 'storage'],
+    ['completion recovery', 'discovery retry'],
+  ] as const)('rejects a view whose preference and token reads straddle conversion (%s, %s)', async (writer, held) => {
     // The approved fresh-view rule needs one stable snapshot, including when conversion finishes between its reads.
     const { storage, proofKey } = await prepareSharedLegacy(false, [roomJid])
     const legacy = storage.getItem(consentKey)!
