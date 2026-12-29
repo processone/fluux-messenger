@@ -71,7 +71,9 @@ import SQLite3
                 defer { try? FileManager.default.removeItem(at: root) }
                 // NotificationDiagnostic marks its database file excluded from backup, which needs a file on disk.
                 // memdb never writes to it, so it stays empty unless SQLite falls back to the disk.
-                let placeholder = root.appendingPathComponent("NotificationDiagnostic.sqlite")
+                let placeholder = NotificationDiagnostic.databaseURL(root: root)
+                let directory = placeholder.deletingLastPathComponent()
+                try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
                 precondition(FileManager.default.createFile(atPath: placeholder.path, contents: nil))
                 let ledger = try PreviewLedger(root: root)
                 let diagnostic = try NotificationDiagnostic(root: root)
@@ -124,9 +126,10 @@ import SQLite3
                 // A file outlives its connections; a memory store lives only while one is open. Holding these two
                 // until the case ends keeps both stores alive for the connections the service opens and closes.
                 withExtendedLifetime((ledger, diagnostic)) {}
-                let written = try FileManager.default.contentsOfDirectory(atPath: root.path)
+                let written = try FileManager.default.subpathsOfDirectory(atPath: root.path)
+                let expectedPaths: Set = [directory.lastPathComponent, "\(directory.lastPathComponent)/\(placeholder.lastPathComponent)"]
                 let size = try FileManager.default.attributesOfItem(atPath: placeholder.path)[.size] as? Int
-                precondition(written == ["NotificationDiagnostic.sqlite"] && size == 0,
+                precondition(Set(written) == expectedPaths && size == 0,
                              fixture.id + ": SQLite used the disk: the case folder holds \(written.sorted()), placeholder \(size.map(String.init) ?? "unknown") bytes")
             }
             print("\(fixture.id): \(output?.title ?? "nil") / \(output?.body ?? "nil")")

@@ -127,7 +127,9 @@ import UserNotifications
         let store: NotificationDiagnostic?
         if scenario == "diagnostic-unavailable" {
             // Refuse SQLite's open while leaving widget/badge files usable.
-            try FileManager.default.createDirectory(at: root.appendingPathComponent("NotificationDiagnostic.sqlite"), withIntermediateDirectories: false)
+            try FileManager.default.createDirectory(at: NotificationDiagnostic.databaseURL(root: root), withIntermediateDirectories: true)
+            let unavailable = try? NotificationDiagnostic(root: root)
+            precondition(unavailable == nil, "A directory in place of the database must disable diagnostics")
             store = nil
         } else {
             store = try NotificationDiagnostic(root: root)

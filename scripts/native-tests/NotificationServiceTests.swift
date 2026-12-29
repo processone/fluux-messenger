@@ -415,7 +415,7 @@ import UniformTypeIdentifiers
             // Another connection holds the journal past its busy timeout: the app cannot clear it.
             func switchWhileLocked() {
                 var locker: OpaquePointer?
-                precondition(sqlite3_open(root.appendingPathComponent("NotificationDiagnostic.sqlite").path, &locker) == SQLITE_OK)
+                precondition(sqlite3_open_v2(NotificationDiagnostic.databaseURL(root: root).path, &locker, SQLITE_OPEN_READWRITE, nil) == SQLITE_OK)
                 precondition(sqlite3_exec(locker, "BEGIN IMMEDIATE", nil, nil, nil) == SQLITE_OK)
                 switchAccount()
                 sqlite3_close(locker)

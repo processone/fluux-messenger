@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 import os
 import SQLite3
@@ -45,12 +46,17 @@ final class NotificationDiagnostic {
         var transport: NotificationContent.Transport? = nil
         var lookup: PreviewLookupDiagnostic? = nil
     }
+    private static let databaseName = "NotificationDiagnostic.sqlite"
     private var db: OpaquePointer?
     private let root: URL
     enum Failure: Error { case unavailable }
+    static func databaseURL(root: URL) -> URL {
+        root.appendingPathComponent("Library", isDirectory: true).appendingPathComponent(databaseName)
+    }
     init(root: URL) throws {
         self.root = root
-        let url = root.appendingPathComponent("NotificationDiagnostic.sqlite")
+        let url = Self.databaseURL(root: root)
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         guard sqlite3_open_v2(url.path, &db, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_FULLMUTEX, nil) == SQLITE_OK else { throw Failure.unavailable }
         // App/extension bursts can hold the writer longer than 150 ms on slower storage.
         // Keep contention recoverable without waiting indefinitely or changing journal retention.
@@ -96,6 +102,10 @@ final class NotificationDiagnostic {
     }
     /// The app's cleanup at launch and every minute after.
     static func clean(root: URL) {
+        // Do not republish old rows or a crash's rollback journal at the newly readable path.
+        for suffix in ["", "-journal"] {
+            _ = unlink(root.appendingPathComponent(databaseName + suffix).path)
+        }
         guard let journal = try? NotificationDiagnostic(root: root) else { return }
         if Published(root: root)?.account == nil { try? journal.reset(active: false) }
         else if confirmedAccount != nil { try? journal.activate() }

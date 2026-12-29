@@ -43,7 +43,7 @@ import SQLite3
         try store.activate()
         let marker = try store.session()!
         var blocker: OpaquePointer?
-        try require(sqlite3_open(root.appendingPathComponent("NotificationDiagnostic.sqlite").path, &blocker) == SQLITE_OK,
+        try require(sqlite3_open_v2(NotificationDiagnostic.databaseURL(root: root).path, &blocker, SQLITE_OPEN_READWRITE, nil) == SQLITE_OK,
                     "open competing SQLite connection")
         defer { sqlite3_close(blocker) }
         // FLM-313: in rollback-journal mode the competing COMMIT returns SQLITE_BUSY while any connection holds a
