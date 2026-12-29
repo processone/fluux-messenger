@@ -9,11 +9,12 @@
 # timeout cannot signal a root-owned descendant (sudo, then apt-get), which would
 # keep its locks and fail every later try.
 #
-# After a failed try, whatever that try started and left running is ended:
-# timeout leads its own process group, so the group holds the try and nothing
-# else on the runner. CI_RETRY_CLEANUP, when set, then names a command run after
-# each failed try, so the next try starts from a clean state. If it fails, no
-# further try starts.
+# After a failed try, its process group is ended: timeout leads that group, so
+# it holds the try and nothing else on the runner. A process the try moved into a
+# session of its own, as apt does with dpkg, is outside the group and is not
+# ended. CI_RETRY_CLEANUP, when set, then names a command run after each failed
+# try to repair what the try left; if it fails, as a package repair does while
+# such a process holds dpkg's lock, no further try starts.
 #
 # Usage: scripts/ci-retry.sh <tries> <seconds per try> <command> [args...]
 #

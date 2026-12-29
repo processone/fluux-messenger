@@ -121,8 +121,9 @@ SOURCES
 
 refresh() {
     # Strict mode rejects partial acquisitions; quiet output avoids logging credentials in mirror errors.
-    # After a failed try, the runner's next mirror goes first, so the next try does not ask
-    # the same slow mirror. A refresh installs nothing, so there is no package operation to repair.
+    # After a failed try, the runner's next mirror goes first in its list, so where the source
+    # uses that list the next try does not ask the same slow mirror. A refresh installs nothing,
+    # so there is no package operation to repair.
     sudo env CI_RETRY_CLEANUP=scripts/ci-apt-next-mirror.sh scripts/ci-retry.sh "$1" 90 bash -c 'apt-get -o APT::Update::Error-Mode=any update >/dev/null 2>&1' ||
         fail 'strict APT refresh failed after bounded retries; Playwright dependency installation did not start'
 }

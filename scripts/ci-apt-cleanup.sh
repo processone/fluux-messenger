@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
 #
 # After a failed apt install try, finish any package operation it interrupted,
-# then put the runner's next Ubuntu mirror first (scripts/ci-apt-next-mirror.sh):
-# a slow mirror keeps sending bytes, so apt never leaves it by itself and the
-# next try would ask it again. Needs root.
+# then put the runner's next Ubuntu mirror first in its mirror list
+# (scripts/ci-apt-next-mirror.sh): a slow mirror keeps sending bytes, so apt never
+# leaves it by itself. Where apt's sources use that list, the next try then asks
+# another mirror. Needs root.
 #
-# scripts/ci-retry.sh runs this once it has ended the try's own processes. A
+# scripts/ci-retry.sh runs this once it has ended the try's process group. A
 # process the try left in a session of its own, as apt starts dpkg, is outside
 # that group: if it still holds dpkg's lock, the repair fails. A failed repair
 # fails the cleanup, so scripts/ci-retry.sh starts no further try on unknown

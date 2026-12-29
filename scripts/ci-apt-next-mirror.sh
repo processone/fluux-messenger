@@ -3,11 +3,12 @@
 # Make the next apt try ask the runner's next Ubuntu mirror first: the mirror
 # apt tries first moves to the end of the mirror list.
 #
-# GitHub's Ubuntu images reach the archive through a mirror list (Azure's mirror,
-# then archive.ubuntu.com, then security.ubuntu.com). apt moves to the next
-# mirror only when a file fails, and a slow mirror never fails a file: it keeps
-# sending bytes, so apt's per-file timeout never fires. A try cut for time would
-# otherwise ask the same slow mirror again.
+# GitHub's Ubuntu images whose apt sources name a mirror list (mirror+file:) reach
+# the archive through it (Azure's mirror, then archive.ubuntu.com, then
+# security.ubuntu.com); where the sources name the archive directly, the new order
+# changes nothing. apt moves to the next mirror only when a file fails, and a slow
+# mirror never fails a file: it keeps sending bytes, so apt's per-file timeout
+# never fires. A try cut for time would otherwise ask the same slow mirror again.
 #
 # The list keeps the same mirrors; only their order changes. apt orders mirrors
 # by their priority field, not by line, so the new order is written as explicit

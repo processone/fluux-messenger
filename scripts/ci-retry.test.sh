@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 #
 # Test for scripts/ci-retry.sh: it retries a failing command, stops at the first
-# success, cuts a try that outlasts its limit, and after a failed try ends what
-# that try left running and nothing else.
+# success, cuts a try that outlasts its limit, and after a failed try ends that
+# try's process group and nothing outside it.
 #
 # Usage: scripts/ci-retry.test.sh
 #
@@ -49,14 +49,14 @@ bash "$RETRY" 2 1 sleep 30 >/dev/null 2>&1
 check "a stalled try is cut at its limit (exit 124)" "124" "$?"
 [ $((SECONDS - start)) -lt 10 ] || { echo "FAIL stalled tries took too long"; failures=$((failures + 1)); }
 
-# A descendant of a timed-out try must not outlive it: it is what would keep apt's locks.
+# A descendant in a timed-out try's group must not outlive it: it is what would keep apt's locks.
 bash "$RETRY" 1 1 bash -c 'sleep 60 & echo $! > "$1"; wait' _ "$WORK/pid" >/dev/null 2>&1
 sleep 1
 kill -0 "$(cat "$WORK/pid")" 2>/dev/null
-check "a timed-out try leaves no descendant running" "1" "$?"
+check "a timed-out try leaves no descendant in its group running" "1" "$?"
 
 # A try that fails before its limit can still leave a process it started, as a
-# cut apt-get leaves its download method. Only the try's own processes are ended:
+# cut apt-get leaves its download method. Only the try's process group is ended:
 # a process of the same name that the try did not start keeps running.
 cp "$(command -v sleep)" "$WORK/held-lock"
 "$WORK/held-lock" 60 &
@@ -64,7 +64,7 @@ bystander=$!
 bash "$RETRY" 1 5 bash -c '"$2" 60 & echo $! > "$1"; exit 3' _ "$WORK/left" "$WORK/held-lock" >/dev/null 2>&1
 status=$?
 kill -0 "$(cat "$WORK/left")" 2>/dev/null
-check "a failed try leaves nothing it started running" "3 1" "$status $?"
+check "a process left in a failed try's group is ended" "3 1" "$status $?"
 kill -0 "$bystander" 2>/dev/null
 check "a process of the same name the try did not start keeps running" "0" "$?"
 kill "$bystander" 2>/dev/null

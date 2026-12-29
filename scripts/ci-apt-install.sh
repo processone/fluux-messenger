@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 #
 # Install Ubuntu packages on a GitHub-hosted runner within a fixed time, moving
-# to the runner's next Ubuntu mirror when a download try fails or is cut, on
-# images that list their mirrors.
+# to the runner's next Ubuntu mirror when a download try fails or is cut, where
+# apt's sources use the runner's mirror list.
 #
 # A slow mirror is the usual stall: it keeps sending bytes at tens of kB/s, so
 # apt's per-file timeout never fires and three tries on the same mirror can run

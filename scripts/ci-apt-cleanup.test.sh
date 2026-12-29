@@ -2,11 +2,11 @@
 #
 # Test for scripts/ci-apt-cleanup.sh, which scripts/ci-retry.sh runs after each
 # failed apt install try in the browser jobs: once the interrupted package
-# operation is repaired, the runner's next Ubuntu mirror goes first, so the next
-# try does not ask the same slow mirror; a repair that fails still fails the
-# cleanup, so the retry wrapper starts no further try. The cleanup ends no
-# process: the retry wrapper has already ended the try's own, and anything else
-# running is not the try's.
+# operation is repaired, the runner's next Ubuntu mirror goes first in its mirror
+# list; a repair that fails still fails the cleanup, so the retry wrapper starts
+# no further try. The cleanup ends no process: the retry wrapper has already
+# ended the try's process group, and a process outside that group may belong to
+# something else on the runner.
 #
 # Stand-ins replace pkill, pgrep, killall, timeout and scripts/ci-apt-next-mirror.sh
 # and log each call, so a process-ending call shows in the log instead of
