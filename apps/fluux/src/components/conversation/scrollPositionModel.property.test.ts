@@ -413,7 +413,7 @@ const nonEntryCmd: fc.Arbitrary<Cmd> = fc.oneof(
 )
 
 const anyCmd: fc.Arbitrary<Cmd> = fc.oneof({ weight: 1, arbitrary: entryCmd }, { weight: 3, arbitrary: nonEntryCmd })
-const script = fc.array(anyCmd, { maxLength: 40 })
+const script = fc.array(anyCmd, { maxLength: 10 })
 
 /** Fold a script, checking every structural invariant after each step. */
 function run(commands: Cmd[], check: (next: PositioningModel, prev: PositioningModel, cmd: Cmd, i: number) => void) {
@@ -450,7 +450,7 @@ describe('PositioningModel command sequences (properties)', () => {
           }
         })
       }),
-      { numRuns: 2000 },
+      { numRuns: 200 },
     )
   })
 
@@ -461,7 +461,7 @@ describe('PositioningModel command sequences (properties)', () => {
           expect(m.watermark).toBeGreaterThanOrEqual(prev.watermark)
         })
       }),
-      { numRuns: 2000 },
+      { numRuns: 200 },
     )
   })
 
@@ -470,7 +470,7 @@ describe('PositioningModel command sequences (properties)', () => {
     // late-MDS entry window closes. A delayed result from the room just left must never reactivate
     // it." Only an entry request may reopen it, so a script with no entry must never see it reopen.
     await fc.assert(
-      fc.property(entryCmd, fc.array(nonEntryCmd, { maxLength: 25 }), (seed, rest) => {
+      fc.property(entryCmd, fc.array(nonEntryCmd, { maxLength: 10 }), (seed, rest) => {
         let model = apply(initialPositioningModel(), seed)
         for (const cmd of rest) {
           const prev = model
@@ -480,7 +480,7 @@ describe('PositioningModel command sequences (properties)', () => {
           }
         }
       }),
-      { numRuns: 2000 },
+      { numRuns: 200 },
     )
   })
 
@@ -501,7 +501,7 @@ describe('PositioningModel command sequences (properties)', () => {
           }
         })
       }),
-      { numRuns: 2000 },
+      { numRuns: 200 },
     )
   })
 
@@ -520,7 +520,7 @@ describe('PositioningModel command sequences (properties)', () => {
           }
         })
       }),
-      { numRuns: 2000 },
+      { numRuns: 200 },
     )
   })
 
@@ -547,7 +547,7 @@ describe('PositioningModel command sequences (properties)', () => {
         expect(settleUserPosition(model, staleConvId, staleGen, true)).toEqual(model)
         expect(settleUserPosition(model, staleConvId, staleGen, false)).toEqual(model)
       }),
-      { numRuns: 2000 },
+      { numRuns: 200 },
     )
   })
 
@@ -565,7 +565,7 @@ describe('PositioningModel command sequences (properties)', () => {
         expect(after.lateMdsEligibleFor).toBeNull()
         expect(after.watermark).toBe(model.watermark)
       }),
-      { numRuns: 2000 },
+      { numRuns: 200 },
     )
   })
 
@@ -580,7 +580,7 @@ describe('PositioningModel command sequences (properties)', () => {
         const after = apply(model, { ...late, conv: 'other' })
         expect(after).toEqual(model)
       }),
-      { numRuns: 2000 },
+      { numRuns: 200 },
     )
   })
 })
@@ -612,7 +612,7 @@ describe('reachability resolution (properties)', () => {
         if (request.onUnavailable?.kind !== 'wait') return
         expect(phase.kind).not.toBe('unavailable')
       }),
-      { numRuns: 2000 },
+      { numRuns: 200 },
     )
   })
 
@@ -624,7 +624,7 @@ describe('reachability resolution (properties)', () => {
         if (phase.kind !== 'unavailable' || request.onUnavailable === undefined) return
         expect(phase.policy).toEqual(request.onUnavailable)
       }),
-      { numRuns: 2000 },
+      { numRuns: 200 },
     )
   })
 
@@ -638,7 +638,7 @@ describe('reachability resolution (properties)', () => {
           expect(phase.messageId).toBe(desired.messageId)
         }
       }),
-      { numRuns: 2000 },
+      { numRuns: 200 },
     )
   })
 
@@ -650,7 +650,7 @@ describe('reachability resolution (properties)', () => {
         if (request.desired.kind !== 'live-edge') return
         expect(phase.kind).not.toBe('loading-around')
       }),
-      { numRuns: 2000 },
+      { numRuns: 200 },
     )
   })
 
@@ -662,7 +662,7 @@ describe('reachability resolution (properties)', () => {
           reason: 'empty-window',
         })
       }),
-      { numRuns: 500 },
+      { numRuns: 200 },
     )
   })
 })

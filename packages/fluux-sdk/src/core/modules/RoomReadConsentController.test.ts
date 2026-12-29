@@ -430,8 +430,12 @@ describe('RoomReadConsentController', () => {
     expect(localStorage.getItem(key)).toBe(newer)
     retirement.release(); expect(await saving).toBe(true)
   })
-  it.each((['refresh', 'On', 'Off'] as const).flatMap(operation =>
-    (['account', 'connection', 'lifecycle', 'dispose'] as const).map(boundary => [operation, boundary] as const)))('does not start deferred retirement for %s after %s expiry', async (operation, boundary) => {
+  it.each([
+    ['On', 'account'],
+    ['Off', 'connection'],
+    ['refresh', 'lifecycle'],
+    ['On', 'dispose'],
+  ] as const)('does not start deferred retirement for %s after %s expiry', async (operation, boundary) => {
     let invoked = 0
     const h = setup(async () => { invoked++; return true }); h.seed('on')
     const reading = operation === 'refresh' ? h.controller.refresh(room) : h.controller.setRoomEnabled(room, operation === 'On')

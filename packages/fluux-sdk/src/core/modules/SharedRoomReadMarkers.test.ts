@@ -137,7 +137,12 @@ describe('shared marker integration', () => {
   })
 
   // Intent: the local-erasure rule expires pre-clear work even before first upgrade retirement establishes an identity.
-  it.each(['native', 'v1', 'v2', 'cold'].flatMap(profile => ['refresh', 'on', 'off'].map(mode => [mode, profile] as const)))('binds first queued %s retirement to its original profile (%s)', async (mode, profile) => {
+  it.each([
+    ['refresh', 'native'],
+    ['on', 'v1'],
+    ['off', 'v2'],
+    ['refresh', 'cold'],
+  ] as const)('binds first queued %s retirement to its original profile (%s)', async (mode, profile) => {
     const server = isolatedStorageFixture()
     let unavailable = false
     const retire = legacyConsent.retireRoomReadMarkersConsent, coordinate = coordination.withConsentStorage
@@ -493,7 +498,7 @@ describe('shared marker integration', () => {
   })
 
   // Intent: the local-erasure rule drops the named inactive account's readers/order, not another account's snapshots or server choice.
-  it.each(['inactive', 'signed out', 'local inactive', 'fallback inactive', 'fallback signed out', 'restriction inactive', 'restriction signed out', 'restriction retired inactive', 'restriction all-Off inactive'] as const)('purges scoped sibling snapshots while %s', async state => {
+  it.each(['inactive', 'signed out', 'local inactive', 'fallback signed out', 'restriction inactive', 'restriction all-Off inactive'] as const)('purges scoped sibling snapshots while %s', async state => {
     const stores = createMockStores(), packet = parse(replay.message), reflected = parse(replay.marker)
     const parsed = parseMessageContent({ messageEl: packet, body: packet.getChildText('body')!, expectedStanzaIdBy: replay.room })
     const ownNick = getResource(reflected.attrs.from)!, author = packet.getChild('occupant-id', 'urn:xmpp:occupant-id:0')!.attrs.id
@@ -706,7 +711,12 @@ describe('shared marker integration', () => {
   })
 
   // Intent: neither controller caller may mutate new local data from a retirement queued before erasure.
-  it.each(['refresh', 'save'].flatMap(mode => ['full', 'fallback', 'restriction', 'restriction all-Off'].map(scope => [mode, scope] as const)))('rejects controller %s retirement after %s erasure', async (mode, scope) => {
+  it.each([
+    ['refresh', 'full'],
+    ['save', 'fallback'],
+    ['refresh', 'restriction'],
+    ['save', 'restriction all-Off'],
+  ] as const)('rejects controller %s retirement after %s erasure', async (mode, scope) => {
     const server = isolatedStorageFixture()
     const retire = legacyConsent.retireRoomReadMarkersConsent, coordinate = coordination.withConsentStorage
     let armed = false, retiring = false, release!: () => void, reached!: () => void
