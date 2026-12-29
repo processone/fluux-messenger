@@ -683,6 +683,12 @@ export const MessageBubble = memo(function MessageBubble({
     selectionBeforeClick.current = selectionAtButtonDown(event)
   }
   const handleContentContextMenu = (event: React.MouseEvent<HTMLDivElement>) => {
+    // Android WebView fires a touch-origin contextmenu at the end of a hold, after the touch menu's own
+    // timer already opened it; opening the pointer menu too would stack a second menu behind it.
+    if ((event.nativeEvent as { pointerType?: string }).pointerType === 'touch') {
+      event.preventDefault()
+      return
+    }
     const el = event.target instanceof Element ? event.target : null
     if (event.shiftKey || event.defaultPrevented || el?.closest('input, textarea, [contenteditable="true"]')) return
     // Only a readable message offers its text: a deleted notice or an encrypted placeholder does not.

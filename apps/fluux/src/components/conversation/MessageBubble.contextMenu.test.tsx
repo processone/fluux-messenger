@@ -2,7 +2,7 @@
 // Intent (FLM-347): a right-click on a message opens Fluux's message menu at the pointer.
 
 import { describe, it, expect, vi, afterEach } from 'vitest'
-import { render, screen, fireEvent, within } from '@testing-library/react'
+import { render, screen, fireEvent, createEvent, within } from '@testing-library/react'
 import type { BaseMessage } from '@fluux/sdk'
 import { MessageBubble, type MessageBubbleProps } from './MessageBubble'
 import { MessageInteractionContext } from './useMessageInteractionHold'
@@ -66,6 +66,21 @@ describe('message right-click menu', () => {
     fireEvent.keyDown(menu()!, { key: 'Escape' })
     expect(menu()).toBeNull()
     expect(document.documentElement.dataset.messageMenu).toBeUndefined()
+  })
+
+  // FLM-2263: a native Android hold opened the touch menu and this pointer menu behind it.
+  it('opens no pointer menu for the contextmenu a touch hold produces, and still keeps the browser menu away', () => {
+    render(<MessageBubble {...props()} />)
+    const text = screen.getByText('Hello, world!')
+    const touch = createEvent.contextMenu(text, { clientX: 120, clientY: 80 })
+    Object.defineProperty(touch, 'pointerType', { value: 'touch' })
+    expect(fireEvent(text, touch)).toBe(false)
+    expect(menu()).toBeNull()
+
+    const mouse = createEvent.contextMenu(text, { clientX: 120, clientY: 80 })
+    Object.defineProperty(mouse, 'pointerType', { value: 'mouse' })
+    fireEvent(text, mouse)
+    expect(menu()).not.toBeNull()
   })
 
   it('leaves Shift + right-click to the system menu', () => {
