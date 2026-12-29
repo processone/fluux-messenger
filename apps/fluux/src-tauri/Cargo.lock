@@ -1963,6 +1963,7 @@ dependencies = [
  "core-foundation 0.10.1",
  "ctor",
  "dirs",
+ "dispatch2",
  "fluux-nse-openpgp",
  "futures-util",
  "hickory-resolver",

@@ -242,6 +242,7 @@ objc2-foundation = { version = "0.3", features = ["NSBundle", "NSNotification", 
 objc2-app-kit = { version = "0.3", features = ["NSWorkspace", "NSRunningApplication"] }
 objc2-user-notifications = { version = "0.3", features = ["UNUserNotificationCenter", "UNNotificationContent", "UNNotificationRequest", "UNNotificationResponse", "UNNotification", "UNNotificationTrigger", "UNNotificationAttachment", "UNNotificationSettings", "UNError", "block2"] }
 block2 = "0.6"
+dispatch2 = { version = "0.3", features = ["block2"] }
 
 [profile.dev]
 # Backtraces keep file and line; only type information is dropped. Full debug
