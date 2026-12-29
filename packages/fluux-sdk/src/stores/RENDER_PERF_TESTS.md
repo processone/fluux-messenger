@@ -21,37 +21,17 @@ against the REAL store (override the global `@fluux/sdk` app mock in that test
 file with `vi.unmock` / `importActual`) and count renders with a module-level
 counter or React Profiler. Account for StrictMode double-rendering.
 
-## Node-count guard — message-list virtualization (demo measurement, not a unit test)
-The message list is windowed behind `enableMessageVirtualization`. Its win is a
-**bounded mounted DOM**: switching into a large room must mount only the visible
-window + overscan, not the whole backlog. jsdom has no layout, so the virtualizer
-mounts nothing there and the structural tests (`MessageList.virtualized.test.tsx`)
-use a render-all `@tanstack` mock — they CANNOT assert the bound. The bound is a
-**demo-mode measurement** in a real layout engine (the same proxy that validated the
-occupant panel, 32/501), because node count is platform-independent (the WebKitGTK
-switch freeze is layout cost; node count is its proxy and is measurable on Blink too).
+## Mounted rows in a large room
 
-**Guard:** with the flag ON, switching into a 1000-message room mounts **≤ ~60
-`.message-row`** (vs ~1000). Reproduce:
+Use a real browser for this check. A simulated DOM does not measure layout, and
+a test that mocks the virtualizer to render every row cannot measure windowing.
 
-1. `npm run dev`, open
-   `http://localhost:5173/demo.html?stress=rooms:1,messages:1000,occupants:97,activate:1,msgStep:0&tutorial=false`
-2. Demo init clears `fluux:*` localStorage (`apps/fluux/src/demo.tsx`), so set the flag
-   AFTER load then re-mount the list (navigate `#/` then back into the room — no reload):
-   `localStorage.setItem('fluux:flags:enableMessageVirtualization','true')`
-3. Measure: `__perf.domNodes('[data-message-list]')` (needs `&perf=1`), or directly
-   `document.querySelectorAll('.message-row').length`.
+1. Run `npm run dev` and open
+   `/demo.html?tutorial=false&stress=rooms:1,messages:1000,occupants:97,activate:1,msgStep:0&perf=1`.
+2. After the list settles, run `document.querySelectorAll('.message-row').length`.
+3. Scroll to the middle of the room and repeat at the same viewport size.
 
-**Measured (2026-06-24, Chromium/Blink via the preview harness):**
-
-| state                    | `.message-row` | nodes in `[data-message-list]` |
-|--------------------------|----------------|--------------------------------|
-| flag OFF (baseline)      | 1000           | 47011                          |
-| flag ON, window at top   | 14             | 688                            |
-| flag ON, scrolled middle | 33             | 1585                           |
-
-Both flag-ON states are far under the ≤60 target (~68× node reduction), and the
-window tracks scroll (indices 0–15 → 530–562 after a mid-list scroll). The WebKitGTK
-freeze going away (3 s → a few hundred ms) is the confirmatory **real-engine** check
-that the two-platform pass (`docs/superpowers/plans/2026-06-23-message-view-virtualization.md`
-Task 11) runs on Linux; node count is the engine-independent regression signal.
+The mounted rows should track the viewport plus overscan. Around 60 rows or
+fewer is a useful reference for this scenario. Check visible message identities
+as well, since an empty list would also pass an upper bound. Confirm scrolling
+responsiveness separately on the affected platform.
