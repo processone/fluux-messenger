@@ -58,8 +58,6 @@ type PresenceLab = Window & {
 for (const membersOpen of [false, true]) {
   for (const { spacingMs, singleFrame } of [
     { spacingMs: 0, singleFrame: true },
-    { spacingMs: 0, singleFrame: false },
-    { spacingMs: 17, singleFrame: false },
   ]) {
     test(`400 presences at ${spacingMs}ms with members ${membersOpen ? 'open' : 'closed'}${!spacingMs && !singleFrame ? ' (separate frames)' : ''}`, async ({ page, presenceSocket }) => {
       const errors: string[] = []

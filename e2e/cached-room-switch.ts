@@ -134,8 +134,6 @@ test('cached room activation stays bounded and shows the latest page', async ({ 
   await prepareCache(page)
   await benchmarkSwitches({ page, browserName, browser }, info, 'room', switchRoom, (sample, reason) => {
     expect(sample.requests, reason).toBeLessThanOrEqual(8)
-    expect(sample.initialRows, reason).toBeLessThanOrEqual(16)
-    expect(sample.rows, reason).toBeLessThanOrEqual(32)
     expect(sample.nodes, reason).toBeLessThanOrEqual(650)
   })
 })

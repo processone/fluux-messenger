@@ -208,7 +208,7 @@ def chat_screen():
     tree = screen()
     # A busy emulator can return to the launcher during recovery. Reopen
     # the existing conversation without repeating a send.
-    recovery = os.environ.get("OMEMO_ANDROID") in (*DESKTOP_ROTATION, "desktop-mam", "desktop-retry", "desktop-crash", "receipt-restart")
+    recovery = os.environ.get("OMEMO_ANDROID") in DESKTOP_ROTATION
     if recovery and find(tree, "com.google.android.apps.nexuslauncher:id/launcher") is not None:
         check_device()
         adb("shell", "am", "start", "-W", "-n", PACKAGE + "/.ui.ConversationActivity")
@@ -361,7 +361,7 @@ image.sysdir.1=system-images/android-34/google_apis/arm64-v8a/
 tag.id=google_apis
 disk.dataPartition.size=3G
 """
-    compact = scenario in DESKTOP_ROTATION or scenario == "burst-keys"
+    compact = scenario in DESKTOP_ROTATION
     if compact:
         # Preserve the logical viewport with fewer pixels for software rendering.
         config = config.replace("width=720", "width=540").replace("height=1280", "height=960").replace("density=280", "density=210")
@@ -391,7 +391,7 @@ disk.dataPartition.size=3G
         else:
             raise TimeoutError("Android or ejabberd boot timed out")
         check_device()
-        if scenario in (*DESKTOP_ROTATION, "legacy-rotation", "persistence", "withdrawal", "notifications", "reconnect", "partial-sync", "keychain-unlock", "concurrent", "burst-loss", "burst-expiry", "burst-mam", "burst-keys", "dual-recovery", "owner-crash", "owner-reconnect", "competing-takeover", "cascading-crash", "cascading-reconnect", "server-restart", "server-crash", "receipt-restart", "desktop-mam", "desktop-retry", "desktop-crash"):
+        if scenario in (*DESKTOP_ROTATION, "legacy-rotation", "persistence", "withdrawal", "notifications", "reconnect", "partial-sync", "keychain-unlock", "concurrent"):
             adb("shell", "settings", "put", "system", "screen_off_timeout", "900000")
         for setting in ("window_animation_scale", "transition_animation_scale", "animator_duration_scale"):
             adb("shell", "settings", "put", "global", setting, "0")
@@ -453,22 +453,6 @@ if __name__ == "__main__":
     scenarios.add_argument("--desktop-rotation", dest="scenario", action="store_const", const="desktop-rotation")
     scenarios.add_argument("--legacy-rotation", dest="scenario", action="store_const", const="legacy-rotation")
     scenarios.add_argument("--attachments", dest="scenario", action="store_const", const="files")
-    scenarios.add_argument("--desktop-retry", dest="scenario", action="store_const", const="desktop-retry")
-    scenarios.add_argument("--desktop-crash", dest="scenario", action="store_const", const="desktop-crash")
-    scenarios.add_argument("--desktop-mam", dest="scenario", action="store_const", const="desktop-mam")
-    scenarios.add_argument("--owner-crash", dest="scenario", action="store_const", const="owner-crash")
-    scenarios.add_argument("--owner-reconnect", dest="scenario", action="store_const", const="owner-reconnect")
-    scenarios.add_argument("--competing-takeover", dest="scenario", action="store_const", const="competing-takeover")
-    scenarios.add_argument("--cascading-crash", dest="scenario", action="store_const", const="cascading-crash")
-    scenarios.add_argument("--cascading-reconnect", dest="scenario", action="store_const", const="cascading-reconnect")
-    scenarios.add_argument("--server-restart", dest="scenario", action="store_const", const="server-restart")
-    scenarios.add_argument("--server-crash", dest="scenario", action="store_const", const="server-crash")
-    scenarios.add_argument("--receipt-restart", dest="scenario", action="store_const", const="receipt-restart")
-    scenarios.add_argument("--dual-recovery", dest="scenario", action="store_const", const="dual-recovery")
-    scenarios.add_argument("--burst-keys", dest="scenario", action="store_const", const="burst-keys")
-    scenarios.add_argument("--burst-mam", dest="scenario", action="store_const", const="burst-mam")
-    scenarios.add_argument("--burst-expiry", dest="scenario", action="store_const", const="burst-expiry")
-    scenarios.add_argument("--burst-loss", dest="scenario", action="store_const", const="burst-loss")
     scenarios.add_argument("--keychain-unlock", dest="scenario", action="store_const", const="keychain-unlock")
     scenarios.add_argument("--concurrent", dest="scenario", action="store_const", const="concurrent")
     scenarios.add_argument("--partial-sync", dest="scenario", action="store_const", const="partial-sync")

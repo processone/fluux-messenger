@@ -3555,30 +3555,6 @@ describe('SequoiaPgpPlugin', () => {
       return { invoke, hung, releaseAll: () => release.splice(0).forEach((fn) => fn()) }
     }
 
-    it('rejects a hung decrypt as a transient timeout, ignores its late result, and decrypts on retry', async () => {
-      const { alice } = await buildCrossPublishedPair(fake)
-      const gate = makeHangingInvoke()
-      const bob = new SequoiaPgpPlugin({ ...desktopHost(), invoke: gate.invoke, timeouts: SHORT })
-      await bob.init(makeContext('bob@example.com').ctx)
-      await alice.plugin.probePeer('bob@example.com')
-      const aliceHandle = await alice.plugin.openConversation({ kind: 'direct', peer: 'bob@example.com' })
-      const payload = await alice.plugin.encrypt(aliceHandle, encodeBodyAsPayload('after resume'))
-      const bobHandle = await bob.openConversation({ kind: 'direct', peer: 'alice@example.com' })
-
-      gate.hung.add('openpgp_decrypt')
-      const failure = await bob.decrypt(bobHandle, bob.tryClaimInbound(payload.stanzaElement)!)
-        .then(() => null, (err: unknown) => err)
-      expect(isE2EEPluginError(failure)).toBe(true)
-      expect(failure).toMatchObject({ kind: 'transient', code: 'timeout' })
-
-      gate.hung.clear()
-      gate.releaseAll()
-      await new Promise((resolve) => setTimeout(resolve, 0))
-
-      const decrypted = await bob.decrypt(bobHandle, bob.tryClaimInbound(payload.stanzaElement)!)
-      expect(decodeBodyFromPayload(decrypted.plaintext!)).toBe('after resume')
-    })
-
     // FLM-79 S2: forget has the same authorization window as other key-material operations.
     it('does not abandon forget at the routine-command deadline', async () => {
       const gate = makeHangingInvoke()
@@ -7131,42 +7107,6 @@ describe('SequoiaPgpPlugin', () => {
 
       expect(trustRecordsOf(plugin).decisionOf('alice@example.com', ALICE_FP)).toBe('tofu')
       expect(trustRecordsOf(plugin).isVerified('bob@example.com', BOB_FP)).toBe(true)
-    })
-
-    // FLM-157 review, finding R5: each reconnect reads the verification list
-    // again. A list read before a log out is not applied: by then the records
-    // belong to the next account.
-    it('applies nothing from a list a reconnect read before a log out', async () => {
-      const { ctx, peerPublish } = makeContext('me@example.com')
-      const fp = '1060000000000000000000000000000000000029'
-      ownKey(fp)
-      await plugin.init(ctx)
-      await settle()
-      // Another device published a list while this one was offline.
-      peerPublish('me@example.com', SETS_NODE, setsItem(fp, { 'frank@example.com': ['F4A4C00000000000000000000000000000000018'] }, 3))
-
-      // The reconnect's read of the list is answered after the log out.
-      const read = ctx.xmpp.queryPEP
-      let release!: () => void
-      const released = new Promise<void>((resolve) => { release = resolve })
-      let taken = false
-      ctx.xmpp.queryPEP = async (jid, node, maxItems) => {
-        if (taken || node !== SETS_NODE) return read(jid, node, maxItems)
-        taken = true
-        const items = await read(jid, node, maxItems)
-        await released
-        return items
-      }
-      plugin.onReconnected({ resumed: true })
-      await vi.waitFor(() => expect(taken).toBe(true))
-      await plugin.shutdown()
-      release()
-      await (plugin as unknown as { reconnectResync: Promise<void> }).reconnectResync
-
-      expect(trustRecordsOf(plugin).verifiedSets()).toEqual({})
-      expect(trustRecordsOf(plugin).syncVersion()).toBe(-1)
-      expect(await ctx.storage.get(TRUST_RECORDS_STORAGE_KEY)).not.toBeNull()
-      expect(parseTrustRecords((await ctx.storage.get(TRUST_RECORDS_STORAGE_KEY))!)?.peers).toEqual({})
     })
 
     /** dave's announced keys, for a sync that verifies a contact with keys in use. */

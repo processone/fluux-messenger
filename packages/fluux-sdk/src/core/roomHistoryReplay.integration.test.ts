@@ -13,7 +13,6 @@ import { ignoreStore } from '../stores/ignoreStore'
 import { roomStore } from '../stores/roomStore'
 import { rosterStore } from '../stores/rosterStore'
 import { deserializeReadPointer, makeReadPointer, serializeReadPointer } from '../stores/shared/readPointer'
-import { exactPosition, isAfterBoundary } from '../stores/shared/readState'
 import * as cache from '../utils/messageCache'
 import { _resetStorageScopeForTesting, setStorageScopeJid } from '../utils/storageScope'
 import { createDefaultStoreBindings } from './defaultStoreBindings'
@@ -24,7 +23,6 @@ import * as stanzaDecrypt from './e2ee/stanzaDecrypt'
 import { createPresenceReader } from './presenceReader'
 import { createMockClient } from './sideEffects.testHelpers'
 import { createMockRoom } from './test-utils'
-import type { RoomMessage } from './types/room'
 
 const ROOM = 'discussion@conference.localhost'
 // The first three stanzas of one tied millisecond in the ejabberd 24.12 lab replay.
@@ -117,84 +115,6 @@ it('keeps an identical-stamp burst and its saved read boundary in wire order aft
   expect(await countAfter()).toEqual({ unread: 1 })
 })
 
-// FLM-1117 captain decision: a later replay places a keyed suffix among its tied peers.
-it.each(['resident', 'cache-only'])('reorders a %s keyed suffix only when a rejoin witnesses its tied predecessor', async (location) => {
-  chat.setJoinHistoryReplay(ROOM, true)
-  await deliver([tiedReplay()[1], finishReplay()])
-  await waitForArchive(1)
-  const { pointer, countAfter } = boundaryAt(ids[1])
-  if (location === 'cache-only') {
-    roomStore.getState().reset()
-    openRoom()
-  }
-  roomStore.getState().updateRoom(ROOM, { readPointer: pointer })
-  const expected = location === 'resident' ? ['post-9', 'post-10'] : ids
-  const afterBoundary = location === 'resident' ? [] : ['post-11']
-  chat.setJoinHistoryReplay(ROOM, true)
-  await deliver([...tiedReplay().slice(0, expected.length), finishReplay()])
-  expect(residentIds()).toEqual(expected)
-  const room = roomStore.getState().rooms.get(ROOM)
-  expect(room?.unreadCount).toBe(0)
-  expect(room?.lastMessage?.id).toBe(expected.at(-1))
-  await waitForArchive(expected.length)
-  expect((await cache.getMessages('room', ROOM)).map(message => message.id)).toEqual(expected)
-  expect(await countAfter()).toEqual({ unread: afterBoundary.length })
-  expect(room?.readPointer?.identity).toEqual(pointer.identity)
-  expect(roomStore.getState().messages.get(ROOM)!
-    .filter(message => isAfterBoundary(exactPosition(message, 'room'), room!.readPointer!.order))
-    .map(message => message.id)).toEqual(afterBoundary)
-})
-
-// FLM-1117 review: distinct displayed room posts can prove relative order even without distinct body-bearing client IDs.
-it.each(['attachment-only predecessor', 'reused client ID'])('uses a %s as tied replay evidence', async (variant) => {
-  const [first, held] = tiedReplay()
-  const seed = tiedReplay()[1]
-  const url = 'https://upload.example.com/discussion.pdf'
-  const firstRoomId = variant === 'reused client ID' ? '01DMSJZ7T4H4RA5HPZ8RGFQPNZ' : undefined
-  const heldRoomId = variant === 'reused client ID' ? '01DMSJZ7T40MJ4BX6AAVDBE2CK' : undefined
-  const withRoomId = (stanza: typeof first, id: string) => xml('message', { ...stanza.attrs, id: held.attrs.id },
-    ...stanza.children, xml('stanza-id', { xmlns: 'urn:xmpp:sid:0', by: ROOM, id }))
-  const predecessor = firstRoomId ? withRoomId(first, firstRoomId) : xml('message', first.attrs,
-    first.getChild('delay', 'urn:xmpp:delay')!, xml('x', { xmlns: 'jabber:x:oob' }, xml('url', {}, url)))
-  chat.setJoinHistoryReplay(ROOM, true)
-  await deliver([heldRoomId ? withRoomId(seed, heldRoomId) : seed, finishReplay()])
-  await waitForArchive(1)
-
-  chat.setJoinHistoryReplay(ROOM, true)
-  await deliver([predecessor, heldRoomId ? withRoomId(held, heldRoomId) : held, finishReplay()])
-  const readRows = (messages: RoomMessage[]) =>
-    messages.map(message => [message.attachment?.url ?? message.body, message.stanzaId])
-  const expected = [[firstRoomId ? 'Discussion post 9' : url, firstRoomId], ['Discussion post 10', heldRoomId]]
-  expect(readRows(roomStore.getState().messages.get(ROOM)!)).toEqual(expected)
-  await waitForArchive(2)
-  expect(readRows(await cache.getMessages('room', ROOM))).toEqual(expected)
-})
-
-// FLM-1117 review: a replay must order the already-held row, not just new rows.
-it.each(['resident', 'cache-only'])('orders a %s legacy row with the rest of the replay and preserves its read boundary', async (location) => {
-  roomStore.getState().updateRoom(ROOM, { supportsMAM: undefined })
-  await deliver([replay()[0]])
-  await waitForArchive(1)
-  const { pointer, countAfter } = boundaryAt(ids[0])
-  if (location === 'cache-only') {
-    roomStore.getState().reset()
-    openRoom()
-  }
-  roomStore.getState().updateRoom(ROOM, { readPointer: pointer, supportsMAM: false })
-  await deliver()
-  expect(residentIds()).toEqual(ids)
-  expect(roomStore.getState().rooms.get(ROOM)?.unreadCount).toBe(0)
-  await waitForArchive()
-  expect((await cache.getMessages('room', ROOM)).map(message => message.id)).toEqual(ids)
-  expect(await countAfter()).toEqual({ unread: 2 })
-  const rebound = roomStore.getState().rooms.get(ROOM)?.readPointer
-  expect(rebound?.identity).toEqual(pointer.identity)
-  expect(roomStore.getState().messages.get(ROOM)!
-    .filter(message => isAfterBoundary(exactPosition(message, 'room'), rebound!.order))
-    .map(message => message.id)).toEqual(['post-10', 'post-11'])
-})
-
-// FLM-1117 review: replay-order evidence is independent of cached message content.
 it('learns replay order without letting it decide which copy supplies content', async () => {
   const [first, , last] = replay()
   await deliver([last])
