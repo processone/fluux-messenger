@@ -70,6 +70,7 @@
         "keychainEraseNotKept": "Fluux kunne ikke sikre sig, at din gemte adgangskode blev fjernet, så den kan stadig ligge på denne enhed. Prøv igen ved at logge ud eller logge ind uden at markere »Husk mig«.",
         "keychainEraseNotKeptWindows": "Fluux kunne ikke sikre sig, at din gemte adgangskode blev fjernet, så den kan stadig ligge på denne enhed. Prøv igen ved at logge ud eller logge ind uden at markere »Husk mig«. Et nyt forsøg finder måske ikke en adgangskode, som en tidligere version af Fluux har gemt: Hvis der stadig er en, kan du fjerne den i Legitimationsstyring i Windows, hvor dens navn er præcis din kontoadresse direkte efterfulgt af .com.processone.fluux.",
         "savedPasswordNotErased": "Din gemte adgangskode kunne ikke fjernes fra denne telefon. Fluux bruger den ikke og prøver igen, næste gang du logger ud eller logger ind uden »Husk mig«. Som sidste udvej fjerner det adgangskoden at rydde Fluux' lagerplads i Android-indstillingerne, men det sletter også alle Fluux' data på denne telefon, også beskeder, du valgte at beholde.",
+        "accountChoiceNotSaved": "Fluux loggede ikke ind, fordi den konto og server, du valgte, ikke kunne gemmes på denne telefon. Prøv igen.",
         "connecting": "Opretter forbindelse...",
         "connect": "Opret forbindelse",
         "showPassword": "Vis adgangskode",

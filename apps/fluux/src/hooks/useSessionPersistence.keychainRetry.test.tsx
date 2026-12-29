@@ -104,10 +104,15 @@ describe('useSessionPersistence — keychain retry one-shot (issue #995)', () =>
     }))
   })
 
-  // FLM-2167 review, the captain's choice: on Android the saved password is
-  // bound to its server, so a server chosen since gets no retry with it.
-  it('does not retry on Android with a password saved for another server', async () => {
-    setPlatformForTesting({ shell: 'mobile', os: 'android' })
+  // The saved password is bound to its server: a server chosen since gets no
+  // retry with it. Android keeps its own store;
+  // iPhone and macOS stand for the other keychains, which share this code.
+  it.each([
+    { name: 'iPhone', shell: 'mobile', os: 'ios' },
+    { name: 'macOS', shell: 'desktop', os: 'macos' },
+    { name: 'Android', shell: 'mobile', os: 'android' },
+  ] as const)('does not retry on $name with a password saved for another server', async ({ shell, os }) => {
+    setPlatformForTesting({ shell, os })
     localStorage.setItem('xmpp-last-server', 'other.example.net')
     try {
       const { result } = renderHook(() => useSessionPersistence())

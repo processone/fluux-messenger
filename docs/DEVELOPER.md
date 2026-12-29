@@ -925,6 +925,28 @@ app still owed, so a Remember me save after it would not ask again. Unticking Re
 saved sign-ins even when the form did not load them, such as when a link chose the account, and the
 sign-in waits for that erase.
 
+A saved password belongs to the account and server it was saved for (`savedSignInFits`), on every
+keychain. Servers are compared as the connection targets both resolve to, with the host name in any
+case but the route kind, port, path and query as written. The sign-in form and the keychain startup
+use it only for the account and server last entered in the form (`xmpp-last-jid` and
+`xmpp-last-server`), which the form writes before its save: a save that failed leaves an earlier
+account's password in the keychain, and that account is not reopened. When no account was entered
+yet (`xmpp-last-jid` is absent), they take the keychain record as it is. The FAST fallback and the
+keychain retry run only when an account was entered, and only with a password saved for that account
+and server. The form leaves the saved password out when a link chooses the account while it reads the
+keychain, and empties the password field when the account or server changes, by typing or a link,
+unless the person typed the password. On a keychain platform, a sign-in to another account or server
+than the tab session's also removes that session, which a reload, such as the desktop one after a long
+sleep, would otherwise restore before reading the keychain. On iPhone, where a plain localStorage write
+reaches native storage later and its failure goes unseen, a sign-in to another account or server first
+stores both keys in one confirmed native write (`persistNativeLocalItems`); when that write fails, the
+form shows why and does not sign in. A sign-in submitted while an earlier one's write is still pending
+first waits for it (`nativeLocalWritesSettled`), so it compares with what that write left on disk, and
+the replaced tab session is removed once the new choice is stored, even when an edit or a link stops
+that sign-in there. A reload can still land between that write and the session's removal, so on a
+keychain platform startup restores a tab session only when it fits the account and server last entered,
+and removes one that does not (`restorableSession` in `useSessionPersistence`).
+
 The keychain service name stays `com.processone.fluux`. On macOS, `macos_secrets.rs` packs
 remembered credentials, `last_user`, OpenPGP passphrases (including inactive accounts), and the MCP token
 into one versioned `secrets-v1` item. Startup, credential commands, OpenPGP and MCP share its

@@ -70,6 +70,7 @@
         "keychainEraseNotKept": "Fluux kon niet controleren of je opgeslagen wachtwoord is verwijderd, dus het kan nog op dit apparaat staan. Log uit om het opnieuw te proberen, of log in zonder ‘Onthoud mij’ aan te vinken.",
         "keychainEraseNotKeptWindows": "Fluux kon niet controleren of je opgeslagen wachtwoord is verwijderd, dus het kan nog op dit apparaat staan. Log uit om het opnieuw te proberen, of log in zonder ‘Onthoud mij’ aan te vinken. Een nieuwe poging vindt een wachtwoord dat een eerdere versie van Fluux heeft opgeslagen mogelijk niet: blijft er een staan, verwijder het dan in Referentiebeheer van Windows, waar de naam precies je accountadres is, direct gevolgd door .com.processone.fluux.",
         "savedPasswordNotErased": "Je opgeslagen wachtwoord kon niet van deze telefoon worden verwijderd. Fluux gebruikt het niet en probeert het opnieuw wanneer je je de volgende keer afmeldt of aanmeldt zonder ‘Onthoud mij’. Als laatste redmiddel verwijdert het wissen van de opslag van Fluux in de Android-instellingen het wachtwoord, maar daarmee worden ook alle gegevens van Fluux op deze telefoon gewist, inclusief berichten die je wilde bewaren.",
+        "accountChoiceNotSaved": "Fluux heeft je niet aangemeld, omdat het account en de server die je koos niet op deze telefoon konden worden opgeslagen. Probeer het opnieuw.",
         "connecting": "Verbinden...",
         "connect": "Verbinden",
         "showPassword": "Wachtwoord tonen",

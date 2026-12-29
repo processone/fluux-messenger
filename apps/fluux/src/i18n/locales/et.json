@@ -70,6 +70,7 @@
         "keychainEraseNotKept": "Fluux ei saanud kindlaks teha, et salvestatud parool eemaldati, seega võib see selles seadmes alles olla. Uuesti proovimiseks logi välja või logi sisse ilma valikut „Jäta mind meelde“ märkimata.",
         "keychainEraseNotKeptWindows": "Fluux ei saanud kindlaks teha, et salvestatud parool eemaldati, seega võib see selles seadmes alles olla. Uuesti proovimiseks logi välja või logi sisse ilma valikut „Jäta mind meelde“ märkimata. Uus katse ei pruugi leida parooli, mille Fluuxi varasem versioon salvestas: kui mõni jääb alles, eemalda see Windowsi mandaadihalduris, kus selle nimi on täpselt sinu konto aadress, millele järgneb kohe .com.processone.fluux.",
         "savedPasswordNotErased": "Salvestatud parooli ei õnnestunud sellest telefonist eemaldada. Fluux seda ei kasuta ja proovib uuesti, kui järgmine kord välja logid või ilma valikuta „Jäta mind meelde“ sisse logid. Viimase abinõuna eemaldab Fluuxi salvestusruumi tühjendamine Androidi seadetes parooli, kuid kustutab ka kõik Fluuxi andmed sellest telefonist, sealhulgas sõnumid, mille otsustasid alles jätta.",
+        "accountChoiceNotSaved": "Fluux ei loginud sisse, sest sinu valitud kontot ja serverit ei õnnestunud sellesse telefoni salvestada. Proovi uuesti.",
         "connecting": "Ühendamine...",
         "connect": "Ühenda",
         "showPassword": "Näita parooli",
