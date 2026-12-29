@@ -1051,7 +1051,13 @@ async function executeSearch(rawQuery: string): Promise<boolean> {
       ? ignores.getIgnoredForRoom(scope).length > 0
       : Object.values(ignores.ignoredUsers).some(users => users.length > 0))
     if (filtersMutedRooms) {
-      await searchIndex.migrateRoomSearchReferences()
+      try {
+        await searchIndex.migrateRoomSearchReferences()
+      } catch (error) {
+        const name = error instanceof DOMException || error instanceof Error ? error.name : 'UnknownError'
+        if (name === 'AbortError') throw error
+        if (isCurrent()) console.warn('[searchStore] Could not backfill room search references:', name)
+      }
       if (!isCurrent()) return false
     }
     const quoted = new Map<string, QuotedAuthor>()

@@ -52,7 +52,7 @@ afterEach(async () => {
   vi.useRealTimers()
 })
 
-async function firstLocalSearch(query: string) {
+async function runLocalSearch(query: string) {
   searchStore.getState().search(query)
   const finished = new Promise<void>(resolve => {
     const unsubscribe = searchStore.subscribe(state => {
@@ -65,10 +65,10 @@ async function firstLocalSearch(query: string) {
   return searchStore.getState().results
 }
 
-it('hides an old indexed reply to a muted author on the first offline cross-room search', async () => {
-  // The archived copy in the message cache has a different client id. The
-  // archive id and origin id still identify the same reply in the old index.
-  const indexedReply = { ...reply, id: 'reply-live-client-id', replyTo: undefined }
+// The archived copy has a different client id but the same archive and origin ids.
+const indexedReply = { ...reply, id: 'reply-live-client-id', replyTo: undefined }
+
+async function seedLegacyRoomHistory() {
   await index.indexMessages([quoted, indexedReply, unrelated])
   const db = await openDB(`fluux-search-index:${account}`)
   try {
@@ -86,8 +86,11 @@ it('hides an old indexed reply to a muted author on the first offline cross-room
   await cache.saveMessages('room', [editedQuote, reply])
   await index.closeSearchIndex()
   ignoreStore.getState().addIgnored(roomJid, { identifier: emmaId, displayName: 'Emma' })
+}
 
-  const firstResults = await firstLocalSearch('greenhouse')
+it('hides an old indexed reply to a muted author on the first offline cross-room search', async () => {
+  await seedLegacyRoomHistory()
+  const firstResults = await runLocalSearch('greenhouse')
   expect(firstResults.map(result => result.stanzaId)).toEqual([unrelated.stanzaId])
 
   await index.closeSearchIndex()
@@ -96,6 +99,25 @@ it('hides an old indexed reply to a muted author on the first offline cross-room
   ]))
   expect(await index.getRoomSendersByStanzaId(roomJid, editId)).toEqual([{ occupantId: emmaId, nick: 'Emma' }])
   expect(await index.search('south door')).toMatchObject([{ stanzaId: quoted.stanzaId, body: quoted.body }])
+})
+
+it('logs a failed room reference backfill, searches with the existing mute check and retries on the next query', async () => {
+  await seedLegacyRoomHistory()
+  await index.indexMessage(roomMessage('emma-greenhouse', 'Emma', emmaId, 'Greenhouse spare pots are by the shelf.'))
+  const unreadableCache = new DOMException('Message cache is temporarily unavailable', 'InvalidStateError')
+  const walk = vi.spyOn(cache, 'iterateAllMessages').mockRejectedValueOnce(unreadableCache)
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+  try {
+    const fallbackResults = await runLocalSearch('greenhouse')
+    expect(fallbackResults.map(row => row.stanzaId).sort()).toEqual([reply.stanzaId, unrelated.stanzaId].sort())
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('backfill room search references'), unreadableCache.name)
+
+    const recoveredResults = await runLocalSearch('greenhouse')
+    expect(recoveredResults.map(row => row.stanzaId)).toEqual([unrelated.stanzaId])
+  } finally {
+    warn.mockRestore()
+    walk.mockRestore()
+  }
 })
 
 function deferred() {

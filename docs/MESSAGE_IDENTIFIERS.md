@@ -331,6 +331,8 @@ backfills reply targets and edit archive IDs from verified copies in the message
 cache. Edit IDs are lookup aliases for quoted authors, not keys for deciding
 which cached message owns a document. Text, postings and search-only history
 stay in the index; a missing cached copy does not establish a reply target.
+If storage prevents the backfill, Search still checks the individual matches
+it can verify. A later Search retries the backfill.
 
 A client id was the chat store's primary key until v5, and that is the shape of defect it
 produces: a client that restarts and re-issues an id had its later message overwrite the
