@@ -818,6 +818,8 @@
             "previewVerification": "Encrypted message · awaiting verification",
             "encryptedDecrypting": "Encrypted message, decrypting...",
             "encryptedDisabled": "Encryption disabled. Enable it in the settings",
+            "omemoWasOff": "Encrypted message: OMEMO was off on this device",
+            "omemoWasOffTooltip": "OMEMO was off when this message arrived. This device can’t read it.",
             "unsupportedMethodTooltip": "Encrypted with {{method}}, a method this device doesn't support yet",
             "unsupportedMessage": "Encrypted message: {{method}} not supported",
             "unsupportedMessageGeneric": "Encrypted message: method not supported",

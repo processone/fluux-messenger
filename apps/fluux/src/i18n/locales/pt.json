@@ -854,6 +854,8 @@
             "previewVerification": "Mensagem cifrada · a aguardar verificação",
             "encryptedDecrypting": "Mensagem cifrada, a decifrar...",
             "encryptedDisabled": "Criptografia desativada. Ative-a nas configurações",
+            "omemoWasOff": "Mensagem encriptada: o OMEMO estava desativado neste dispositivo",
+            "omemoWasOffTooltip": "O OMEMO estava desativado quando esta mensagem chegou. Este dispositivo não consegue lê-la.",
             "unsupportedMethodTooltip": "Encriptado com {{method}}, um método que este dispositivo ainda não suporta",
             "unsupportedMessage": "Mensagem criptografada: {{method}} não suportado",
             "unsupportedMessageGeneric": "Mensagem criptografada: método não suportado",

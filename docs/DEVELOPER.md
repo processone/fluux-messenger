@@ -1127,7 +1127,8 @@ account erasure or wire `e2ee_store_erase_account` to ordinary logout. Invoke
 erasure only after the user confirms erasing that account's local E2EE data.
 A failed erasure may be retried explicitly.
 
-The opted-in desktop registrar also enables OMEMO 2 signed-prekey maintenance.
+The registrar also enables OMEMO 2 signed-prekey maintenance for opted-in
+accounts on desktop, Android and iOS.
 The 28-day schedule starts at confirmed publication, or at the first successful
 post-upgrade registration for a pre-existing key of unknown age. Bundle refills
 do not reset it. The sealed `omemo2/signed-prekeys` record holds the active key,

@@ -849,6 +849,8 @@
             "previewVerification": "Dulkóðuð skilaboð · bíður staðfestingar",
             "encryptedDecrypting": "Dulkóðuð skilaboð, afkóðun...",
             "encryptedDisabled": "Dulkóðun er óvirk. Virkjaðu hana í stillingunum",
+            "omemoWasOff": "Dulrituð skilaboð: slökkt var á OMEMO í þessu tæki",
+            "omemoWasOffTooltip": "Slökkt var á OMEMO þegar skilaboðin bárust. Þetta tæki getur ekki lesið þau.",
             "unsupportedMethodTooltip": "Dulkóðað með {{method}}, aðferð sem þetta tæki styður ekki enn",
             "unsupportedMessage": "Dulkóðuð skilaboð: {{method}} er ekki stutt",
             "unsupportedMessageGeneric": "Dulkóðuð skilaboð: aðferð er ekki studd",

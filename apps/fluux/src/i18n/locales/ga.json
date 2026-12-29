@@ -855,6 +855,8 @@
             "previewVerification": "Teachtaireacht chriptithe · ag fanacht le fíorú",
             "encryptedDecrypting": "Teachtaireacht criptithe, ag díchriptiú...",
             "encryptedDisabled": "Tá an criptiú díchumasaithe. Cumasaigh é sna socruithe",
+            "omemoWasOff": "Teachtaireacht chriptithe: bhí OMEMO múchta ar an ngléas seo",
+            "omemoWasOffTooltip": "Bhí OMEMO múchta nuair a tháinig an teachtaireacht seo. Ní féidir leis an ngléas seo í a léamh.",
             "unsupportedMethodTooltip": "Criptithe le {{method}}, modh nach dtacaíonn an gléas seo leis go fóill",
             "unsupportedMessage": "Teachtaireacht chriptithe: ní thacaítear le {{method}}",
             "unsupportedMessageGeneric": "Teachtaireacht chriptithe: ní thacaítear leis an modh",

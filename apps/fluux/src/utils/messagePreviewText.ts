@@ -1,5 +1,7 @@
 import { isSpamModerated } from './spamModeration'
 import { getMessagePreview, type BaseMessage, type DecryptFailureReason } from '@fluux/sdk'
+import { isOmemoNamespace, supportsOmemoEndpoint } from '@/e2ee/omemoAvailability'
+import { platform } from '@/platform'
 
 /** Minimal shape of the i18next `t` we rely on — avoids coupling to its generics. */
 type TranslateFn = (key: string, options?: Record<string, unknown>) => string
@@ -73,13 +75,23 @@ export function formatLocalizedPreview(message: PreviewMessage, t: TranslateFn, 
   }
 
   const unsupported = message.unsupportedEncryption
-  if (unsupported) {
-    return unsupported.name
-      ? t('chat.encryption.unsupportedMessage', { method: unsupported.name })
-      : t('chat.encryption.unsupportedMessageGeneric')
-  }
+  if (unsupported) return unsupportedEncryptionCopy(unsupported, t).label
   // Previews show the comment, not what it quotes (reply cards in a chat use wordMessagePreview directly).
   return wordMessagePreview(message, t, { dropQuotes: true })
+}
+
+export function unsupportedEncryptionCopy(info: NonNullable<BaseMessage['unsupportedEncryption']>, t: TranslateFn) {
+  // Phones mark OMEMO as unsupported when it is off at receipt. The notice describes
+  // that message, not the current setting, which may have changed since then.
+  if (platform().shell === 'mobile' && supportsOmemoEndpoint() && isOmemoNamespace(info.namespace)) {
+    return { label: t('chat.encryption.omemoWasOff'), tooltip: t('chat.encryption.omemoWasOffTooltip') }
+  }
+  return {
+    label: info.name
+      ? t('chat.encryption.unsupportedMessage', { method: info.name })
+      : t('chat.encryption.unsupportedMessageGeneric'),
+    tooltip: t('chat.encryption.unsupportedMethodTooltip', { method: info.name }),
+  }
 }
 
 /** The SDK's preview parts as text in the reader's language, with no retraction or encryption policy. */

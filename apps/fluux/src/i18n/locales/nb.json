@@ -849,6 +849,8 @@
             "previewVerification": "Kryptert melding · venter på verifisering",
             "encryptedDecrypting": "Kryptert melding, dekrypterer...",
             "encryptedDisabled": "Kryptering er slått av. Slå den på i innstillingene",
+            "omemoWasOff": "Kryptert melding: OMEMO var slått av på denne enheten",
+            "omemoWasOffTooltip": "OMEMO var slått av da meldingen kom. Denne enheten kan ikke lese den.",
             "unsupportedMethodTooltip": "Kryptert med {{method}}, en metode denne enheten ennå ikke støtter",
             "unsupportedMessage": "Kryptert melding: {{method}} støttes ikke",
             "unsupportedMessageGeneric": "Kryptert melding: metoden støttes ikke",

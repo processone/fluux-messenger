@@ -7,6 +7,10 @@ export function supportsOmemoEndpoint(): boolean {
   return shell === 'desktop' || (shell === 'mobile' && (os === 'android' || os === 'ios'))
 }
 
+export function isOmemoNamespace(namespace: string): boolean {
+  return namespace === 'urn:xmpp:omemo:2' || namespace === 'eu.siacs.conversations.axolotl'
+}
+
 export async function getOmemoAvailability(): Promise<OmemoAvailability> {
   if (!supportsOmemoEndpoint()) return 'unsupported-platform'
   try {

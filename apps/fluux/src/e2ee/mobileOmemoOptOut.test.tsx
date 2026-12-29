@@ -12,6 +12,7 @@ import { createPresenceReader } from '../../../../packages/fluux-sdk/src/core/pr
 import { setStorageScopeJid } from '../../../../packages/fluux-sdk/src/utils/storageScope'
 import { dataToElement } from '../../../../packages/omemo-plugin/src/stanzaData'
 import { createMockPluginContext } from '../../../../packages/omemo-plugin/src/testing/MockPluginContext'
+import { UnsupportedEncryptionNotice } from '@/components/conversation/UnsupportedEncryptionNotice'
 import { useOmemoPlaintextConfirm } from '@/hooks/useOmemoPlaintextConfirm'
 import en from '@/i18n/locales/en.json'
 import { setPlatformForTesting } from '@/platform'
@@ -23,9 +24,9 @@ vi.unmock('@fluux/sdk')
 const native = vi.hoisted(() => ({ invoke: vi.fn() }))
 vi.mock('@tauri-apps/api/core', () => native)
 
-// FLM-1950 review: an opted-out phone must finish handling an unreadable OMEMO
-// message and still require consent before letting a reply leave unencrypted.
-it.each(['android', 'ios'] as const)('shows a notification and asks before replying on an opted-out %s phone', async (os) => {
+// FLM-1950 review: the notice and notification must explain opt-out, not lack
+// of support, and a plaintext reply still needs consent.
+it.each(['android', 'ios'] as const)('explains unreadable OMEMO and asks before replying on an opted-out %s phone', async (os) => {
   const owner = `${os}.reader@example.test`
   const peer = 'sam@example.test'
   const restore = setPlatformForTesting({ shell: 'mobile', os })
@@ -71,7 +72,8 @@ it.each(['android', 'ios'] as const)('shows a notification and asks before reply
     const i18n = createInstance()
     await i18n.init({ lng: 'en', resources: { en: { translation: en } } })
     const notification = buildLocalMessageNotification({ kind: 'chat', entity: conversation, message }, i18n.t.bind(i18n), 'en', false)
-    expect(notification).toMatchObject({ title: 'Sam', body: 'Encrypted message: OMEMO 2 not supported', messageId: 'library-plans' })
+    const notice = 'Encrypted message: OMEMO was off on this device'
+    expect(notification).toMatchObject({ title: 'Sam', body: notice, messageId: 'library-plans' })
     expect(message.body).toBe('[This message is OMEMO-encrypted.]')
     expect(message.encryptedPayload).toBeUndefined()
 
@@ -81,7 +83,13 @@ it.each(['android', 'ios'] as const)('shows a notification and asks before reply
       const { confirm, dialog } = useOmemoPlaintextConfirm(peer, { e2ee: phone })
       return <><button onClick={async () => { if (await confirm()) sent.push('See you there.') }}>Reply</button>{dialog}</>
     }
-    render(<I18nextProvider i18n={i18n}><Reply /></I18nextProvider>)
+    render(<I18nextProvider i18n={i18n}>
+      {message.unsupportedEncryption && <UnsupportedEncryptionNotice info={message.unsupportedEncryption} />}
+      <Reply />
+    </I18nextProvider>)
+    fireEvent.mouseEnter(screen.getByText(notice))
+    expect(await screen.findByRole('tooltip')).toHaveTextContent('OMEMO was off when this message arrived. This device can’t read it.')
+    fireEvent.mouseLeave(screen.getByText(notice))
     fireEvent.click(screen.getByRole('button', { name: 'Reply' }))
     expect(await screen.findByText('Send without encryption?')).toBeVisible()
     expect(sent).toEqual([])

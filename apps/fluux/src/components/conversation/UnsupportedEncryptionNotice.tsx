@@ -2,14 +2,11 @@ import { memo } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Lock } from 'lucide-react'
 import { Tooltip } from '@/components/Tooltip'
+import { unsupportedEncryptionCopy } from '@/utils/messagePreviewText'
+import type { BaseMessage } from '@fluux/sdk'
 
-export interface UnsupportedEncryptionNoticeProps {
-  /**
-   * Human-readable protocol name from {@link BaseMessage.unsupportedEncryption}
-   * `.name`, e.g. `"OMEMO"`. Optional — falls back to a generic notice when the
-   * sender's encryption method couldn't be named.
-   */
-  method?: string
+interface UnsupportedEncryptionNoticeProps {
+  info: NonNullable<BaseMessage['unsupportedEncryption']>
 }
 
 /**
@@ -19,22 +16,17 @@ export interface UnsupportedEncryptionNoticeProps {
  * fallback `<body>` (its wording and language are chosen by the sender's client,
  * so it reads like a real message) and show a localized notice instead.
  *
- * Unlike {@link EncryptedPlaceholder} there is no click affordance: the method is
- * simply unsupported, so there's nothing for the user to unlock or enable. The
- * visual language (muted, italic, small lock) intentionally matches the
- * placeholder's non-interactive state so all unreadable-encryption messages look
- * alike regardless of protocol.
+ * The notice has no recovery action: enabling a method later cannot recover
+ * the payload of a message already stored without it.
  */
 export const UnsupportedEncryptionNotice = memo(function UnsupportedEncryptionNotice({
-  method,
+  info,
 }: UnsupportedEncryptionNoticeProps) {
   const { t } = useTranslation()
-  const label = method
-    ? t('chat.encryption.unsupportedMessage', { method })
-    : t('chat.encryption.unsupportedMessageGeneric')
+  const { label, tooltip } = unsupportedEncryptionCopy(info, t)
   return (
     <Tooltip
-      content={t('chat.encryption.unsupportedMethodTooltip', { method: method ?? '' })}
+      content={tooltip}
       position="top"
       className="flex items-center gap-2 text-fluux-muted italic"
     >

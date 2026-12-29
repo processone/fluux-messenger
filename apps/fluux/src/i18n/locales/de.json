@@ -852,6 +852,8 @@
             "previewVerification": "Verschlüsselte Nachricht · Verifizierung ausstehend",
             "encryptedDecrypting": "Verschlüsselte Nachricht, Entschlüsselung...",
             "encryptedDisabled": "Verschlüsselung deaktiviert. In den Einstellungen aktivieren",
+            "omemoWasOff": "Verschlüsselte Nachricht: OMEMO war auf diesem Gerät ausgeschaltet",
+            "omemoWasOffTooltip": "OMEMO war beim Empfang ausgeschaltet. Dieses Gerät kann die Nachricht nicht lesen.",
             "unsupportedMethodTooltip": "Mit {{method}} verschlüsselt, eine Methode, die dieses Gerät noch nicht unterstützt",
             "unsupportedMessage": "Verschlüsselte Nachricht: {{method}} wird nicht unterstützt",
             "unsupportedMessageGeneric": "Verschlüsselte Nachricht: Methode wird nicht unterstützt",

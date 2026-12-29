@@ -849,6 +849,8 @@
             "previewVerification": "Titkosított üzenet · ellenőrzésre vár",
             "encryptedDecrypting": "Titkosított üzenet, visszafejtés...",
             "encryptedDisabled": "A titkosítás ki van kapcsolva. Kapcsolja be a beállításokban",
+            "omemoWasOff": "Titkosított üzenet: az OMEMO ki volt kapcsolva ezen az eszközön",
+            "omemoWasOffTooltip": "Az üzenet érkezésekor az OMEMO ki volt kapcsolva. Ez az eszköz nem tudja elolvasni az üzenetet.",
             "unsupportedMethodTooltip": "{{method}} titkosítással, ezt a módszert ez az eszköz még nem támogatja",
             "unsupportedMessage": "Titkosított üzenet: a(z) {{method}} nem támogatott",
             "unsupportedMessageGeneric": "Titkosított üzenet: a módszer nem támogatott",

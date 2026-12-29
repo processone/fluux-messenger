@@ -852,6 +852,8 @@
             "previewVerification": "הודעה מוצפנת · ממתין לאימות",
             "encryptedDecrypting": "הודעה מוצפנת, מפענח...",
             "encryptedDisabled": "ההצפנה מושבתת. הפעל אותה בהגדרות",
+            "omemoWasOff": "הודעה מוצפנת: OMEMO היה כבוי במכשיר הזה",
+            "omemoWasOffTooltip": "OMEMO היה כבוי כשההודעה הגיעה. המכשיר הזה לא יכול לקרוא אותה.",
             "unsupportedMethodTooltip": "מוצפן באמצעות {{method}}, שיטה שמכשיר זה עדיין אינו תומך בה",
             "unsupportedMessage": "הודעה מוצפנת: {{method}} אינו נתמך",
             "unsupportedMessageGeneric": "הודעה מוצפנת: השיטה אינה נתמכת",

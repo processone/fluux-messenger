@@ -852,6 +852,8 @@
             "previewVerification": "Šifrēts ziņojums · gaida verifikāciju",
             "encryptedDecrypting": "Šifrēta ziņa, atšifrēšana...",
             "encryptedDisabled": "Šifrēšana ir izslēgta. Ieslēdziet to iestatījumos",
+            "omemoWasOff": "Šifrēts ziņojums: šajā ierīcē OMEMO bija izslēgts",
+            "omemoWasOffTooltip": "Kad pienāca ziņojums, OMEMO bija izslēgts. Šī ierīce nevar to izlasīt.",
             "unsupportedMethodTooltip": "Šifrēts ar {{method}}, šī metode šajā ierīcē vēl netiek atbalstīta",
             "unsupportedMessage": "Šifrēts ziņojums: {{method}} netiek atbalstīts",
             "unsupportedMessageGeneric": "Šifrēts ziņojums: metode netiek atbalstīta",

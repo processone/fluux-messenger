@@ -849,6 +849,8 @@
             "previewVerification": "Versleuteld bericht · wacht op verificatie",
             "encryptedDecrypting": "Versleuteld bericht, ontsleutelen...",
             "encryptedDisabled": "Versleuteling uitgeschakeld. Schakel deze in de instellingen in",
+            "omemoWasOff": "Versleuteld bericht: OMEMO stond uit op dit apparaat",
+            "omemoWasOffTooltip": "OMEMO stond uit toen dit bericht binnenkwam. Dit apparaat kan het niet lezen.",
             "unsupportedMethodTooltip": "Versleuteld met {{method}}, een methode die dit apparaat nog niet ondersteunt",
             "unsupportedMessage": "Versleuteld bericht: {{method}} wordt niet ondersteund",
             "unsupportedMessageGeneric": "Versleuteld bericht: methode wordt niet ondersteund",
