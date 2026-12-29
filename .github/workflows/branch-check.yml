@@ -296,3 +296,6 @@ jobs:
       - name: Clippy
         working-directory: apps/fluux/src-tauri
         run: cargo clippy --locked -- -D warnings
+
+      - name: Check generated files are up to date
+        run: git diff --exit-code apps/fluux/src-tauri/gen/
