@@ -339,6 +339,7 @@
         "roomAddressPlaceholder": "istaba@conference.piemers.com",
         "pleaseEnterRoomAddress": "Lūdzu, ievadiet istabas adresi",
         "invalidRoomAddress": "Nederīga istabas adrese (jābūt istaba@conference.serveris)",
+        "invalidRoomName": "Nederīgs istabas nosaukums. Ievadiet nosaukumu bez atstarpēm un bez šīm rakstzīmēm: \" & ' / : < > @",
         "joinRoomHint": "Ievadiet pilnu istabas adresi, lai pievienotos publiskai tērzēšanas istabai.",
         "joinRoomHintWithService": "Ievadiet istabas nosaukumu vai pilnu istabas adresi, lai pievienotos istabai citā serverī.",
         "roomLocalPlaceholder": "istaba",

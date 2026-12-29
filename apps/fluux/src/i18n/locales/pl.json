@@ -340,6 +340,7 @@
         "roomAddressPlaceholder": "pokój@konferencja.przykład.pl",
         "pleaseEnterRoomAddress": "Proszę wpisać adres pokoju",
         "invalidRoomAddress": "Nieprawidłowy adres pokoju (powinien być pokój@konferencja.serwer)",
+        "invalidRoomName": "Nieprawidłowa nazwa pokoju. Wpisz nazwę bez spacji i bez tych znaków: \" & ' / : < > @",
         "joinRoomHint": "Wpisz pełny adres pokoju, aby dołączyć do publicznego czatu.",
         "joinRoomHintWithService": "Wpisz nazwę pokoju lub pełny adres, aby dołączyć do pokoju na innym serwerze.",
         "roomLocalPlaceholder": "pokój",

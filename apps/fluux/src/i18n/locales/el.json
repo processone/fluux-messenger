@@ -339,6 +339,7 @@
         "roomAddressPlaceholder": "room@conference.example.com",
         "pleaseEnterRoomAddress": "Παρακαλώ εισάγετε διεύθυνση δωματίου",
         "invalidRoomAddress": "Μη έγκυρη διεύθυνση δωματίου (πρέπει να είναι room@conference.server)",
+        "invalidRoomName": "Μη έγκυρο όνομα δωματίου. Εισάγετε όνομα χωρίς κενά ή κάποιον από αυτούς τους χαρακτήρες: \" & ' / : < > @",
         "joinRoomHint": "Εισάγετε την πλήρη διεύθυνση δωματίου για είσοδο σε δημόσιο δωμάτιο συνομιλίας.",
         "joinRoomHintWithService": "Εισάγετε όνομα δωματίου ή την πλήρη διεύθυνση δωματίου για είσοδο σε δωμάτιο άλλου διακομιστή.",
         "roomLocalPlaceholder": "room",

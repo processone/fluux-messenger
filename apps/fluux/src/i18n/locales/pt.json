@@ -341,6 +341,7 @@
         "roomAddressPlaceholder": "sala@conference.exemplo.com",
         "pleaseEnterRoomAddress": "Por favor introduza o endereço da sala",
         "invalidRoomAddress": "Endereço da sala inválido (deve ser sala@conference.servidor)",
+        "invalidRoomName": "Nome de sala inválido. Introduza um nome sem espaços nem nenhum destes caracteres: \" & ' / : < > @",
         "joinRoomHint": "Introduza o endereço completo para entrar numa sala pública.",
         "joinRoomHintWithService": "Introduza o nome da sala, ou o endereço completo para entrar numa sala de outro servidor.",
         "roomLocalPlaceholder": "sala",

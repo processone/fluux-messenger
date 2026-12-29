@@ -340,6 +340,7 @@
         "roomAddressPlaceholder": "soba@conference.primer.si",
         "pleaseEnterRoomAddress": "Prosimo, vnesite naslov sobe",
         "invalidRoomAddress": "Neveljaven naslov sobe (mora biti soba@conference.strežnik)",
+        "invalidRoomName": "Neveljavno ime sobe. Vnesite ime brez presledkov in brez teh znakov: \" & ' / : < > @",
         "joinRoomHint": "Vnesite celoten naslov sobe za pridružitev javni klepetalnici.",
         "joinRoomHintWithService": "Vnesite ime sobe ali celoten naslov sobe za pridružitev sobi na drugem strežniku.",
         "roomLocalPlaceholder": "soba",

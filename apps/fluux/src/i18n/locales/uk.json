@@ -338,6 +338,7 @@
         "roomAddressPlaceholder": "room@conference.domain.tld",
         "pleaseEnterRoomAddress": "Будь ласка, введіть адресу кімнати",
         "invalidRoomAddress": "Невірна адреса кімнати (має бути room@conference.domain.tld)",
+        "invalidRoomName": "Недійсна назва кімнати. Введіть назву без пробілів і без цих символів: \" & ' / : < > @",
         "joinRoomHint": "Введіть повну адресу кімнати, щоб приєднатися до публічної чат-кімнати.",
         "joinRoomHintWithService": "Введіть назву кімнати або повну адресу, щоб приєднатися до кімнати на іншому сервері.",
         "roomLocalPlaceholder": "room",

@@ -340,6 +340,7 @@
         "roomAddressPlaceholder": "camera@conference.exemplu.com",
         "pleaseEnterRoomAddress": "Te rugăm să introduci o adresă de cameră",
         "invalidRoomAddress": "Adresă de cameră invalidă (ar trebui să fie camera@conference.server)",
+        "invalidRoomName": "Nume de cameră invalid. Introdu un nume fără spații și fără aceste caractere: \" & ' / : < > @",
         "joinRoomHint": "Introdu adresa completă a camerei pentru a intra într-o cameră publică.",
         "joinRoomHintWithService": "Introdu numele camerei sau adresa completă pentru a intra într-o cameră de pe alt server.",
         "roomLocalPlaceholder": "camera",

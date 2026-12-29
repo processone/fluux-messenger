@@ -338,6 +338,7 @@
         "roomAddressPlaceholder": "kambarys@conference.pavyzdys.lt",
         "pleaseEnterRoomAddress": "Prašome įvesti kambario adresą",
         "invalidRoomAddress": "Neteisingas kambario adresas (turėtų būti kambarys@conference.serveris)",
+        "invalidRoomName": "Netinkamas kambario pavadinimas. Įveskite pavadinimą be tarpų ir be šių simbolių: \" & ' / : < > @",
         "joinRoomHint": "Įveskite pilną kambario adresą prisijungti prie viešo pokalbių kambario.",
         "joinRoomHintWithService": "Įveskite kambario pavadinimą arba pilną kambario adresą, kad prisijungtumėte prie kambario kitame serveryje.",
         "roomLocalPlaceholder": "kambarys",

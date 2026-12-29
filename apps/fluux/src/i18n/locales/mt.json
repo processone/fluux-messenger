@@ -340,6 +340,7 @@
         "roomAddressPlaceholder": "kamra@conference.eżempju.com",
         "pleaseEnterRoomAddress": "Jekk jogħġbok daħħal indirizz tal-kamra",
         "invalidRoomAddress": "Indirizz tal-kamra mhux validu (għandu jkun kamra@conference.server)",
+        "invalidRoomName": "Isem tal-kamra mhux validu. Daħħal isem mingħajr spazji jew xi wieħed minn dawn il-karattri: \" & ' / : < > @",
         "joinRoomHint": "Daħħal l-indirizz sħiħ tal-kamra biex tidħol f'kamra ta' chat pubblika.",
         "joinRoomHintWithService": "Daħħal l-isem tal-kamra, jew l-indirizz sħiħ tal-kamra biex tidħol f'kamra fuq server ieħor.",
         "roomLocalPlaceholder": "kamra",

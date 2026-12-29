@@ -4,7 +4,8 @@ import { JoinRoomModal } from './JoinRoomModal'
 
 // Hoisted so these are available inside vi.mock factories (which are hoisted to
 // the top of the file before any other variable declarations).
-const { mockJoinRoom, mockJoinResult, mockSetActiveRoom, mockSetActiveConversation, RoomJoinError } = vi.hoisted(() => {
+const { mockJoinRoom, mockJoinResult, mockSetActiveRoom, mockSetActiveConversation, mockGetRoomInfo, RoomJoinError } = vi.hoisted(() => {
+  const mockGetRoomInfo = vi.fn()
   const mockJoinRoom = vi.fn()
   const mockJoinResult = vi.fn()
   const mockSetActiveRoom = vi.fn()
@@ -42,7 +43,7 @@ const { mockJoinRoom, mockJoinResult, mockSetActiveRoom, mockSetActiveConversati
     }
   }
 
-  return { mockJoinRoom, mockJoinResult, mockSetActiveRoom, mockSetActiveConversation, RoomJoinError }
+  return { mockJoinRoom, mockJoinResult, mockSetActiveRoom, mockSetActiveConversation, mockGetRoomInfo, RoomJoinError }
 })
 
 let mockUserJid = 'testuser@example.com'
@@ -59,7 +60,7 @@ vi.mock('@fluux/sdk', async (importOriginal) => ({
     joinRoom: mockJoinRoom,
     joinResult: mockJoinResult,
     setActiveRoom: mockSetActiveRoom,
-    getRoomInfo: vi.fn().mockResolvedValue(null),
+    getRoomInfo: mockGetRoomInfo,
     acknowledgeNonAnonymousRoom: vi.fn(),
     isNonAnonymousRoomAcknowledged: () => false,
   }),
@@ -97,6 +98,7 @@ describe('JoinRoomModal', () => {
     mockUserJid = 'testuser@example.com'
     mockOwnNickname = null
     mockMucServiceJid = null
+    mockGetRoomInfo.mockResolvedValue(null)
     mockJoinRoom.mockResolvedValue(undefined)
     mockJoinResult.mockResolvedValue(undefined)
   })
@@ -263,6 +265,8 @@ describe('JoinRoomModal', () => {
       await waitFor(() => {
         expect(mockJoinRoom).toHaveBeenCalledWith(joined, 'testuser', undefined)
       })
+      // The privacy check inspects the same room the join goes to.
+      expect(mockGetRoomInfo).toHaveBeenCalledWith(joined)
       expect(mockJoinResult).toHaveBeenCalledWith(joined)
       expect(mockSetActiveRoom).toHaveBeenCalledWith(joined)
       expect(screen.queryByText('rooms.invalidRoomAddress')).not.toBeInTheDocument()
@@ -277,6 +281,38 @@ describe('JoinRoomModal', () => {
       await waitFor(() => {
         expect(mockJoinRoom).toHaveBeenCalledWith('lobby@muc.other.org', 'testuser', undefined)
       })
+      expect(mockGetRoomInfo).toHaveBeenCalledWith('lobby@muc.other.org')
+    })
+
+    it.each(['team/x', 'team/x@', 'Team Chat'])(
+      'refuses the room name %j before the privacy check or a join, even with a password',
+      async (typed) => {
+        render(<JoinRoomModal onClose={mockOnClose} />)
+
+        fireEvent.change(screen.getByLabelText('rooms.roomAddress'), { target: { value: typed } })
+        fireEvent.click(screen.getByText('rooms.passwordProtected'))
+        fireEvent.change(screen.getByLabelText('rooms.roomPassword'), { target: { value: 's3cret' } })
+        fireEvent.click(screen.getByRole('button', { name: 'rooms.joinRoom' }))
+
+        await waitFor(() => {
+          expect(screen.getByText('rooms.invalidRoomName')).toBeInTheDocument()
+        })
+        expect(mockGetRoomInfo).not.toHaveBeenCalled()
+        expect(mockJoinRoom).not.toHaveBeenCalled()
+      },
+    )
+
+    it('puts the caret after the typed name when the service text is pressed', () => {
+      render(<JoinRoomModal onClose={mockOnClose} />)
+      const input = screen.getByLabelText<HTMLInputElement>('rooms.roomAddress')
+      fireEvent.change(input, { target: { value: 'lobby' } })
+      input.blur()
+
+      fireEvent.mouseDown(completion()!)
+
+      expect(input).toHaveFocus()
+      expect(input.selectionStart).toBe('lobby'.length)
+      expect(input.selectionEnd).toBe('lobby'.length)
     })
 
     it('shows the service a bare room name will join, inside the address field', () => {
@@ -307,8 +343,9 @@ describe('JoinRoomModal', () => {
       fireEvent.click(screen.getByRole('button', { name: 'rooms.joinRoom' }))
 
       await waitFor(() => {
-        expect(screen.getByText('rooms.invalidRoomAddress')).toBeInTheDocument()
+        expect(screen.getByText('rooms.invalidRoomName')).toBeInTheDocument()
       })
+      expect(mockGetRoomInfo).not.toHaveBeenCalled()
       expect(mockJoinRoom).not.toHaveBeenCalled()
     })
   })
@@ -327,6 +364,7 @@ describe('JoinRoomModal', () => {
       await waitFor(() => {
         expect(screen.getByText('rooms.invalidRoomAddress')).toBeInTheDocument()
       })
+      expect(mockGetRoomInfo).not.toHaveBeenCalled()
       expect(mockJoinRoom).not.toHaveBeenCalled()
     })
   })

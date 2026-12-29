@@ -3,6 +3,12 @@
  * service, or with nothing after its `@`, joins on the account's own service.
  */
 
+// RFC 7622 §3.3.1 forbids these in a localpart; whitespace is not allowed
+// either. A completed name keeps none of them: with a `/` in it, the service
+// added after the name would land in the resource and the join would go to the
+// text before the `/`.
+const INVALID_ROOM_NAME_CHARS = /[\s"&'/:<>@]/
+
 function splitTypedAddress(input: string): { local: string; service: string } {
   const trimmed = input.trim()
   const at = trimmed.indexOf('@')
@@ -13,13 +19,15 @@ function splitTypedAddress(input: string): { local: string; service: string } {
 /**
  * The room address to join for `input`: the input itself when it names a
  * service, otherwise its room name on `defaultService`. Null when no address
- * can be formed: no room name, or no service typed and none known.
+ * can be formed: no room name, a room name that is not a valid address part,
+ * or no service typed and none known.
  */
 export function resolveRoomAddress(input: string, defaultService: string | null): string | null {
   const { local, service } = splitTypedAddress(input)
   if (!local) return null
   if (service) return input.trim()
-  return defaultService ? `${local}@${defaultService}` : null
+  if (!defaultService || INVALID_ROOM_NAME_CHARS.test(local)) return null
+  return `${local}@${defaultService}`
 }
 
 /**

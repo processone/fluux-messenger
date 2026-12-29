@@ -77,7 +77,7 @@ export function JoinRoomModal({ onClose }: JoinRoomModalProps) {
 
     const targetRoomJid = resolveRoomAddress(roomJid, mucServiceJid)
     if (!targetRoomJid) {
-      setError(t('rooms.invalidRoomAddress'))
+      setError(mucServiceJid ? t('rooms.invalidRoomName') : t('rooms.invalidRoomAddress'))
       return
     }
 
@@ -106,6 +106,16 @@ export function JoinRoomModal({ onClose }: JoinRoomModalProps) {
 
   const serviceCompletion = defaultServiceCompletion(roomJid, mucServiceJid)
 
+  // The service text is part of the field's box: pressing it puts the caret
+  // after the typed name, as pressing the empty end of a plain field does.
+  const focusAddressEnd = (e: React.MouseEvent<HTMLDivElement>) => {
+    const input = e.currentTarget.querySelector('input')
+    if (!input || e.target === input || input.disabled) return
+    e.preventDefault()
+    input.focus()
+    input.setSelectionRange(input.value.length, input.value.length)
+  }
+
   return (
     <>
     <ModalShell title={t('rooms.joinRoomTitle')} onClose={onClose}>
@@ -115,11 +125,13 @@ export function JoinRoomModal({ onClose }: JoinRoomModalProps) {
             {t('rooms.roomAddress')}
           </label>
           {/* A room address reads left to right in every locale, so the typed
-              name and the service completing it stay in that order. */}
+              name and the service completing it stay in that order. A service
+              too long to sit beside the name moves to a second line. */}
           <div
             dir="ltr"
-            className="text-field-group flex items-center w-full bg-fluux-bg text-fluux-text rounded
-                       border border-transparent"
+            onMouseDown={focusAddressEnd}
+            className="text-field-group flex flex-wrap items-baseline w-full bg-fluux-bg text-fluux-text rounded
+                       border border-transparent cursor-text"
           >
             <TextInput
               ref={inputRef}
@@ -130,14 +142,13 @@ export function JoinRoomModal({ onClose }: JoinRoomModalProps) {
               placeholder={mucServiceJid ? t('rooms.roomLocalPlaceholder') : t('rooms.roomAddressPlaceholder')}
               aria-describedby={serviceCompletion ? 'room-jid-service' : undefined}
               disabled={joining}
-              className="no-focus-ring flex-1 min-w-24 px-3 py-2 bg-transparent
-                         placeholder:text-fluux-muted disabled:opacity-50"
+              className={`no-focus-ring flex-1 min-w-28 ps-3 ${serviceCompletion ? 'pe-0' : 'pe-3'} py-2 bg-transparent
+                         placeholder:text-fluux-muted disabled:opacity-50`}
             />
             {serviceCompletion && (
               <span
                 id="room-jid-service"
-                title={serviceCompletion}
-                className={`min-w-0 truncate pe-3 text-fluux-muted select-none${joining ? ' opacity-50' : ''}`}
+                className={`min-w-0 px-3 pb-2 [overflow-wrap:anywhere] text-fluux-muted select-none${joining ? ' opacity-50' : ''}`}
               >
                 {serviceCompletion}
               </span>

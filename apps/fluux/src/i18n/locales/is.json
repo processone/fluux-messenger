@@ -338,6 +338,7 @@
         "roomAddressPlaceholder": "herbergi@conference.dæmi.is",
         "pleaseEnterRoomAddress": "Vinsamlegast sláðu inn heimilisfang herbergis",
         "invalidRoomAddress": "Ógilt heimilisfang herbergis (ætti að vera herbergi@conference.þjónn)",
+        "invalidRoomName": "Ógilt heiti herbergis. Sláðu inn heiti án bila og án þessara stafa: \" & ' / : < > @",
         "joinRoomHint": "Sláðu inn fullt heimilisfang herbergis til að ganga í opinbert spjallherbergi.",
         "joinRoomHintWithService": "Sláðu inn heiti herbergis, eða fullt heimilisfang herbergis til að ganga í herbergi á öðrum netþjóni.",
         "roomLocalPlaceholder": "herbergi",

@@ -340,6 +340,7 @@
         "roomAddressPlaceholder": "sala@conferencia.exemple.com",
         "pleaseEnterRoomAddress": "Introdueix l'adreça de la sala",
         "invalidRoomAddress": "Adreça de sala no vàlida (ha de ser sala@conferencia.servidor)",
+        "invalidRoomName": "Nom de sala no vàlid. Introdueix un nom sense espais ni cap d'aquests caràcters: \" & ' / : < > @",
         "joinRoomHint": "Introdueix l'adreça completa de la sala per unir-te a un xat públic.",
         "joinRoomHintWithService": "Introdueix el nom de la sala, o l'adreça completa per unir-te a una sala d'un altre servidor.",
         "roomLocalPlaceholder": "sala",

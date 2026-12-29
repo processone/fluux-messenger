@@ -340,6 +340,7 @@
         "roomAddressPlaceholder": "room@conference.example.com",
         "pleaseEnterRoomAddress": "Prosím zadejte adresu místnosti",
         "invalidRoomAddress": "Neplatná adresa místnosti (měla by být room@conference.server)",
+        "invalidRoomName": "Neplatný název místnosti. Zadejte název bez mezer a bez těchto znaků: \" & ' / : < > @",
         "joinRoomHint": "Zadejte úplnou adresu místnosti pro vstup do veřejné chatovací místnosti.",
         "joinRoomHintWithService": "Zadejte název místnosti, nebo úplnou adresu pro vstup do místnosti na jiném serveru.",
         "roomLocalPlaceholder": "room",

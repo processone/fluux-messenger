@@ -19,6 +19,19 @@ describe('resolveRoomAddress', () => {
     expect(resolveRoomAddress(input, SERVICE)).toBeNull()
   })
 
+  // A `/` would move the added service into the resource: `team/x@service`
+  // addresses the server `team`.
+  it.each(['team/x', 'team/x@', 'Team Chat', 'a:b', 'a"b', "a'b", 'a&b', 'a<b', 'a>b'])(
+    'completes no room name that is not a valid address part, such as %j',
+    (input) => {
+      expect(resolveRoomAddress(input, SERVICE)).toBeNull()
+    },
+  )
+
+  it('keeps a typed full address unchanged, even one the server will judge', () => {
+    expect(resolveRoomAddress('team/x@muc.other.org', SERVICE)).toBe('team/x@muc.other.org')
+  })
+
   it('needs a typed service when the account has none', () => {
     expect(resolveRoomAddress('lobby', null)).toBeNull()
     expect(resolveRoomAddress('lobby@', null)).toBeNull()

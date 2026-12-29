@@ -339,6 +339,7 @@
         "roomAddressPlaceholder": "room@conference.example.com",
         "pleaseEnterRoomAddress": "נא להזין כתובת חדר",
         "invalidRoomAddress": "כתובת חדר לא תקינה (צריך להיות room@conference.server)",
+        "invalidRoomName": "שם חדר לא תקין. הזן שם ללא רווחים וללא התווים הבאים: \" & ' / : < > @",
         "joinRoomHint": "הזן את כתובת החדר המלאה להצטרפות לחדר צ'אט ציבורי.",
         "joinRoomHintWithService": "הזן שם חדר, או את כתובת החדר המלאה כדי להצטרף לחדר בשרת אחר.",
         "roomLocalPlaceholder": "room",

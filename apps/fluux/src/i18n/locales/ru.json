@@ -338,6 +338,7 @@
         "roomAddressPlaceholder": "room@conference.domain.tld",
         "pleaseEnterRoomAddress": "Пожалуйста, введите адрес конференции",
         "invalidRoomAddress": "Неверный адрес комнаты (должен быть типа room@conference.domain.tld)",
+        "invalidRoomName": "Недопустимое название конференции. Введите название без пробелов и без этих символов: \" & ' / : < > @",
         "joinRoomHint": "Введите полный адрес конференции, чтобы войти в нее.",
         "joinRoomHintWithService": "Введите название конференции или полный адрес, чтобы войти в конференцию на другом сервере.",
         "roomLocalPlaceholder": "room",

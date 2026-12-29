@@ -341,6 +341,7 @@
         "roomAddressPlaceholder": "stanza@conferenza.esempio.it",
         "pleaseEnterRoomAddress": "Inserisci un indirizzo stanza",
         "invalidRoomAddress": "Indirizzo stanza non valido (deve essere stanza@conferenza.server)",
+        "invalidRoomName": "Nome della stanza non valido. Inserisci un nome senza spazi né questi caratteri: \" & ' / : < > @",
         "joinRoomHint": "Inserisci l'indirizzo completo della stanza per entrare in una chat pubblica.",
         "joinRoomHintWithService": "Inserisci il nome della stanza, o l'indirizzo completo per entrare in una stanza su un altro server.",
         "roomLocalPlaceholder": "stanza",

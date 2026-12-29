@@ -338,6 +338,7 @@
         "roomAddressPlaceholder": "huone@conference.esimerkki.fi",
         "pleaseEnterRoomAddress": "Syötä huoneen osoite",
         "invalidRoomAddress": "Virheellinen huoneosoite (pitäisi olla huone@conference.palvelin)",
+        "invalidRoomName": "Virheellinen huoneen nimi. Syötä nimi ilman välilyöntejä tai näitä merkkejä: \" & ' / : < > @",
         "joinRoomHint": "Syötä huoneen koko osoite liittyäksesi julkiseen keskusteluhuoneeseen.",
         "joinRoomHintWithService": "Syötä huoneen nimi tai koko osoite liittyäksesi toisen palvelimen huoneeseen.",
         "roomLocalPlaceholder": "huone",

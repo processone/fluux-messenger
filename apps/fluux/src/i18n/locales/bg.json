@@ -338,6 +338,7 @@
         "roomAddressPlaceholder": "стая@conference.example.com",
         "pleaseEnterRoomAddress": "Моля, въведете адрес на стая",
         "invalidRoomAddress": "Невалиден адрес на стая (трябва да е стая@conference.сървър)",
+        "invalidRoomName": "Невалидно име на стая. Въведете име без интервали и без тези знаци: \" & ' / : < > @",
         "joinRoomHint": "Въведете пълния адрес на стаята за да се присъедините към публична чат стая.",
         "joinRoomHintWithService": "Въведете име на стая или пълния адрес на стаята, за да се присъедините към стая на друг сървър.",
         "roomLocalPlaceholder": "стая",

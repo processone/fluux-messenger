@@ -340,6 +340,7 @@
         "roomAddressPlaceholder": "tuba@conference.naide.ee",
         "pleaseEnterRoomAddress": "Palun sisesta toa aadress",
         "invalidRoomAddress": "Vigane toa aadress (peaks olema tuba@conference.server)",
+        "invalidRoomName": "Vigane toa nimi. Sisesta nimi ilma tühikute ja nende märkideta: \" & ' / : < > @",
         "joinRoomHint": "Sisesta täielik toa aadress, et liituda avaliku vestlustoaga.",
         "joinRoomHintWithService": "Sisesta toa nimi või täielik toa aadress, et liituda teise serveri toaga.",
         "roomLocalPlaceholder": "tuba",
