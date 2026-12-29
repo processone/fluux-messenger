@@ -99,6 +99,15 @@ jobs:
       # in a runner-owned dir so the cache action can tar them without hitting the
       # root-owned partial/ and lock files. Both installs are bounded as in the jobs
       # that restore this cache.
+      #
+      # The Rust packages go first. apt installs a package's recommended packages
+      # only when it newly installs that package, and install-deps installs none,
+      # so a Rust install after it would leave out recommended packages (such as
+      # gstreamer1.0-x) that the Rust jobs, starting from a fresh runner, download.
+      - name: Download the Linux Rust jobs' packages
+        if: steps.check.outputs.cache-hit != 'true'
+        run: sudo scripts/ci-rust-apt.sh
+
       - name: Download Playwright OS dependencies
         if: steps.check.outputs.cache-hit != 'true'
         env:
@@ -107,10 +116,6 @@ jobs:
           scripts/ci-browser-apt.sh
           sudo --preserve-env=CI_RETRY_CLEANUP env "PATH=$PATH" scripts/ci-retry.sh 3 300 \
             npx playwright install-deps chromium webkit
-
-      - name: Download the Linux Rust jobs' packages
-        if: steps.check.outputs.cache-hit != 'true'
-        run: sudo scripts/ci-rust-apt.sh
 
       - name: Stage downloaded packages
         if: steps.check.outputs.cache-hit != 'true'
