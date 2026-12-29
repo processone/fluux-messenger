@@ -6,7 +6,19 @@ import {createHostedMacKeychain} from './mac-keychain.mjs'
 import {hostedCommand,requireHostedDesktop} from './hosted-command.mjs'
 import {windowsResourceAction,setupRollbackFailure} from './native-result.mjs'
 
-export async function hostedResources({root,application,certificates,candidates,evidence}) {
+export async function restoreMacTrust({run,hasCertificate,record,authority,fingerprint,system}) {
+  record('security-remove-trusted-cert')
+  await run('sudo',['-n','/usr/bin/security','remove-trusted-cert','-d',authority])
+  record('security-find-certificate')
+  if(hasCertificate()) {
+    record('security-delete-certificate')
+    await run('sudo',['-n','/usr/bin/security','delete-certificate','-Z',fingerprint,system])
+    record('security-find-certificate-after-delete')
+    if(hasCertificate())throw new Error('Disposable certificate cleanup was incomplete')
+  }
+}
+
+export async function hostedResources({root,application,certificates,candidates,evidence,recordRollback=()=>{}}) {
   requireHostedDesktop()
   let sequence=0,trustAttempted=false,keychain,closed=false
   const fingerprint=new X509Certificate(await readFile(certificates.authority)).fingerprint.replaceAll(':','')
@@ -20,20 +32,16 @@ export async function hostedResources({root,application,certificates,candidates,
     return windowsResourceAction(action,diagnostic,()=>run('powershell.exe',['-NoProfile','-NonInteractive','-File',resolve('scripts/native-tests/desktop-updates/windows-resources.ps1'),'-Configuration',config,'-Action',action,'-Diagnostic',diagnostic]))
   }
   const hasCertificate=()=>execFileSync('/usr/bin/security',['find-certificate','-a','-Z',system],{encoding:'utf8'}).includes(fingerprint)
-  const untrust=async()=>{
+  const untrust=async(record=()=>{})=>{
     if(!trustAttempted)return
     if(process.platform==='darwin') {
-      await run('sudo',['-n','/usr/bin/security','remove-trusted-cert','-d',certificates.authority])
-      if(hasCertificate()) {
-        await run('sudo',['-n','/usr/bin/security','delete-certificate','-Z',fingerprint,system])
-        if(hasCertificate())throw new Error('Disposable certificate cleanup was incomplete')
-      }
-    } else await windowsAction('untrust')
+      await restoreMacTrust({run,hasCertificate,record,authority:certificates.authority,fingerprint,system})
+    } else {record('windows-resource-untrust');await windowsAction('untrust')}
     trustAttempted=false
   }
   try {
     if(process.platform==='darwin') {
-      keychain=createHostedMacKeychain(root)
+      keychain=createHostedMacKeychain(root,undefined,recordRollback)
       if(hasCertificate())throw new Error('Disposable certificate unexpectedly exists')
       trustAttempted=true
       await run('sudo',['-n','/usr/bin/security','add-trusted-cert','-d','-r','trustRoot','-k',system,certificates.authority])
@@ -48,24 +56,24 @@ export async function hostedResources({root,application,certificates,candidates,
       async reset(isStopped){
         if(await isStopped()!==true)throw new Error('Stop the fixture before resetting owned credentials')
         if(process.platform==='win32')await windowsAction('reset')
-        else {keychain.close();keychain=createHostedMacKeychain(root)}
+        else {keychain.close();keychain=createHostedMacKeychain(root,undefined,recordRollback)}
       },
       async uninstall(){if(process.platform==='win32')await windowsAction('uninstall')},
-      async close(isStopped){
+      async close(isStopped,record=()=>{}){
         if(closed)return
-        if(await isStopped()!==true)throw new Error('Stop the fixture before restoring credentials and trust')
+        if(await isStopped(record)!==true)throw new Error('Stop the fixture before restoring credentials and trust')
         const errors=[]
-        if(process.platform==='win32')for(const action of ['uninstall','reset'])try{await windowsAction(action)}catch(error){errors.push(error)}
-        try{await untrust()}catch(error){errors.push(error)}
-        try{keychain?.close()}catch(error){errors.push(error)}
+        if(process.platform==='win32')for(const action of ['uninstall','reset'])try{record(`windows-resource-${action}`);await windowsAction(action)}catch(error){errors.push(error)}
+        try{await untrust(record)}catch(error){errors.push(error)}
+        try{keychain?.close(record)}catch(error){errors.push(error)}
         if(errors.length)throw new AggregateError(errors,'Disposable resource restoration failed')
         closed=true
       },
     }
   } catch(error) {
     const errors=[]
-    try{await untrust()}catch(cleanup){errors.push(cleanup)}
-    try{keychain?.close()}catch(cleanup){errors.push(cleanup)}
+    try{await untrust(recordRollback)}catch(cleanup){errors.push(cleanup)}
+    try{keychain?.close(recordRollback)}catch(cleanup){errors.push(cleanup)}
     throw setupRollbackFailure(error,errors)
   }
 }

@@ -1,4 +1,5 @@
 import {readFile,writeFile,rm,rename} from 'node:fs/promises'
+import {writeFileSync,renameSync,rmSync} from 'node:fs'
 import {randomUUID} from 'node:crypto'
 import {inspect} from 'node:util'
 import {constants} from 'node:os'
@@ -110,6 +111,21 @@ export async function writeNativeResult(evidence,root,outcome,{discard=false,rem
   await persist(evidence,outcome)
 }
 
+export function cleanupCommandRecorder(evidence,outcome,record) {
+  return command=>{
+    if(!/^[a-z0-9-]+$/.test(command))throw new Error('Invalid cleanup command label')
+    const startedAt=new Date().toISOString()
+    outcome.cleanupCommand=command
+    outcome.cleanupCommandStartedAt=startedAt
+    const temporary=join(evidence,`.native-results-${randomUUID()}.tmp`)
+    try {
+      writeFileSync(temporary,JSON.stringify({...outcome,result:'incomplete',cleanup:'pending'},null,2)+'\n',{flag:'wx',mode:0o600})
+      renameSync(temporary,join(evidence,'native-results.json'))
+    } finally {rmSync(temporary,{force:true})}
+    record({event:'native-cleanup-command-start',command,startedAt})
+  }
+}
+
 export async function runNativeProof({evidence,root,outcome,record,work,cleanup}) {
   let failure,failed=false
   const errors=[]
@@ -129,10 +145,14 @@ export async function runNativeProof({evidence,root,outcome,record,work,cleanup}
   await clean(()=>writeNativeResult(evidence,root,outcome))
   for(const [index,action] of cleanup.entries()) {
     outcome.cleanupAction=index
+    delete outcome.cleanupCommand
+    delete outcome.cleanupCommandStartedAt
     await clean(()=>writeNativeResult(evidence,root,outcome))
     await clean(action)
   }
   delete outcome.cleanupAction
+  delete outcome.cleanupCommand
+  delete outcome.cleanupCommandStartedAt
   outcome.cleanup=errors.length?'failed':'complete'
   outcome.result=failed||errors.length?'incomplete':'disposable-functional-pass'
   if(errors.length)outcome.cleanupErrors=errors.map(error=>nativeFailure(error))
