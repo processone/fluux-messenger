@@ -304,7 +304,7 @@ describe('JID utilities', () => {
       expect(validateBareJid('al ice@example.com')).toEqual({ valid: false, reason: 'malformed' })
     })
 
-    it.each(['"', '&', "'", ':', '<', '>'])(
+    it.each(['"', '&', "'", '/', ':', '<', '>'])(
       'rejects the RFC 7622 forbidden localpart character %s',
       (ch) => {
         expect(validateBareJid(`al${ch}ice@example.com`)).toEqual({ valid: false, reason: 'malformed' })
