@@ -1814,9 +1814,13 @@ const BACKFILL_KEY = 'backfill-complete'
 const BACKFILL_BATCH_SIZE = 500
 const ROOM_REFERENCE_BATCH_SIZE = 100
 
+async function roomReferenceBackfillComplete(scopeJid: string | null): Promise<boolean> {
+  return !!(await startSearchRequest(scopeJid, db => db.get(META_STORE, ROOM_REFERENCE_BACKFILL_KEY)))
+}
+
 async function backfillRoomReferences(scope: ReturnType<typeof captureSearchMaintenance>): Promise<void> {
   scope.assertCurrent()
-  if (await startSearchRequest(scope.jid, db => db.get(META_STORE, ROOM_REFERENCE_BACKFILL_KEY))) return
+  if (await roomReferenceBackfillComplete(scope.jid)) return
   scope.assertCurrent()
   await messageCache.iterateAllMessages('room', ROOM_REFERENCE_BATCH_SIZE, async batch => {
     scope.assertCurrent()
@@ -1868,6 +1872,8 @@ async function backfillRoomReferences(scope: ReturnType<typeof captureSearchMain
 export async function migrateRoomSearchReferences(): Promise<void> {
   if (!isIndexedDBAvailable()) return
   const scope = captureSearchMaintenance()
+  if (await roomReferenceBackfillComplete(scope.jid)) return
+  scope.assertCurrent()
   await maintainIndex(scope.jid, () => backfillRoomReferences(scope))
 }
 

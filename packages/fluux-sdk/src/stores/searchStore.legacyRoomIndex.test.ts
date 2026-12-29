@@ -97,3 +97,41 @@ it('hides an old indexed reply to a muted author on the first offline cross-room
   expect(await index.getRoomSendersByStanzaId(roomJid, editId)).toEqual([{ occupantId: emmaId, nick: 'Emma' }])
   expect(await index.search('south door')).toMatchObject([{ stanzaId: quoted.stanzaId, body: quoted.body }])
 })
+
+function deferred() {
+  let resolve!: () => void
+  const promise = new Promise<void>(done => { resolve = done })
+  return { promise, resolve }
+}
+
+it('does not make search wait for an index rebuild when the room reference backfill is already complete', async () => {
+  vi.useRealTimers()
+  await cache.saveMessages('room', [quoted])
+  await index.indexMessages([quoted])
+  const counting = deferred()
+  const release = deferred()
+  const count = cache.getTotalMessageCount
+  const heldCount = vi.spyOn(cache, 'getTotalMessageCount').mockImplementationOnce(async kind => {
+    counting.resolve()
+    await release.promise
+    return count(kind)
+  })
+  const rebuilding = index.rebuildSearchIndex()
+  try {
+    await Promise.race([counting.promise, rebuilding.then(() => {
+      throw new Error('The rebuild did not reach the held cache read')
+    })])
+    let completed = false
+    const backfill = index.migrateRoomSearchReferences().then(() => { completed = true })
+    try {
+      await vi.waitFor(() => expect(completed).toBe(true))
+    } finally {
+      release.resolve()
+      await backfill
+    }
+  } finally {
+    release.resolve()
+    await rebuilding
+    heldCount.mockRestore()
+  }
+})
