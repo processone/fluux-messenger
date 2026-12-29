@@ -17,6 +17,7 @@ import { useOmemoPlaintextConfirm } from '@/hooks/useOmemoPlaintextConfirm'
 import en from '@/i18n/locales/en.json'
 import { setPlatformForTesting } from '@/platform'
 import { buildLocalMessageNotification } from '@/utils/localMessageNotification'
+import { formatLocalizedPreview } from '@/utils/messagePreviewText'
 import { configureAccountEncryption } from './registerPlugins'
 import { prepareAccountEncryption } from './sealedAccountIdentity'
 
@@ -81,10 +82,10 @@ it.each(['android', 'ios'] as const)('explains unreadable OMEMO and asks before 
     const sent: string[] = []
     function Reply() {
       const { confirm, dialog } = useOmemoPlaintextConfirm(peer, { e2ee: phone })
-      return <><button onClick={async () => { if (await confirm()) sent.push('See you there.') }}>Reply</button>{dialog}</>
+      return <><button type="button" onClick={async () => { if (await confirm()) sent.push('See you there.') }}>Reply</button>{dialog}</>
     }
     render(<I18nextProvider i18n={i18n}>
-      {message.unsupportedEncryption && <UnsupportedEncryptionNotice info={message.unsupportedEncryption} />}
+      {message.unsupportedEncryption && <UnsupportedEncryptionNotice info={message.unsupportedEncryption} messageType={message.type} />}
       <Reply />
     </I18nextProvider>)
     fireEvent.mouseEnter(screen.getByText(notice))
@@ -104,6 +105,23 @@ it.each(['android', 'ios'] as const)('explains unreadable OMEMO and asks before 
     await Promise.all([sam.shutdown(), otherDevice.shutdown(), phone.shutdown()])
     native.invoke.mockReset()
     setStorageScopeJid(null)
+    restore()
+  }
+})
+
+// FLM-1950 review: mobile OMEMO support is limited to one-to-one chats.
+it('reports room OMEMO as unsupported even on a phone that supports one-to-one OMEMO', async () => {
+  const restore = setPlatformForTesting({ shell: 'mobile', os: 'android' })
+  try {
+    const i18n = createInstance()
+    await i18n.init({ lng: 'en', resources: { en: { translation: en } } })
+    const roomMessage = {
+      type: 'groupchat',
+      body: '[This message is OMEMO-encrypted.]',
+      unsupportedEncryption: { namespace: 'urn:xmpp:omemo:2', name: 'OMEMO 2' },
+    } as const
+    expect(formatLocalizedPreview(roomMessage, i18n.t.bind(i18n))).toBe('Encrypted message: OMEMO 2 not supported')
+  } finally {
     restore()
   }
 })

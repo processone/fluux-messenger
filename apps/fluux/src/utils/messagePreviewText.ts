@@ -7,7 +7,8 @@ import { platform } from '@/platform'
 type TranslateFn = (key: string, options?: Record<string, unknown>) => string
 
 type PreviewMessage = Parameters<typeof getMessagePreview>[0] &
-  Pick<BaseMessage, 'isRetracted' | 'isModerated' | 'moderationReason' | 'unsupportedEncryption' | 'encryptedPayload' | 'securityContext' | 'contentAvailability'>
+  Pick<BaseMessage, 'isRetracted' | 'isModerated' | 'moderationReason' | 'unsupportedEncryption' | 'encryptedPayload' | 'securityContext' | 'contentAvailability'> &
+  Partial<Pick<BaseMessage, 'type'>>
 
 export function isOmittedDevice(message: Pick<BaseMessage, 'contentAvailability'>): boolean {
   return message.contentAvailability?.state === 'failed' && message.contentAvailability.reason === 'not-addressed'
@@ -75,15 +76,19 @@ export function formatLocalizedPreview(message: PreviewMessage, t: TranslateFn, 
   }
 
   const unsupported = message.unsupportedEncryption
-  if (unsupported) return unsupportedEncryptionCopy(unsupported, t).label
+  if (unsupported) return unsupportedEncryptionCopy(unsupported, message.type, t).label
   // Previews show the comment, not what it quotes (reply cards in a chat use wordMessagePreview directly).
   return wordMessagePreview(message, t, { dropQuotes: true })
 }
 
-export function unsupportedEncryptionCopy(info: NonNullable<BaseMessage['unsupportedEncryption']>, t: TranslateFn) {
-  // Phones mark OMEMO as unsupported when it is off at receipt. The notice describes
-  // that message, not the current setting, which may have changed since then.
-  if (platform().shell === 'mobile' && supportsOmemoEndpoint() && isOmemoNamespace(info.namespace)) {
+export function unsupportedEncryptionCopy(
+  info: NonNullable<BaseMessage['unsupportedEncryption']>,
+  messageType: BaseMessage['type'] | undefined,
+  t: TranslateFn,
+) {
+  // Rooms cannot opt into OMEMO. In direct chats the notice describes the
+  // setting at receipt, which may differ from the current setting.
+  if (messageType === 'chat' && platform().shell === 'mobile' && supportsOmemoEndpoint() && isOmemoNamespace(info.namespace)) {
     return { label: t('chat.encryption.omemoWasOff'), tooltip: t('chat.encryption.omemoWasOffTooltip') }
   }
   return {

@@ -7,6 +7,7 @@ import type { BaseMessage } from '@fluux/sdk'
 
 interface UnsupportedEncryptionNoticeProps {
   info: NonNullable<BaseMessage['unsupportedEncryption']>
+  messageType: BaseMessage['type']
 }
 
 /**
@@ -21,9 +22,10 @@ interface UnsupportedEncryptionNoticeProps {
  */
 export const UnsupportedEncryptionNotice = memo(function UnsupportedEncryptionNotice({
   info,
+  messageType,
 }: UnsupportedEncryptionNoticeProps) {
   const { t } = useTranslation()
-  const { label, tooltip } = unsupportedEncryptionCopy(info, t)
+  const { label, tooltip } = unsupportedEncryptionCopy(info, messageType, t)
   return (
     <Tooltip
       content={tooltip}
