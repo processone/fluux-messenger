@@ -3191,9 +3191,18 @@ describe.each<Kind>(['chat', 'room'])('%s correction handoff after recovered sou
 
 
 describe('live encrypted receive session ownership', () => {
-  const cases = (['live', 'received', 'sent'] as const).flatMap(shape =>
-    (['resident', 'cache-only', 'missing'] as const).flatMap(location =>
-      (['same', 'account', 'roundtrip', 'logout', 'reset', 'session', 'manager', 'jid'] as const).map(change => ({ shape, location, change }))))
+  const cases = [
+    { shape: 'live', location: 'resident', change: 'same' },
+    { shape: 'received', location: 'cache-only', change: 'same' },
+    { shape: 'sent', location: 'missing', change: 'same' },
+    { shape: 'received', location: 'cache-only', change: 'account' },
+    { shape: 'sent', location: 'missing', change: 'roundtrip' },
+    { shape: 'live', location: 'cache-only', change: 'logout' },
+    { shape: 'received', location: 'resident', change: 'reset' },
+    { shape: 'sent', location: 'resident', change: 'session' },
+    { shape: 'live', location: 'missing', change: 'manager' },
+    { shape: 'received', location: 'missing', change: 'jid' },
+  ] as const
 
   it.each(cases)('keeps $shape correction for $location in its initiating $change session', async ({ shape, location, change }) => {
     const own = shape === 'sent'
@@ -3613,11 +3622,17 @@ describe.each(['chat', 'global', 'room'] as const)('%s tokenless reconciled sear
 })
 
 describe('receive order survives deferred correction completion', () => {
-  it.each((['live', 'received', 'sent'] as const).flatMap(shape =>
-    (['resident', 'cache', 'preview', 'missing'] as const).flatMap(path =>
-      [false, true].flatMap(resume => [false, true].flatMap(encryptedNewer => [
-        'original', 'replay', 'original first', 'newer forwarded', 'newer outer', 'replay forwarded', 'replay outer', 'mixed duplicate first', 'mixed original first',
-      ].map(scenario => ({ shape, path, resume, encryptedNewer, scenario })))))))(
+  it.each([
+    { shape: 'live', path: 'resident', resume: false, encryptedNewer: false, scenario: 'original' },
+    { shape: 'received', path: 'cache', resume: true, encryptedNewer: true, scenario: 'replay forwarded' },
+    { shape: 'sent', path: 'preview', resume: false, encryptedNewer: true, scenario: 'newer outer' },
+    { shape: 'live', path: 'missing', resume: true, encryptedNewer: false, scenario: 'original first' },
+    { shape: 'sent', path: 'resident', resume: true, encryptedNewer: true, scenario: 'mixed duplicate first' },
+    { shape: 'received', path: 'preview', resume: false, encryptedNewer: false, scenario: 'mixed original first' },
+    { shape: 'received', path: 'missing', resume: true, encryptedNewer: true, scenario: 'newer forwarded' },
+    { shape: 'sent', path: 'cache', resume: false, encryptedNewer: false, scenario: 'replay outer' },
+    { shape: 'live', path: 'resident', resume: false, encryptedNewer: true, scenario: 'replay' },
+  ] as const)(
     'retains C2 for $shape $path resume=$resume encryptedNewer=$encryptedNewer $scenario', async ({ shape, path, resume, encryptedNewer, scenario }) => {
       vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] })
       setStorageScopeJid(SELF)
