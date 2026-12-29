@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 #
 # Test for scripts/ci-retry.sh: it retries a failing command, stops at the first
-# success, and cuts a try that outlasts its limit.
+# success, cuts a try that outlasts its limit, and after a failed try ends what
+# that try left running and nothing else.
 #
 # Usage: scripts/ci-retry.test.sh
 #
@@ -53,6 +54,21 @@ bash "$RETRY" 1 1 bash -c 'sleep 60 & echo $! > "$1"; wait' _ "$WORK/pid" >/dev/
 sleep 1
 kill -0 "$(cat "$WORK/pid")" 2>/dev/null
 check "a timed-out try leaves no descendant running" "1" "$?"
+
+# A try that fails before its limit can still leave a process it started, as a
+# cut apt-get leaves its download method. Only the try's own processes are ended:
+# a process of the same name that the try did not start keeps running.
+cp "$(command -v sleep)" "$WORK/held-lock"
+"$WORK/held-lock" 60 &
+bystander=$!
+bash "$RETRY" 1 5 bash -c '"$2" 60 & echo $! > "$1"; exit 3' _ "$WORK/left" "$WORK/held-lock" >/dev/null 2>&1
+status=$?
+kill -0 "$(cat "$WORK/left")" 2>/dev/null
+check "a failed try leaves nothing it started running" "3 1" "$status $?"
+kill -0 "$bystander" 2>/dev/null
+check "a process of the same name the try did not start keeps running" "0" "$?"
+kill "$bystander" 2>/dev/null
+wait "$bystander" 2>/dev/null
 
 # The cleanup hook runs after each failed try, and not after a success.
 cleanup="$WORK/cleanup.sh"

@@ -247,14 +247,18 @@ jobs:
 
       - name: Compute apt package cache key
         id: apt-cache-key
-        run: echo "key=apt-debs-$ImageOS-$ImageVersion-${{ hashFiles('scripts/ci-rust-apt.sh') }}" >> "$GITHUB_OUTPUT"
+        run: |
+          echo "image=apt-debs-$ImageOS-$ImageVersion" >> "$GITHUB_OUTPUT"
+          echo "key=apt-debs-$ImageOS-$ImageVersion-${{ hashFiles('scripts/ci-rust-apt.sh') }}" >> "$GITHUB_OUTPUT"
 
       - name: Restore apt package cache
         uses: actions/cache/restore@v6
         with:
           path: ~/.apt-debs
           key: ${{ steps.apt-cache-key.outputs.key }}
+          # The same runner image's cache, whatever package list it holds, before another image's.
           restore-keys: |
+            ${{ steps.apt-cache-key.outputs.image }}
             apt-debs-
 
       - name: Install system dependencies

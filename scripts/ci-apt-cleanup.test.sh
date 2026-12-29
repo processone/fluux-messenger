@@ -1,14 +1,17 @@
 #!/usr/bin/env bash
 #
 # Test for scripts/ci-apt-cleanup.sh, which scripts/ci-retry.sh runs after each
-# failed apt try in the browser jobs: once the interrupted package operation is
-# repaired, the runner's next Ubuntu mirror goes first, so the next try does not
-# ask the same slow mirror; a repair that fails still fails the cleanup, so the
-# retry wrapper starts no further try.
+# failed apt install try in the browser jobs: once the interrupted package
+# operation is repaired, the runner's next Ubuntu mirror goes first, so the next
+# try does not ask the same slow mirror; a repair that fails still fails the
+# cleanup, so the retry wrapper starts no further try. The cleanup ends no
+# process: the retry wrapper has already ended the try's own, and anything else
+# running is not the try's.
 #
-# Stand-ins replace pkill, pgrep, timeout and scripts/ci-apt-next-mirror.sh. The
-# timeout stand-in logs the command it was given and exits with a chosen status;
-# pgrep finds no apt process left running.
+# Stand-ins replace pkill, pgrep, killall, timeout and scripts/ci-apt-next-mirror.sh
+# and log each call, so a process-ending call shows in the log instead of
+# ending processes on the machine running the test. The timeout stand-in exits
+# with a chosen status.
 #
 # Usage: scripts/ci-apt-cleanup.test.sh
 #
@@ -39,8 +42,9 @@ cat > "$WORK/tree/scripts/ci-apt-next-mirror.sh" <<'SH'
 #!/usr/bin/env bash
 echo next-mirror >> "$STUB_WORK/log"
 SH
-printf '#!/usr/bin/env bash\nexit 1\n' > "$WORK/bin/pkill"
-printf '#!/usr/bin/env bash\nexit 1\n' > "$WORK/bin/pgrep"
+for tool in pkill pgrep killall; do
+    printf '#!/usr/bin/env bash\necho "%s $*" >> "$STUB_WORK/log"\nexit 1\n' "$tool" > "$WORK/bin/$tool"
+done
 cat > "$WORK/bin/timeout" <<'SH'
 #!/usr/bin/env bash
 # timeout --kill-after=<grace> <limit> <command>...
@@ -60,7 +64,7 @@ run() {
     cat "$WORK/log"
 }
 
-check "after the repair, the next try asks the runner's next mirror first" \
+check "it repairs, puts the runner's next mirror first and ends no process" \
     "$(printf '0\ntimeout dpkg --configure -a\nnext-mirror')" \
     "$(run 0)"
 

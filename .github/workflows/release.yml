@@ -399,8 +399,9 @@ jobs:
           sparse-checkout-cone-mode: false
           persist-credentials: false
 
-      # Bounded download tries; a try that fails or stalls is followed by one that
-      # asks the runner's next Ubuntu mirror first.
+      # Bounded download tries. Where the runner image lists its Ubuntu mirrors, a try
+      # that fails or stalls is followed by one that asks the next mirror first; on an
+      # image without that list, the tries ask the same sources.
       - name: Install Linux dependencies
         run: |
           sudo release-workflow/scripts/ci-apt-install.sh \
@@ -608,8 +609,9 @@ jobs:
           sparse-checkout-cone-mode: false
           persist-credentials: false
 
-      # Bounded download tries; a try that fails or stalls is followed by one that
-      # asks the runner's next Ubuntu mirror first.
+      # Bounded download tries. Where the runner image lists its Ubuntu mirrors, a try
+      # that fails or stalls is followed by one that asks the next mirror first; on an
+      # image without that list, the tries ask the same sources.
       - name: Install Linux dependencies
         run: |
           sudo release-workflow/scripts/ci-apt-install.sh \
