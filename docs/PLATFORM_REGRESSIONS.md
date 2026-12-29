@@ -175,7 +175,12 @@ server and contact outside the guest. Also verify the guest reaches the login sc
 reboots, or powers off, respectively. Withhold the renderer's shutdown acknowledgment
 in a separate native Quit run to verify that AppKit can proceed at the original two-second
 deadline. A second Quit while cleanup is pending must neither start a new wait nor cut
-short the first one.
+short the first one. Withhold it too in separate app-menu Quit and Command-Q runs. In
+each withheld run, record the app's receipt of the first Quit, the armed timer's deadline
+and the forced Tauri exit request, or AppKit's fallback reply, on one monotonic clock in a
+record that survives the app's exit: the app may exit before it writes its debug log. The
+deadline must be at least two seconds after that receipt, the action must come 0 to 10 ms
+after the deadline, and the app must then exit normally.
 
 For the macOS unread widget, also qualify gallery registration, signed shared-container reads,
 row links, closed-window updates, stale snapshots, sign-out, and app replacement, as listed in
