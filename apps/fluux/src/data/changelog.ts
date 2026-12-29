@@ -26,6 +26,7 @@ export const changelog: ChangelogEntry[] = [
     }, {
       type: 'fixed',
       items: [
+        'On Android, holding a message opens only the touch action menu; a second, smaller menu no longer appears behind it. Right-clicking with a mouse still opens the message menu.',
         'After a restart or a brief connection loss, Fluux can fill several gaps in a chat even when newer encrypted messages are already saved and waiting to be decrypted.',
         'On Android and iPhone, Fluux identifies itself to other XMPP clients as Fluux Mobile instead of Fluux Desktop.',
         'On Android, tapping a message notification that is still in the shade after Fluux has stopped opens that conversation once you are signed in.',
