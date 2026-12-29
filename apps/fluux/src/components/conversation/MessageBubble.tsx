@@ -683,14 +683,14 @@ export const MessageBubble = memo(function MessageBubble({
     selectionBeforeClick.current = selectionAtButtonDown(event)
   }
   const handleContentContextMenu = (event: React.MouseEvent<HTMLDivElement>) => {
-    // Android WebView fires a touch-origin contextmenu at the end of a hold, after the touch menu's own
-    // timer already opened it; opening the pointer menu too would stack a second menu behind it.
-    if ((event.nativeEvent as { pointerType?: string }).pointerType === 'touch') {
+    const el = event.target instanceof Element ? event.target : null
+    if (event.shiftKey || event.defaultPrevented || el?.closest('input, textarea, [contenteditable="true"]')) return
+    // The same hold can produce a touch-origin contextmenu as well as the touch menu's own timer. The
+    // touch menu owns a pending or fired hold; a touch contextmenu with no hold keeps the pointer menu.
+    if ((event.nativeEvent as { pointerType?: string }).pointerType === 'touch' && (longPressTimer.current || longPressFired.current)) {
       event.preventDefault()
       return
     }
-    const el = event.target instanceof Element ? event.target : null
-    if (event.shiftKey || event.defaultPrevented || el?.closest('input, textarea, [contenteditable="true"]')) return
     // Only a readable message offers its text: a deleted notice or an encrypted placeholder does not.
     const imageAttachment = readable && saveableAttachment && isRenderableImageMime(saveableAttachment.mediaType) ? saveableAttachment : undefined
     const linkUrl = readable ? el?.closest('a[href]')?.getAttribute('href') ?? undefined : undefined

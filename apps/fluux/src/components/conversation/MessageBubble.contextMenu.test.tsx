@@ -2,7 +2,7 @@
 // Intent (FLM-347): a right-click on a message opens Fluux's message menu at the pointer.
 
 import { describe, it, expect, vi, afterEach } from 'vitest'
-import { render, screen, fireEvent, createEvent, within } from '@testing-library/react'
+import { render, screen, fireEvent, createEvent, within, act } from '@testing-library/react'
 import type { BaseMessage } from '@fluux/sdk'
 import { MessageBubble, type MessageBubbleProps } from './MessageBubble'
 import { MessageInteractionContext } from './useMessageInteractionHold'
@@ -52,7 +52,7 @@ describe('message right-click menu', () => {
     expect(m).toHaveStyle({ left: '120px', top: '80px' })
     const items = within(m).getAllByRole('button').map((b) => b.getAttribute('aria-label') ?? b.textContent)
     expect(items.slice(0, 4)).toEqual(['chat.reactWith', 'chat.reactWith', 'chat.reactWith', 'chat.moreReactions'])
-    expect(items.slice(4)).toEqual(['chat.reply', 'chat.copyMessage', 'chat.saveMessage', 'chat.editMessage', 'chat.deleteMessage'].filter((i) => items.includes(i)))
+    expect(items.slice(4, 7)).toEqual(['chat.reply', 'chat.copyMessage', 'chat.saveMessage'])
     fireEvent.click(within(m).getByRole('button', { name: 'chat.reply' }))
     expect(p.onReply).toHaveBeenCalledOnce()
     expect(menu()).toBeNull()
@@ -68,18 +68,31 @@ describe('message right-click menu', () => {
     expect(document.documentElement.dataset.messageMenu).toBeUndefined()
   })
 
-  // FLM-2263: a native Android hold opened the touch menu and this pointer menu behind it.
-  it('opens no pointer menu for the contextmenu a touch hold produces, and still keeps the browser menu away', () => {
-    render(<MessageBubble {...props()} />)
-    const text = screen.getByText('Hello, world!')
-    const touch = createEvent.contextMenu(text, { clientX: 120, clientY: 80 })
-    Object.defineProperty(touch, 'pointerType', { value: 'touch' })
-    expect(fireEvent(text, touch)).toBe(false)
-    expect(menu()).toBeNull()
+  function touchContextMenu(target: Element) {
+    const event = createEvent.contextMenu(target, { clientX: 120, clientY: 80 })
+    Object.defineProperty(event, 'pointerType', { value: 'touch' })
+    return fireEvent(target, event)
+  }
 
-    const mouse = createEvent.contextMenu(text, { clientX: 120, clientY: 80 })
-    Object.defineProperty(mouse, 'pointerType', { value: 'mouse' })
-    fireEvent(text, mouse)
+  it('shows one touch sheet and no pointer menu when a held message also produces a touch contextmenu', () => {
+    vi.useFakeTimers()
+    try {
+      render(<MessageBubble {...props()} />)
+      const text = screen.getByText('Hello, world!')
+      fireEvent.touchStart(text.closest('[data-msg-chrome]')!)
+      act(() => { vi.advanceTimersByTime(500) })
+      expect(screen.getByRole('dialog', { name: 'chat.moreOptions' })).toBeInTheDocument()
+      expect(touchContextMenu(text)).toBe(false)
+      expect(menu()).toBeNull()
+      expect(screen.getByRole('dialog', { name: 'chat.moreOptions' })).toBeInTheDocument()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('keeps the pointer menu for a touch contextmenu that no message hold owns', () => {
+    render(<MessageBubble {...props()} />)
+    touchContextMenu(screen.getByText('Hello, world!'))
     expect(menu()).not.toBeNull()
   })
 
