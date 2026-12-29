@@ -802,7 +802,31 @@ item and per-item copies, and lists a migration backup, recovery copy or staged 
 account it copies: erasing that account erases its copies, so an erase that left only a copy finds
 it again. iOS lists the accounts of its service's generic passwords. Windows Credential Manager
 offers no listing of one service's items, since `CredEnumerateW` filters only by a target prefix
-and `keyring` targets are `<jid>.<service>`, which it matches only as spelled when saved. There the
+and `keyring` targets are `<jid>.<service>`, which it matches only as spelled when saved. Until a
+sweep succeeds on the PC, the first run of an erase that a logout or a sign-in with Remember me
+unticked recorded sweeps (`SecretStore::sweep_earlier`): it lists every credential of the Windows
+user with `CredEnumerateW`, keeps the target and account of each target of the form
+`<account>.<service>` whose user name is that account, ignoring case, and whose account holds
+credentials, keeps no name of the others, and deletes each kept one under that exact target, so
+the erase removes the entries earlier versions left for accounts nothing else names; a service
+whose name ends with this one gives none. Credential Manager returns each credential's secret too:
+none is read, and each is zeroed before the list is freed. A sweep that succeeded writes
+`earlier-sign-ins-swept` in the local app data folder; should that write fail, the app keeps the
+sweep for the rest of its run, and each later sweep writes the record again without listing. The
+sweep writes the record empty before it lists. An empty record that a later run of the app finds
+belongs to a sweep that never recorded how it ended, such as one that succeeded before the app
+quit with its record unsaved: that sweep may have succeeded, so nothing is listed again, and the
+sweep fails once and then records itself done; on Windows the notice that a saved password may
+remain (`login.keychainEraseNotKeptWindows`) says that trying again may not find a password an
+earlier version saved, and to remove one in Credential Manager by its whole name, the account
+address followed by `.com.processone.fluux`, since the service's OpenPGP passphrase, end-to-end
+store, MCP token and pointer entries end with the service name too. A failed listing or delete writes
+`failed` into the record, or removes it should that write fail, so the next such erase lists
+again, and while the record cannot be read or written, nothing is listed: either way the sweep
+fails, and each later run of that erase fails with it, so
+the logout's notice shows it and no save goes through, until the next such erase sweeps again. A
+later run of the same erase, such as before a save or a read, the full wipe `--clear-storage` asks for at startup, and
+startup, which reads only `last_user` and its entry, never list. Besides what that sweep finds, the
 erase deletes the account `last_user` names and the accounts the webview passes in
 (`knownLoginAccounts` in `loginMinimum.ts`: the login prefill, a login another account replaced,
 saved minimums, and per-account local and session data, each as stored and in canonical form, and
@@ -818,14 +842,13 @@ stored with, until the name reaches none, since a delete under another spelling 
 spellings still read; an entry that stays fails the erase. A Windows save likewise writes into the entry its name reads,
 under the target it was stored with, since a write under another spelling could add a second entry
 while reads kept answering the first. A store that lists its items (`SecretStore::lists_items`) saves to its own slots without
-listing them. A
-sign-in of an account no local data names exactly, such as one an earlier version saved before a
-clear-data logout, stays. A store whose listing fails still erases the account `last_user`
+listing them. Once
+the Windows sweep is recorded, a sign-in of an account no local data names exactly stays. A store whose listing fails still erases the account `last_user`
 names and reports the failure. An erase tries each account even after one fails, and keeps
 `last_user` only while the entry it names survives; the next erase finds a failed account again. An
 unreadable `last_user`, such as duplicate Linux items that `keyring` refuses as ambiguous, stops no
 erase where the store's listing names it, and so every entry it could name: it goes, and the latest
-sign-in saved after the erase was asked for names itself again. On Windows, which lists nothing, an
+sign-in saved after the erase was asked for names itself again. On Windows after its sweep, which lists nothing, an
 unreadable `last_user` may hold the only exact name of an entry, so a save writes nothing and an
 erase keeps it and fails, to try again. macOS reads `last_user` only from its current layout, but
 lists one an earlier release kept in its own item, or a copy of it: an erase deletes that one too.

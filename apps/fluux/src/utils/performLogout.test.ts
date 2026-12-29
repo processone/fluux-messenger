@@ -471,6 +471,22 @@ describe('performLogout', () => {
     } finally { restore(); nativeInvoke.mockReset() }
   })
 
+  // FLM-2206: a Windows logout, keeping local data or clearing it, asks the
+  // app for the one sweep of the passwords earlier versions left.
+  it.each([false, true])('asks the app to sweep earlier passwords at a Windows logout (clear local data: %s)', async (shouldCleanLocalData) => {
+    const restore = setPlatformForTesting({ shell: 'desktop', os: 'windows' })
+    try {
+      const keychain = await vi.importActual<typeof import('@/utils/keychain')>('@/utils/keychain')
+      vi.mocked(markCredentialErasePending).mockImplementationOnce(keychain.markCredentialErasePending)
+      nativeInvoke.mockResolvedValue(undefined)
+
+      await performLogout({ disconnect: vi.fn().mockResolvedValue(undefined), jid: JID, shouldCleanLocalData })
+
+      const records = nativeInvoke.mock.calls.filter(([command]) => command === 'record_credential_erase')
+      expect(records.map(([, args]) => [args.explicit, args.sweep])).toEqual([[shouldCleanLocalData, true]])
+    } finally { restore(); nativeInvoke.mockReset() }
+  })
+
   // FLM-2197 review: the app's answer to the erase record may never come.
   // Logout still disconnects within the keychain deadline.
   it('disconnects within the keychain deadline when the app never answers the erase record', async () => {

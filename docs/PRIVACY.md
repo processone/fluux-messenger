@@ -172,10 +172,25 @@ stores are not uploaded to ProcessOne's push service.
 Logout offers a choice to retain or clear local data. Either way, logout erases
 every remembered password from the system credential store, including those
 earlier versions saved, as does signing in with Remember me unticked. Windows
-cannot list one app's saved passwords, so there Fluux erases those of the
-accounts this device remembers using, and erases an account's password when
-you sign in to another account with Remember me; a password an earlier version
-saved for an account Fluux no longer remembers can remain. The window hands
+cannot list one app's saved passwords alone, so at the first logout or sign-in
+with Remember me unticked after updating, Fluux lists every credential saved in
+your Windows account once, to find the passwords earlier versions saved.
+Windows returns each credential with its secret: Fluux keeps only the names of
+its own sign-ins, reads no secret, and clears the list from its memory at once.
+When that listing and the erases it led to succeeded, Fluux records it on this
+PC and does not list again; if saving that record fails, the next logout saves
+it without listing. If Fluux quits during that listing or before saving its
+record, it does not list again either: the next logout or sign-in with
+Remember me unticked says a saved password may remain and that you can remove
+it in Windows Credential Manager, where its name is exactly your account address
+followed by `.com.processone.fluux`. Other entries there whose names end in
+`com.processone.fluux`, such as your OpenPGP passphrases, are not sign-ins and
+should stay. If the listing or an erase failed, or Fluux cannot read or
+write that record, in which case it does not list, the erase counts as refused,
+as described below, until the next logout or sign-in with Remember me unticked
+lists again. From then on, Fluux erases the
+passwords of the accounts this device remembers using, and erases an account's
+password when you sign in to another account with Remember me. The window hands
 each erase to the native part of Fluux, which keeps it. If the store refuses a
 kept erase or does not answer in time, Fluux stops filling in the saved
 password and asks the store again before it next saves or reads a saved

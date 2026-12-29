@@ -94,7 +94,7 @@ export async function clearLocalData(options: ClearLocalDataOptions = {}): Promi
   // A full wipe records an erase of its own, later than every save before
   // it, while local data still names the accounts. A logout that clears data
   // recorded its erase before disconnecting, and step 5 runs that one.
-  const credentialErase = allAccounts ? await markCredentialErasePending({ force: true }) : options.credentialErase
+  const credentialErase = allAccounts ? await markCredentialErasePending({ force: true, sweep: false }) : options.credentialErase
   await endPushSession(options.push)
 
   console.log(`[Fluux] clearLocalData: starting (${allAccounts ? 'all accounts' : (scopedJid ?? 'current account')})`)

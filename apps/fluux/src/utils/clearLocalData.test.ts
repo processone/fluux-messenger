@@ -124,6 +124,25 @@ it('erases the saved sign-ins of the accounts a full wipe forgets', async () => 
   expect([...args.accounts].sort()).toEqual(['alex@xmpp.fixture.test', 'bea@xmpp.fixture.test'])
 })
 
+// FLM-2206 review: Windows lists every saved credential to sweep what earlier
+// versions left only for a logout or a sign-in with Remember me unticked,
+// never for the wipe --clear-storage asks for at startup.
+it('records the startup wipe erase without the Windows sweep', async () => {
+  localStorage.clear()
+  resetKeychainLaunchStateForTesting()
+  mockInvoke.mockReset()
+  const restorePlatform = setPlatformForTesting({ shell: 'desktop', os: 'windows' })
+  mockInvoke.mockResolvedValue(true)
+  try {
+    await clearLocalData({ allAccounts: true })
+  } finally { restorePlatform() }
+
+  const sweeps = mockInvoke.mock.calls
+    .filter(([command]) => command === 'record_credential_erase')
+    .map(([, args]) => args.sweep)
+  expect(sweeps).toEqual([false])
+})
+
 // FLM-2197: the --clear-storage wipe is an erase of its own. An earlier
 // logout's erase still pending must not spare a password saved after it.
 it('erases a password saved after a logout whose erase is still pending', async () => {

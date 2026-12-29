@@ -263,7 +263,7 @@ describe('keychain utilities', () => {
       expect(await deleteCredentials({ recorded })).toBe(true)
 
       expect(mockInvoke.mock.calls).toEqual([
-        ['record_credential_erase', { explicit: false, accounts: [], page: expect.any(String), seq: 1, earlier: [] }],
+        ['record_credential_erase', { explicit: false, accounts: [], page: expect.any(String), seq: 1, earlier: [], sweep: true }],
         ['delete_credentials'],
       ])
       expect(localStorage.getItem(STORAGE_KEY)).toBeNull()
@@ -274,7 +274,7 @@ describe('keychain utilities', () => {
 
       await markCredentialErasePending({ force: true })
 
-      expect(argsOf('record_credential_erase')).toEqual([{ explicit: true, accounts: [], page: expect.any(String), seq: 1, earlier: [] }])
+      expect(argsOf('record_credential_erase')).toEqual([{ explicit: true, accounts: [], page: expect.any(String), seq: 1, earlier: [], sweep: true }])
       expect(localStorage.getItem(STORAGE_KEY)).toBeNull()
     })
 
@@ -490,7 +490,7 @@ describe('keychain utilities', () => {
       expect([...commands()].sort()).toEqual(['delete_credentials', 'record_credential_erase', 'save_credentials'])
       const [saveArgs] = argsOf('save_credentials')
       expect(saveArgs).toEqual(expect.objectContaining({ seq: 1 }))
-      expect(argsOf('record_credential_erase')).toEqual([{ explicit: force, accounts: [], page: saveArgs.page, seq: 2, earlier: [] }])
+      expect(argsOf('record_credential_erase')).toEqual([{ explicit: force, accounts: [], page: saveArgs.page, seq: 2, earlier: [], sweep: true }])
 
       saved(true)
       await save
