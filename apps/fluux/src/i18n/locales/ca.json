@@ -822,7 +822,7 @@
             "omemoNotReady": "No s’ha enviat. La protecció OMEMO no està a punt. Comproveu la configuració del xifratge i torneu-ho a provar.",
             "omemoPlaintext": {
                 "title": "Voleu enviar-lo sense xifrar?",
-                "message": "Aquesta conversa conté missatges xifrats amb OMEMO, que Fluux no admet en aquest dispositiu. El vostre missatge s’enviarà sense xifrar.",
+                "message": "Aquesta conversa conté missatges xifrats amb OMEMO. El vostre missatge s’enviarà sense xifrar.",
                 "send": "Envia sense xifrar"
             },
             "omemoLegacyTextOnly": "Missatge no enviat. L’OMEMO antic no admet aquest tipus de missatge.",
@@ -853,6 +853,8 @@
             "previewVerification": "Missatge xifrat · pendent de verificació",
             "encryptedDecrypting": "Missatge xifrat, desxifrant...",
             "encryptedDisabled": "Xifratge desactivat. Activeu-lo a la configuració",
+            "omemoWasOff": "L’OMEMO estava desactivat · Missatge xifrat",
+            "omemoWasOffTooltip": "L’OMEMO estava desactivat quan va arribar aquest missatge. Aquest dispositiu no el pot llegir.",
             "unsupportedMethodTooltip": "Xifrat amb {{method}}, un mètode que aquest dispositiu encara no admet",
             "unsupportedMessage": "Missatge xifrat: {{method}} no compatible",
             "unsupportedMessageGeneric": "Missatge xifrat: mètode no compatible",

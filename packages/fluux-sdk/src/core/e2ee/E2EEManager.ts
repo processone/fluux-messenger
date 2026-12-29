@@ -161,6 +161,7 @@ export class E2EEManager {
   private readonly logger: Logger
   private sendPolicy: E2EESendPolicy = 'opportunistic'
   private readonly expectedPlugins: ReadonlySet<string> | null
+  private expectedPluginFilter: ((id: string) => boolean) | null = null
   private readonly securityContextListeners = new Set<SecurityContextUpdateListener>()
   private readonly forcedPlaintextConversations = new Set<string>()
   private pluginRegisteredCallback: ((pluginId: string) => void) | null = null
@@ -451,9 +452,14 @@ export class E2EEManager {
     return this.expectedPlugins !== null
   }
 
+  /** Narrow the declared plugins using account policy that can change after sign-in. */
+  setExpectedPluginFilter(filter: (id: string) => boolean): void {
+    this.expectedPluginFilter = filter
+  }
+
   /** Whether `id` is registered, or declared and still expected to register. */
   expectsPlugin(id: string): boolean {
-    return this.plugins.has(id) || (this.expectedPlugins?.has(id) ?? false)
+    return this.plugins.has(id) || ((this.expectedPlugins?.has(id) ?? false) && (this.expectedPluginFilter?.(id) ?? true))
   }
 
   /** Set a callback invoked whenever a plugin is registered. */

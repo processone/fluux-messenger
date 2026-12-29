@@ -1,13 +1,16 @@
-//! Desktop E2EE persistence. The account snapshot is the commit boundary:
+//! The account snapshot is the E2EE persistence commit boundary:
 //! namespace membership, names and ciphertexts authenticate and change together.
 
+#[cfg(not(target_os = "android"))]
 use crate::credentials::SecretStore;
 use aes_gcm::aead::{Aead, Generate, Payload};
 use aes_gcm::{Aes256Gcm, Key, KeyInit, Nonce};
 use anyhow::{anyhow, bail, Context, Result};
 use base64::{engine::general_purpose::STANDARD as B64, Engine as _};
 use precis_profiles::{precis_core::profile::PrecisFastInvocation, UsernameCaseMapped};
-use sequoia_openpgp::{fmt::hex, types::HashAlgorithm};
+#[cfg(any(target_os = "linux", target_os = "windows", all(test, unix)))]
+use sequoia_openpgp::fmt::hex;
+use sha2::{Digest, Sha256};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fs::{self, File, OpenOptions};
@@ -29,6 +32,37 @@ const TAMPERED: &str = "e2ee-store-tampered";
 const BTRFS_SUPER_MAGIC: u32 = 0x9123_683e;
 type Records = BTreeMap<String, BTreeMap<String, String>>;
 
+pub(super) trait MasterKeys: Send + Sync {
+    fn read_key(&self, account: &str) -> Result<Option<String>, String>;
+    fn write_key(&self, account: &str, key: &str) -> Result<(), String>;
+    fn delete_key(&self, account: &str) -> Result<(), String>;
+    #[cfg(any(target_os = "macos", test))]
+    fn refused_access(&self, account: &str) -> Result<crate::keychain_refusal::RefusalState, String>;
+    #[cfg(target_os = "macos")]
+    fn retry_refused_access(&self, account: &str) -> Result<crate::keychain_refusal::RefusedRetry, String>;
+}
+
+#[cfg(not(target_os = "android"))]
+impl<T: SecretStore + Send + Sync> MasterKeys for T {
+    fn read_key(&self, account: &str) -> Result<Option<String>, String> {
+        self.get(account)
+    }
+    fn write_key(&self, account: &str, key: &str) -> Result<(), String> {
+        self.set(account, key)
+    }
+    fn delete_key(&self, account: &str) -> Result<(), String> {
+        self.delete(account)
+    }
+    #[cfg(any(target_os = "macos", test))]
+    fn refused_access(&self, account: &str) -> Result<crate::keychain_refusal::RefusalState, String> {
+        SecretStore::refused_access(self, account)
+    }
+    #[cfg(target_os = "macos")]
+    fn retry_refused_access(&self, account: &str) -> Result<crate::keychain_refusal::RefusedRetry, String> {
+        SecretStore::retry_refused_access(self, account)
+    }
+}
+
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Snapshot<T = Records> {
@@ -40,7 +74,7 @@ struct Snapshot<T = Records> {
 #[cfg_attr(test, derive(Clone))]
 struct Store {
     root: PathBuf,
-    secrets: std::sync::Arc<dyn SecretStore + Send + Sync>,
+    secrets: std::sync::Arc<dyn MasterKeys>,
     // A provider that fails to answer may still hold the authoritative key.
     // Only positive absence allows fallback after an unsuccessful lookup.
     no_provider: Option<fn() -> bool>,
@@ -71,7 +105,7 @@ impl Account {
 }
 
 impl Store {
-    #[cfg(not(test))]
+    #[cfg(all(not(test), not(any(target_os = "ios", target_os = "android"))))]
     fn system(profile: PathBuf) -> Self {
         Self {
             root: profile.join("e2ee-store-v1"),
@@ -82,6 +116,15 @@ impl Store {
             no_provider: None,
             #[cfg(target_os = "linux")]
             storage_modes: StorageModes::default(),
+        }
+    }
+
+    #[cfg(all(not(test), any(target_os = "ios", target_os = "android")))]
+    fn mobile(profile: PathBuf, secrets: impl MasterKeys + 'static) -> Self {
+        Self {
+            root: profile.join("e2ee-store-v1"),
+            secrets: std::sync::Arc::new(secrets),
+            no_provider: None,
         }
     }
 
@@ -97,14 +140,12 @@ impl Store {
 
     fn open_account(&self, jid: &str) -> Result<Account> {
         let (root, profile) = scoped_profile(&self.root)?;
-        let mut hash = HashAlgorithm::SHA256.context()?.for_digest();
+        let mut hash = Sha256::new();
         hash.update(profile.as_bytes());
         hash.update(b"\0");
         hash.update(jid.as_bytes());
-        let id = hex::encode(hash.into_digest()?);
-        let mut filename = HashAlgorithm::SHA256.context()?.for_digest();
-        filename.update(jid.as_bytes());
-        let stem = root.join(hex::encode(filename.into_digest()?));
+        let id = store_hex(&hash.finalize());
+        let stem = root.join(store_hex(&Sha256::digest(jid.as_bytes())));
         // All namespaces share the key and erase boundary. Keep this inode
         // even after erasure so old waiters cannot lock a different file.
         let lock = private_file()
@@ -141,7 +182,7 @@ impl Store {
         };
         #[cfg(any(target_os = "linux", test))]
         let had_fallback = fallback.is_some();
-        let (encoded, create_fallback) = match (self.secrets.get(&account.secret), fallback) {
+        let (encoded, create_fallback) = match (self.secrets.read_key(&account.secret), fallback) {
             (Ok(Some(_)), Some(_)) => bail!("{TAMPERED}: conflicting master-key backings"),
             (Ok(Some(key)), None) => (Some(key.into_bytes()), false),
             (Ok(None), None) => (None, false),
@@ -207,7 +248,7 @@ impl Store {
                     atomic_write(&account.fallback(), encoded.as_bytes())?;
                 } else {
                     self.secrets
-                        .set(&account.secret, &encoded)
+                        .write_key(&account.secret, &encoded)
                         .map_err(|error| self.key_read_error(account, error))?;
                 }
                 finish_init(account)?;
@@ -289,6 +330,24 @@ impl Store {
             .collect())
     }
 
+    #[cfg(any(target_os = "ios", target_os = "android", test))]
+    fn mobile_opt_in(&self, jid: &str) -> Result<bool> {
+        let account = self.account(jid)?;
+        let stored = read_optional(&account.stem.with_extension("omemo-opt-in"))?;
+        match stored.as_deref() {
+            Some(b"1") => Ok(true),
+            Some(b"0") => Ok(false),
+            None if !account.snapshot().try_exists()? && !account.pending_init().try_exists()? => Ok(false),
+            _ => bail!("Invalid mobile OMEMO opt-in state"),
+        }
+    }
+
+    #[cfg(any(target_os = "ios", target_os = "android", test))]
+    fn set_mobile_opt_in(&self, jid: &str, enabled: bool) -> Result<()> {
+        let account = self.account(jid)?;
+        atomic_write(&account.stem.with_extension("omemo-opt-in"), if enabled { b"1" } else { b"0" })
+    }
+
     fn erase_account(&self, jid: &str, confirmed: bool) -> Result<()> {
         if !confirmed {
             bail!("e2ee-store-erase-not-confirmed");
@@ -298,7 +357,7 @@ impl Store {
         self.storage_modes.forget(&account.jid);
         // Keep evidence of the initialized account if key removal fails. A
         // retry can finish an interrupted erase without needing to decrypt it.
-        if let Err(error) = self.secrets.delete(&account.secret) {
+        if let Err(error) = self.secrets.delete_key(&account.secret) {
             let known_fallback = self.no_provider.is_some() && account.fallback().try_exists()?;
             if !known_fallback || !self.no_provider.is_some_and(|absent| absent()) {
                 return Err(anyhow!(error));
@@ -312,8 +371,44 @@ impl Store {
             remove_optional(&temporary_path(&path))?;
             remove_optional(&path)?;
         }
+        #[cfg(any(target_os = "ios", target_os = "android", test))]
+        {
+            let opt_in = account.stem.with_extension("omemo-opt-in");
+            remove_optional(&temporary_path(&opt_in))?;
+            remove_optional(&opt_in)?;
+        }
         sync_dir(account.stem.parent().context("No sealed store directory")?)
     }
+}
+
+#[cfg(target_os = "ios")]
+fn exclude_from_ios_backup(root: &Path) -> Result<()> {
+    use core_foundation::{
+        base::TCFType,
+        boolean::CFBoolean,
+        string::CFStringRef,
+        url::{CFURLSetResourcePropertyForKey, CFURL},
+    };
+    // The Rust binding gates this constant on a macOS feature, but iOS exports it too.
+    unsafe extern "C" {
+        static kCFURLIsExcludedFromBackupKey: CFStringRef;
+    }
+    let url = CFURL::from_path(root, true).context("No URL for the iOS sealed store")?;
+    // A backup cannot carry the device-only Keychain key. Keep the profile, snapshots,
+    // and opt-in marker out of backups together, before writing any account data.
+    let excluded = unsafe {
+        CFURLSetResourcePropertyForKey(
+            url.as_concrete_TypeRef(),
+            kCFURLIsExcludedFromBackupKey,
+            CFBoolean::true_value().as_CFTypeRef(),
+            std::ptr::null_mut(),
+        )
+    };
+    anyhow::ensure!(
+        excluded != 0,
+        "Could not exclude the iOS sealed store from backups"
+    );
+    Ok(())
 }
 
 fn private_dir(path: &Path) -> Result<()> {
@@ -329,6 +424,8 @@ fn private_dir(path: &Path) -> Result<()> {
 
 fn scoped_profile(root: &Path) -> Result<(PathBuf, String)> {
     private_dir(root)?;
+    #[cfg(target_os = "ios")]
+    exclude_from_ios_backup(root)?;
     // A rename keeps the directory's file identity; a copy has a different
     // one even if it includes every byte of the original profile directory.
     let identity = profile_file_identity(root)?;
@@ -355,7 +452,13 @@ fn scoped_profile(root: &Path) -> Result<(PathBuf, String)> {
     Ok((root, identity))
 }
 
-#[cfg(unix)]
+#[cfg(target_os = "android")]
+fn profile_file_identity(_root: &Path) -> Result<String> {
+    // Android supplies a non-backed-up app directory and a wrapping key that cannot leave the install.
+    Ok("android-install".into())
+}
+
+#[cfg(all(unix, not(target_os = "android")))]
 fn profile_file_identity(root: &Path) -> Result<String> {
     let directory = File::open(root)?;
     let inode = unix_profile_inode(&directory)?;
@@ -370,7 +473,7 @@ fn profile_file_identity(root: &Path) -> Result<String> {
     Ok(inode)
 }
 
-#[cfg(unix)]
+#[cfg(all(unix, not(target_os = "android")))]
 fn unix_profile_inode(directory: &File) -> Result<String> {
     use std::{os::unix::fs::MetadataExt, time::UNIX_EPOCH};
     let metadata = directory.metadata()?;
@@ -554,6 +657,11 @@ fn profile_file_identity(root: &Path) -> Result<String> {
     ))
 }
 
+fn store_hex(bytes: &[u8]) -> String {
+    // Profile bindings used Sequoia's uppercase hex; keep existing snapshots and slots addressable.
+    bytes.iter().map(|byte| format!("{byte:02X}")).collect()
+}
+
 fn canonical_account(jid: &str) -> Result<String> {
     let (local, domain) = jid.split_once('@').context("Expected a bare account JID")?;
     if jid.len() > 3071 || jid.contains('/') || domain.contains('@') {
@@ -708,7 +816,7 @@ fn sync_dir(dir: &Path) -> Result<()> {
     Ok(())
 }
 
-#[cfg(not(test))]
+#[cfg(all(not(test), not(any(target_os = "ios", target_os = "android"))))]
 struct SystemSecrets;
 
 #[cfg(all(not(test), target_os = "macos"))]
@@ -736,12 +844,12 @@ impl SecretStore for SystemSecrets {
     }
 }
 
-#[cfg(all(not(test), not(target_os = "macos")))]
+#[cfg(all(not(test), not(any(target_os = "macos", target_os = "ios", target_os = "android"))))]
 fn entry(account: &str) -> Result<keyring::Entry, String> {
     keyring::Entry::new("com.processone.fluux", account).map_err(|error| error.to_string())
 }
 
-#[cfg(all(not(test), not(target_os = "macos")))]
+#[cfg(all(not(test), not(any(target_os = "macos", target_os = "ios", target_os = "android"))))]
 impl SecretStore for SystemSecrets {
     fn get(&self, account: &str) -> Result<Option<String>, String> {
         match entry(account)?.get_password() {

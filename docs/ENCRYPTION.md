@@ -2,13 +2,13 @@
 
 This guide explains how end-to-end encryption (E2EE) works in Fluux Messenger and walks you through enabling it, sharing your identity with contacts, backing up your key, and moving to a new device.
 
-For OpenPGP, turn it on in **Settings → Encryption → OpenPGP** and keep your backup code somewhere safe. For experimental desktop OMEMO, opt in from **Settings → Encryption → OMEMO**.
+For OpenPGP, turn it on in **Settings → Encryption → OpenPGP** and keep your backup code somewhere safe. For experimental OMEMO, opt in from **Settings → Encryption → OMEMO**.
 
 ## What end-to-end encryption means
 
 When E2EE is on, the messages you send and receive are scrambled on your device before they leave it, and only the people in the conversation can read them. Your XMPP server relays the ciphertext but cannot decrypt it. Neither can anyone who intercepts the traffic between servers, nor an administrator with access to server logs.
 
-Fluux supports experimental **OMEMO 2 and legacy OMEMO** for one-to-one chats on desktop. The OpenPGP instructions below describe the separate **OpenPGP for XMPP** method, standardised as [XEP-0373](https://xmpp.org/extensions/xep-0373.html) (often called *"OX"*), the modern redesign of OpenPGP encryption for XMPP. If you have come across [XEP-0027](https://xmpp.org/extensions/xep-0027.html) (the older "Current Jabber OpenPGP Usage"), that is a different, now-deprecated approach with known security weaknesses: no authenticated message envelope, signed-plaintext exposure, and no multi-device story. Fluux uses XEP-0373 rather than XEP-0027 for OpenPGP. XEP-0373 uses a proper content-encryption layer ([XEP-0420](https://xmpp.org/extensions/xep-0420.html)) that authenticates the full message context and hides metadata from the server. It is built on the same OpenPGP cryptography used by email tools like GnuPG, adapted correctly to fit instant messaging.
+Fluux supports experimental **OMEMO 2 and legacy OMEMO** for one-to-one chats on supported desktops, Android and iOS. The OpenPGP instructions below describe the separate **OpenPGP for XMPP** method, standardised as [XEP-0373](https://xmpp.org/extensions/xep-0373.html) (often called *"OX"*), the modern redesign of OpenPGP encryption for XMPP. If you have come across [XEP-0027](https://xmpp.org/extensions/xep-0027.html) (the older "Current Jabber OpenPGP Usage"), that is a different, now-deprecated approach with known security weaknesses: no authenticated message envelope, signed-plaintext exposure, and no multi-device story. Fluux uses XEP-0373 rather than XEP-0027 for OpenPGP. XEP-0373 uses a proper content-encryption layer ([XEP-0420](https://xmpp.org/extensions/xep-0420.html)) that authenticates the full message context and hides metadata from the server. It is built on the same OpenPGP cryptography used by email tools like GnuPG, adapted correctly to fit instant messaging.
 
 ## How OpenPGP works, in plain terms
 
@@ -206,17 +206,17 @@ Not currently. Encryption is enabled per account. If your contact's client suppo
 If you had published a backup, restore it: open Settings → Encryption → OpenPGP and enter the backup code. If you had not, generate a new key and your old encrypted messages will no longer be readable.
 
 **Will this work with OMEMO?**
-On supported desktops, Fluux can send and receive [OMEMO 2](https://xmpp.org/extensions/xep-0384.html) and legacy OMEMO in one-to-one chats. To try it, turn it on under **Settings → Encryption → OMEMO**. It is experimental and off by default. It does not enable OMEMO on web or mobile or in rooms. There, Fluux asks once per chat, until the app reloads, before sending an unencrypted message in a one-to-one chat that contains OMEMO messages it cannot read. Flatpak cannot enable it with Btrfs app storage because the sandbox hides the mount records needed to protect the original key.
+On supported desktops, Android and iPhone, Fluux can send and receive [OMEMO 2](https://xmpp.org/extensions/xep-0384.html) and legacy OMEMO in one-to-one chats. To try it, turn it on under **Settings → Encryption → OMEMO**. It is experimental and off by default. OMEMO is not available in a browser or in rooms. In a browser or on a phone with OMEMO off, Fluux asks once per one-to-one chat, until the app reloads, before sending an unencrypted message in a chat that contains OMEMO messages it cannot read. Flatpak cannot enable it with Btrfs app storage because the sandbox hides the mount records needed to protect the original key.
 
 On Linux, this screen shows **Key storage** for the selected account when OMEMO is on. **OS keyring** means Fluux confirmed the key is stored in the system keyring. **Local file** means Linux file permissions protect the key instead. **Unknown** means Fluux could not confirm the backing through ordinary storage use. The label updates if ordinary OMEMO use confirms the backing or can no longer confirm it. Opening Settings does not unlock or change storage.
 
 A device on both lists receives OMEMO 2; legacy-only devices receive the legacy envelope in the same stanza. Fluux uploads each encrypted file once. If a contact device needs legacy OMEMO, Fluux automatically sends the file first and its caption in a second encrypted message. Both messages reach the same devices, including OMEMO 2 devices. If the second send fails, retry the caption on its own. Your own legacy-only devices receive standalone files but skip copies of unsupported content. Fluux does not send unsupported protected content in cleartext. See [OMEMO interoperability](OMEMO_INTEROP.md) for what the checks cover.
 
-When you opt in to desktop OMEMO, An OMEMO 2 signed prekey is due for replacement 28 elapsed days after the server confirms it. Fluux replaces it while connected, or checks for an overdue replacement when you reconnect. The previous private key stays available for 28 days after the server confirms its replacement. This does not change your device fingerprint, verification decisions or established sessions. A delayed first message that still needs a retired key may be unreadable. Legacy OMEMO keys are not rotated.
+An OMEMO 2 signed prekey is due for replacement 28 elapsed days after the server confirms it. Fluux replaces it while connected, or checks for an overdue replacement when you reconnect. The previous private key stays available for 28 days after the server confirms its replacement. This does not change your device fingerprint, verification decisions or established sessions. A delayed first message that still needs a retired key may be unreadable. Legacy OMEMO keys are not rotated.
 
 If a contact device and one of your other devices share a legacy device ID, Fluux blocks the send. The legacy format cannot distinguish the two recipients.
 
-Reading OMEMO history does not use up message keys: a message read from the archive can be read again until Fluux has stored it, and a live copy of it stays readable. If the desktop only receives a device's messages through the archive, Fluux moves that session forward from time to time so it does not fall too far behind. If the same authenticated OMEMO message arrives again under a different message ID, Fluux keeps the original chat row while it is still in memory or the local cache. With OMEMO 2, this also stops a server from showing you an old message again as a new one.
+Reading OMEMO history does not use up message keys: a message read from the archive can be read again until Fluux has stored it, and a live copy of it stays readable. If Fluux only receives a device's messages through the archive, Fluux moves that session forward from time to time so it does not fall too far behind. If the same authenticated OMEMO message arrives again under a different message ID, Fluux keeps the original chat row while it is still in memory or the local cache. With OMEMO 2, this also stops a server from showing you an old message again as a new one.
 
 Fluux sends some OMEMO messages without content on its own: one to confirm a device's key exchange, and one after every 53 messages in a row from a device you have not answered, which renews the encryption keys. They go to your own devices and to a contact's devices that Fluux would encrypt to, never to a refused device or to someone you have not allowed to see when you are online, and only in response to a message received live. The contact's server and devices can tell from them that this device is online.
 
@@ -244,8 +244,8 @@ If Fluux shows **Device not included**, the sender did not encrypt the original 
 
 Fluux shows an OMEMO 2 name only when the device’s published bundle verifies the name’s signature. A signed name does not make the key trusted; compare the fingerprint when you verify a key.
 
-Enabling OMEMO publishes this desktop's ID and a bundle for each version, using the same identity. **Turn off OMEMO**
-withdraws only this desktop's ID and bundles from both versions, keeping its local keys and trust.
+Enabling OMEMO publishes this installation's device ID and a bundle for each version, using the same identity. **Turn off OMEMO**
+withdraws only this installation's device ID and bundles from both versions, keeping its local keys and trust.
 **Remove** on another own device edits the account's list and refuses the
 fingerprint Fluux showed, if available. **Trust** lifts that refusal without
 adding the device back to the list. Removing a lost device cannot wipe it or

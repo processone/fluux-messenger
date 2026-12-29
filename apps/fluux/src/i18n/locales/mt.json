@@ -826,7 +826,7 @@
             "omemoNotReady": "Ma ntbagħatx. Il-protezzjoni OMEMO għadha mhix lesta. Iċċekkja s-settings tal-kriptaġġ u erġa’ pprova.",
             "omemoPlaintext": {
                 "title": "Tibgħat mingħajr kriptaġġ?",
-                "message": "Din il-konversazzjoni fiha messaġġi kkriptati b’OMEMO, li Fluux ma jappoġġjax fuq dan l-apparat. Il-messaġġ tiegħek se jintbagħat mhux ikkriptat.",
+                "message": "Din il-konversazzjoni fiha messaġġi kkriptati b’OMEMO. Il-messaġġ tiegħek se jintbagħat mhux ikkriptat.",
                 "send": "Ibgħat mhux ikkriptat"
             },
             "omemoLegacyTextOnly": "Il-messaġġ ma ntbagħatx. Il-verżjoni l-qadima ta’ OMEMO ma tappoġġjax dan it-tip ta’ messaġġ.",
@@ -857,6 +857,8 @@
             "previewVerification": "Messaġġ kriptat · qed jistenna l-verifika",
             "encryptedDecrypting": "Messaġġ ċifrat, qed jiddeċifra...",
             "encryptedDisabled": "L-encryption huwa diżattivat. Attivah fis-settings",
+            "omemoWasOff": "OMEMO kien mitfi · Messaġġ kriptat",
+            "omemoWasOffTooltip": "OMEMO kien mitfi meta wasal dan il-messaġġ. Dan l-apparat ma jistax jaqrah.",
             "unsupportedMethodTooltip": "Ikkriptat bi {{method}}, metodu li dan l-apparat għadu ma jappoġġjax",
             "unsupportedMessage": "Messaġġ kriptat: {{method}} mhux appoġġjat",
             "unsupportedMessageGeneric": "Messaġġ kriptat: metodu mhux appoġġjat",

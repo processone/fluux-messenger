@@ -2,8 +2,8 @@ import { chatStore, getStorageScopeJid } from '@fluux/sdk'
 import type { Message } from '@fluux/sdk'
 import type { XMPPClient } from '@fluux/sdk/core'
 import { platform } from '@/platform'
+import { isOmemoNamespace } from './omemoAvailability'
 
-const OMEMO_NAMESPACES: ReadonlySet<string> = new Set(['eu.siacs.conversations.axolotl', 'urn:xmpp:omemo:2'])
 const RECENT_MESSAGES = 50
 
 /** Conversations the user agreed to write to unencrypted, until the app reloads. */
@@ -15,7 +15,7 @@ export function acceptOmemoPlaintext(account: string | null, peer: string): void
 }
 
 const isUnreadableOmemo = (message: Pick<Message, 'unsupportedEncryption'> | undefined): boolean =>
-  !!message?.unsupportedEncryption && OMEMO_NAMESPACES.has(message.unsupportedEncryption.namespace)
+  !!message?.unsupportedEncryption && isOmemoNamespace(message.unsupportedEncryption.namespace)
 
 /** The SDK's own decision for this contact: false when it would encrypt or refuse. */
 async function wouldSendPlaintext(manager: XMPPClient['e2ee'], peer: string): Promise<boolean> {

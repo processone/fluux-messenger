@@ -22,36 +22,64 @@ fn describe(e: Error) -> String {
     format!("Keychain error {}: {e}", e.code())
 }
 
+fn write_device_only(service: &str, account: &str, secret: &str) -> Result<(), String> {
+    let access = SecAccessControl::create_with_protection(
+        Some(ProtectionMode::AccessibleAfterFirstUnlockThisDeviceOnly),
+        0,
+    )
+    .map_err(describe)?;
+    let mut options = PasswordOptions::new_generic_password(service, account);
+    options.set_access_control(access);
+    set_generic_password_options(secret.as_bytes(), options).map_err(describe)
+}
+
+pub(crate) struct IosOmemoKeys;
+
+impl crate::e2ee_store::MasterKeys for IosOmemoKeys {
+    fn read_key(&self, account: &str) -> Result<Option<String>, String> {
+        read_password("net.processone.fluux.omemo", account)
+    }
+
+    fn write_key(&self, account: &str, key: &str) -> Result<(), String> {
+        write_device_only("net.processone.fluux.omemo", account, key)
+    }
+
+    fn delete_key(&self, account: &str) -> Result<(), String> {
+        delete_password("net.processone.fluux.omemo", account)
+    }
+}
+
+fn read_password(service: &str, account: &str) -> Result<Option<String>, String> {
+    match generic_password(PasswordOptions::new_generic_password(service, account)) {
+        Ok(bytes) => String::from_utf8(bytes)
+            .map(Some)
+            .map_err(|e| format!("Keychain item is not UTF-8: {e}")),
+        Err(e) if e.code() == errSecItemNotFound => Ok(None),
+        Err(e) => Err(describe(e)),
+    }
+}
+
+fn delete_password(service: &str, account: &str) -> Result<(), String> {
+    match delete_generic_password_options(PasswordOptions::new_generic_password(service, account)) {
+        Ok(()) => Ok(()),
+        Err(e) if e.code() == errSecItemNotFound => Ok(()),
+        Err(e) => Err(describe(e)),
+    }
+}
+
 impl SecretStore for IosKeychain {
     fn get(&self, account: &str) -> Result<Option<String>, String> {
-        match generic_password(PasswordOptions::new_generic_password(SERVICE, account)) {
-            Ok(bytes) => String::from_utf8(bytes)
-                .map(Some)
-                .map_err(|e| format!("Keychain item is not UTF-8: {e}")),
-            Err(e) if e.code() == errSecItemNotFound => Ok(None),
-            Err(e) => Err(describe(e)),
-        }
+        read_password(SERVICE, account)
     }
 
     /// Replaces any existing item, so every item carries this accessibility.
     fn set(&self, account: &str, secret: &str) -> Result<(), String> {
         self.delete(account)?;
-        let access = SecAccessControl::create_with_protection(
-            Some(ProtectionMode::AccessibleAfterFirstUnlockThisDeviceOnly),
-            0,
-        )
-        .map_err(describe)?;
-        let mut options = PasswordOptions::new_generic_password(SERVICE, account);
-        options.set_access_control(access);
-        set_generic_password_options(secret.as_bytes(), options).map_err(describe)
+        write_device_only(SERVICE, account, secret)
     }
 
     fn delete(&self, account: &str) -> Result<(), String> {
-        match delete_generic_password_options(PasswordOptions::new_generic_password(SERVICE, account)) {
-            Ok(()) => Ok(()),
-            Err(e) if e.code() == errSecItemNotFound => Ok(()),
-            Err(e) => Err(describe(e)),
-        }
+        delete_password(SERVICE, account)
     }
 
     fn lists_items(&self) -> bool {

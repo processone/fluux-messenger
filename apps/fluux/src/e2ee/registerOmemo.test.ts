@@ -5,7 +5,7 @@ import { NS_BUNDLES, type OmemoPlugin } from '@fluux/omemo-plugin'
 import { setPlatformForTesting } from '@/platform'
 import { renderHook, waitFor } from '@testing-library/react'
 import { useE2EEPluginRegistration } from '@/hooks/useE2EEPluginRegistration'
-import { useEncryptionSettingsStore } from '@/stores/encryptionSettingsStore'
+import { saveOmemoEnabled, useEncryptionSettingsStore } from '@/stores/encryptionSettingsStore'
 import { createMockPluginContext } from '../../../../packages/omemo-plugin/src/testing/MockPluginContext'
 import { DummyPlaintextPlugin } from '../../../../packages/fluux-sdk/src/core/e2ee/DummyPlaintextPlugin'
 import { configureAccountEncryption } from './registerPlugins'
@@ -25,9 +25,16 @@ function setup(host: Parameters<typeof setPlatformForTesting>[0], availability =
   const { ctx } = createMockPluginContext(owner)
   const manager = new E2EEManager({ storage: new InMemoryStorageBackend(), xmpp: ctx.xmpp, account: ctx.account })
   const records = new Map<string, string>()
-  native.invoke.mockImplementation(async (command: string, args: { account: string; namespace: string; key: string; valueB64: string; prefix: string }) => {
+  let mobileOptIn = false
+  native.invoke.mockImplementation(async (command: string, args: { account: string; namespace: string; key: string; valueB64: string; prefix: string; enabled: boolean }) => {
     if (command === 'e2ee_omemo_availability') return availability
     if (command === 'e2ee_store_account_key') return args.account
+    if (command === 'e2ee_omemo_opt_in') return mobileOptIn
+    if (command === 'e2ee_omemo_set_opt_in') {
+      if (args.account !== owner) throw new Error('Wrong sealed store scope')
+      mobileOptIn = args.enabled
+      return undefined
+    }
     if (args.account !== owner || args.namespace !== 'omemo') throw new Error('Wrong sealed store scope')
     switch (command) {
       case 'e2ee_store_get': return records.get(args.key) ?? null
@@ -96,7 +103,7 @@ describe('Desktop OMEMO opt-in (FLM-1201 part 3)', () => {
 
   it.each([
     [{ shell: 'web' as const, os: 'macos' as const }, 'available', null],
-    [{ shell: 'mobile' as const, os: 'ios' as const }, 'available', null],
+    [{ shell: 'mobile' as const, os: 'other' as const }, 'available', null],
     [{ shell: 'desktop' as const, os: 'linux' as const }, 'flatpak-btrfs', 'flatpak-btrfs'],
     [{ shell: 'desktop' as const, os: 'linux' as const }, 'flatpak-filesystem-unknown', 'flatpak-filesystem-unknown'],
   ])('does not open a sealed store or publish an unavailable device: %j %s', async (host, availability, error) => {
@@ -109,6 +116,60 @@ describe('Desktop OMEMO opt-in (FLM-1201 part 3)', () => {
       expect(useEncryptionSettingsStore.getState().omemoRegistrationError?.code ?? null).toBe(error)
     } finally { restore() }
   })
+})
+
+// FLM-1950: both phone apps persist opt-in before publishing an account device.
+it.each(['android', 'ios'] as const)('publishes and withdraws the opted-in device on %s', async (os) => {
+  const owner = `${os}@example.org`
+  const { client, manager, ctx, records, restore } = setup({ shell: 'mobile', os }, 'available', owner)
+  const peer = { kind: 'direct' as const, peer: 'alice@example.org' }
+  setStorageScopeJid(owner)
+  try {
+    await prepareAccountEncryption(owner)
+    configureAccountEncryption(manager)
+    await registerOmemo(client)
+    expect(await ctx.xmpp.queryPEP(owner, NS_BUNDLES)).toHaveLength(0)
+    await saveOmemoEnabled(owner, true, () => {})
+    await expect(manager.assertPlaintextPermitted(peer)).rejects.toMatchObject({ code: 'omemo-not-ready' })
+
+    await Promise.all([registerOmemo(client), registerOmemo(client)])
+    expect(await ctx.xmpp.queryPEP(owner, NS_BUNDLES)).toHaveLength(1)
+    expect(records.has('e2ee/omemo:2\0identity')).toBe(true)
+    expect(useEncryptionSettingsStore.getState().omemoRegistered).toBe(true)
+
+    await turnOffOmemo(client)
+    expect(await ctx.xmpp.queryPEP(owner, NS_BUNDLES)).toHaveLength(0)
+    expect(records.has('e2ee/omemo:2\0identity')).toBe(true)
+    await expect(manager.assertPlaintextPermitted(peer)).resolves.toBeUndefined()
+  } finally {
+    await manager.unregister(OMEMO_ID)
+    setStorageScopeJid(null)
+    restore()
+  }
+})
+
+// FLM-1950: a lost response to an opt-in write is not permission to send plaintext.
+it('re-reads the durable opt-in after an uncertain mobile write', async () => {
+  const owner = 'camille.phone@example.org'
+  const { manager, restore } = setup({ shell: 'mobile', os: 'android' }, 'available', owner)
+  const peer = { kind: 'direct' as const, peer: 'robin@example.org' }
+  const invoke = native.invoke.getMockImplementation()!
+  setStorageScopeJid(owner)
+  try {
+    await prepareAccountEncryption(owner)
+    configureAccountEncryption(manager)
+    native.invoke.mockImplementation(async (command, args) => {
+      const answer = await invoke(command, args)
+      if (command === 'e2ee_omemo_set_opt_in') throw new Error('IPC response lost')
+      return answer
+    })
+    await expect(saveOmemoEnabled(owner, true, () => {})).rejects.toThrow('IPC response lost')
+    expect(() => assertPlaintextWithoutE2EE(owner, peer.peer)).toThrow(expect.objectContaining({ code: 'omemo-not-ready' }))
+    await expect(manager.assertPlaintextPermitted(peer)).rejects.toMatchObject({ code: 'omemo-not-ready' })
+  } finally {
+    setStorageScopeJid(null)
+    restore()
+  }
 })
 
 it('checks an overdue signed prekey at ready reconnect with the same registered manager (FLM-2002)', async () => {

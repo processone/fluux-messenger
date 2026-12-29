@@ -1,11 +1,14 @@
 import { isSpamModerated } from './spamModeration'
 import { getMessagePreview, type BaseMessage, type DecryptFailureReason } from '@fluux/sdk'
+import { isOmemoNamespace, supportsOmemoEndpoint } from '@/e2ee/omemoAvailability'
+import { platform } from '@/platform'
 
 /** Minimal shape of the i18next `t` we rely on — avoids coupling to its generics. */
 type TranslateFn = (key: string, options?: Record<string, unknown>) => string
 
 type PreviewMessage = Parameters<typeof getMessagePreview>[0] &
-  Pick<BaseMessage, 'isRetracted' | 'isModerated' | 'moderationReason' | 'unsupportedEncryption' | 'encryptedPayload' | 'securityContext' | 'contentAvailability'>
+  Pick<BaseMessage, 'isRetracted' | 'isModerated' | 'moderationReason' | 'unsupportedEncryption' | 'encryptedPayload' | 'securityContext' | 'contentAvailability'> &
+  Partial<Pick<BaseMessage, 'type'>>
 
 export function isOmittedDevice(message: Pick<BaseMessage, 'contentAvailability'>): boolean {
   return message.contentAvailability?.state === 'failed' && message.contentAvailability.reason === 'not-addressed'
@@ -73,13 +76,27 @@ export function formatLocalizedPreview(message: PreviewMessage, t: TranslateFn, 
   }
 
   const unsupported = message.unsupportedEncryption
-  if (unsupported) {
-    return unsupported.name
-      ? t('chat.encryption.unsupportedMessage', { method: unsupported.name })
-      : t('chat.encryption.unsupportedMessageGeneric')
-  }
+  if (unsupported) return unsupportedEncryptionCopy(unsupported, message.type, t).label
   // Previews show the comment, not what it quotes (reply cards in a chat use wordMessagePreview directly).
   return wordMessagePreview(message, t, { dropQuotes: true })
+}
+
+export function unsupportedEncryptionCopy(
+  info: NonNullable<BaseMessage['unsupportedEncryption']>,
+  messageType: BaseMessage['type'] | undefined,
+  t: TranslateFn,
+) {
+  // Rooms cannot opt into OMEMO. In direct chats the notice describes the
+  // setting at receipt, which may differ from the current setting.
+  if (messageType === 'chat' && platform().shell === 'mobile' && supportsOmemoEndpoint() && isOmemoNamespace(info.namespace)) {
+    return { label: t('chat.encryption.omemoWasOff'), tooltip: t('chat.encryption.omemoWasOffTooltip') }
+  }
+  return {
+    label: info.name
+      ? t('chat.encryption.unsupportedMessage', { method: info.name })
+      : t('chat.encryption.unsupportedMessageGeneric'),
+    tooltip: t('chat.encryption.unsupportedMethodTooltip', { method: info.name }),
+  }
 }
 
 /** The SDK's preview parts as text in the reader's language, with no retraction or encryption policy. */

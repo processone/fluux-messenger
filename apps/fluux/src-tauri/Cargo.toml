@@ -45,6 +45,11 @@ tauri-plugin-os = "2"
 tauri-plugin-notification = "=2.8.1"
 serde_json = "1"
 semver = "1"
+anyhow = "1"
+base64 = "0.23"
+aes-gcm = "0.11"
+precis-profiles = "0.2"
+sha2 = "0.11"
 
 # Native proxy dependencies shared by desktop, iOS and Android.
 serde = { version = "1", features = ["derive"] }
@@ -91,13 +96,6 @@ sequoia-openpgp = { version = "2.0", default-features = false, features = [
     "allow-experimental-crypto",
     "allow-variable-time-crypto",
 ] }
-anyhow = "1"
-base64 = "0.23"
-# XEP-0454 media encryption for the native upload path (upload.rs). The
-# WebView cannot ship large bodies over IPC without a main-thread stall, so
-# file encryption + HTTP PUT both run in Rust; aes-gcm matches the
-# WebCrypto AES-256-GCM shape used by the web build (tag appended).
-aes-gcm = "0.11"
 # Preserve reqwest's non-TLS defaults, but use the provider installed at startup.
 reqwest = { version = "0.13", default-features = false, features = ["blocking", "charset", "http2", "stream", "system-proxy", "rustls-no-provider"] }
 # Open Graph extraction for link previews (link_preview.rs).
@@ -150,7 +148,6 @@ tracing-appender = "0.2"
 time = "0.3"
 regex = "1"
 dirs = "7"
-precis-profiles = "0.2"
 
 
 # Unicode NFKD normalization for the backup passphrase. BIP-39 wordlists
@@ -201,7 +198,6 @@ user-idle = "0.6"
 # the dependency graph through tauri-plugin-notification; declaring it here
 # makes the Windows backend's API dependency explicit.
 tauri-winrt-notification = "0.9"
-sha2 = "0.11"
 # Installed memory for the [Environment] log line (src/diagnostics.rs) and the
 # process and memory readings for [Resources], where an exported log's handle
 # is, the window messages and state for foreground tracking, and the one
