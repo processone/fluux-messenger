@@ -339,6 +339,8 @@
         "pleaseEnterRoomAddress": "Vennligst skriv inn en romadresse",
         "invalidRoomAddress": "Ugyldig romadresse (skal være rom@conference.server)",
         "joinRoomHint": "Skriv inn full romadresse for å bli med i et offentlig chatterom.",
+        "joinRoomHintWithService": "Skriv inn et romnavn, eller full romadresse for å bli med i et rom på en annen server.",
+        "roomLocalPlaceholder": "rom",
         "failedToJoinRoom": "Kunne ikke bli med i rommet",
         "passwordProtected": "Dette rommet er passordbeskyttet",
         "roomPassword": "Passord",

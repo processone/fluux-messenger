@@ -339,6 +339,8 @@
         "pleaseEnterRoomAddress": "Syötä huoneen osoite",
         "invalidRoomAddress": "Virheellinen huoneosoite (pitäisi olla huone@conference.palvelin)",
         "joinRoomHint": "Syötä huoneen koko osoite liittyäksesi julkiseen keskusteluhuoneeseen.",
+        "joinRoomHintWithService": "Syötä huoneen nimi tai koko osoite liittyäksesi toisen palvelimen huoneeseen.",
+        "roomLocalPlaceholder": "huone",
         "failedToJoinRoom": "Huoneeseen liittyminen epäonnistui",
         "passwordProtected": "Tämä huone on salasanasuojattu",
         "roomPassword": "Salasana",

@@ -339,6 +339,8 @@
         "pleaseEnterRoomAddress": "Indtast venligst en rumadresse",
         "invalidRoomAddress": "Ugyldig rumadresse (skal være rum@conference.server)",
         "joinRoomHint": "Indtast den fulde rumadresse for at deltage i et offentligt chatrum.",
+        "joinRoomHintWithService": "Indtast et rumnavn, eller den fulde rumadresse for at deltage i et rum på en anden server.",
+        "roomLocalPlaceholder": "rum",
         "failedToJoinRoom": "Kunne ikke deltage i rum",
         "passwordProtected": "Dette rum er beskyttet med adgangskode",
         "roomPassword": "Adgangskode",

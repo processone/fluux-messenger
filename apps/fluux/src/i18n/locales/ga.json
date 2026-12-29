@@ -339,6 +339,8 @@
         "pleaseEnterRoomAddress": "Cuir isteach seoladh an tseomra le do thoil",
         "invalidRoomAddress": "Seoladh seomra neamhbhailí (ba cheart seomra@conference.freastalaí)",
         "joinRoomHint": "Cuir isteach seoladh iomlán an tseomra le dul isteach i seomra comhrá poiblí.",
+        "joinRoomHintWithService": "Cuir isteach ainm seomra, nó seoladh iomlán an tseomra le dul isteach i seomra ar fhreastalaí eile.",
+        "roomLocalPlaceholder": "seomra",
         "failedToJoinRoom": "Theip ar dhul isteach sa seomra",
         "passwordProtected": "Tá an seomra seo cosanta le pasfhocal",
         "roomPassword": "Pasfhocal",

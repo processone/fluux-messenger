@@ -339,6 +339,8 @@
         "pleaseEnterRoomAddress": "Vinsamlegast sláðu inn heimilisfang herbergis",
         "invalidRoomAddress": "Ógilt heimilisfang herbergis (ætti að vera herbergi@conference.þjónn)",
         "joinRoomHint": "Sláðu inn fullt heimilisfang herbergis til að ganga í opinbert spjallherbergi.",
+        "joinRoomHintWithService": "Sláðu inn heiti herbergis, eða fullt heimilisfang herbergis til að ganga í herbergi á öðrum netþjóni.",
+        "roomLocalPlaceholder": "herbergi",
         "failedToJoinRoom": "Ekki tókst að ganga í herbergi",
         "passwordProtected": "Þetta herbergi er lykilorðsvarið",
         "roomPassword": "Lykilorð",

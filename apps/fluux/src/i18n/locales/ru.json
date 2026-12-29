@@ -339,6 +339,8 @@
         "pleaseEnterRoomAddress": "Пожалуйста, введите адрес конференции",
         "invalidRoomAddress": "Неверный адрес комнаты (должен быть типа room@conference.domain.tld)",
         "joinRoomHint": "Введите полный адрес конференции, чтобы войти в нее.",
+        "joinRoomHintWithService": "Введите название конференции или полный адрес, чтобы войти в конференцию на другом сервере.",
+        "roomLocalPlaceholder": "room",
         "failedToJoinRoom": "Не удалось войти в конференцию",
         "passwordProtected": "Эта конференция защищена паролем",
         "roomPassword": "Пароль",

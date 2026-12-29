@@ -342,6 +342,8 @@
         "pleaseEnterRoomAddress": "يرجى إدخال عنوان الغرفة",
         "invalidRoomAddress": "عنوان الغرفة غير صالح (يجب أن يكون room@conference.server)",
         "joinRoomHint": "أدخل عنوان الغرفة الكامل للانضمام إلى غرفة دردشة عامة.",
+        "joinRoomHintWithService": "أدخل اسم الغرفة، أو عنوان الغرفة الكامل للانضمام إلى غرفة على خادم آخر.",
+        "roomLocalPlaceholder": "room",
         "failedToJoinRoom": "فشل الانضمام إلى الغرفة",
         "passwordProtected": "هذه الغرفة محمية بكلمة مرور",
         "roomPassword": "كلمة المرور",

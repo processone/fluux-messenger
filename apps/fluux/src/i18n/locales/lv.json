@@ -340,6 +340,8 @@
         "pleaseEnterRoomAddress": "Lūdzu, ievadiet istabas adresi",
         "invalidRoomAddress": "Nederīga istabas adrese (jābūt istaba@conference.serveris)",
         "joinRoomHint": "Ievadiet pilnu istabas adresi, lai pievienotos publiskai tērzēšanas istabai.",
+        "joinRoomHintWithService": "Ievadiet istabas nosaukumu vai pilnu istabas adresi, lai pievienotos istabai citā serverī.",
+        "roomLocalPlaceholder": "istaba",
         "failedToJoinRoom": "Neizdevās pievienoties istabai",
         "passwordProtected": "Šī istaba ir aizsargāta ar paroli",
         "roomPassword": "Parole",

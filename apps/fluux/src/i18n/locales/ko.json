@@ -339,6 +339,8 @@
         "pleaseEnterRoomAddress": "대화방 주소를 입력하세요",
         "invalidRoomAddress": "잘못된 대화방 주소 (room@conference.server 형식이어야 함)",
         "joinRoomHint": "공개 채팅방에 참여하려면 전체 주소를 입력하세요.",
+        "joinRoomHintWithService": "방 이름을 입력하거나, 다른 서버의 방에 참여하려면 전체 주소를 입력하세요.",
+        "roomLocalPlaceholder": "room",
         "failedToJoinRoom": "대화방 참여 실패",
         "passwordProtected": "이 대화방은 비밀번호로 보호됩니다",
         "roomPassword": "비밀번호",

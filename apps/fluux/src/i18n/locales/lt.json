@@ -339,6 +339,8 @@
         "pleaseEnterRoomAddress": "Prašome įvesti kambario adresą",
         "invalidRoomAddress": "Neteisingas kambario adresas (turėtų būti kambarys@conference.serveris)",
         "joinRoomHint": "Įveskite pilną kambario adresą prisijungti prie viešo pokalbių kambario.",
+        "joinRoomHintWithService": "Įveskite kambario pavadinimą arba pilną kambario adresą, kad prisijungtumėte prie kambario kitame serveryje.",
+        "roomLocalPlaceholder": "kambarys",
         "failedToJoinRoom": "Nepavyko prisijungti prie kambario",
         "passwordProtected": "Šis kambarys yra apsaugotas slaptažodžiu",
         "roomPassword": "Slaptažodis",

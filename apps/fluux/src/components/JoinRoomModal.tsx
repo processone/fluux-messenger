@@ -2,12 +2,13 @@ import { useState, useRef, useEffect } from 'react'
 import { TextInput } from './ui/TextInput'
 import { useTranslation } from 'react-i18next'
 import { useConnection, useRoomActions, RoomJoinError, resolveDefaultMucNick } from '@fluux/sdk'
-import { useChatStore } from '@fluux/sdk/react'
+import { useAdminStore, useChatStore } from '@fluux/sdk/react'
 import { useModalInput } from '@/hooks'
 import { useRoomJoinWarning } from '@/hooks/useRoomJoinWarning'
 import { ModalShell } from './ModalShell'
 import { DialogFormActions } from './DialogFormActions'
 import { getRoomJoinErrorMessage } from '@/utils/roomJoinError'
+import { defaultServiceCompletion, resolveRoomAddress } from '@/utils/roomAddress'
 
 interface JoinRoomModalProps {
   onClose: () => void
@@ -19,6 +20,7 @@ export function JoinRoomModal({ onClose }: JoinRoomModalProps) {
   const { joinRoom, joinResult, setActiveRoom } = useRoomActions()
   const { confirmJoin, warningDialog } = useRoomJoinWarning()
   const setActiveConversation = useChatStore((s) => s.setActiveConversation)
+  const mucServiceJid = useAdminStore((s) => s.mucServiceJid)
   const [roomJid, setRoomJid] = useState('')
   const [nickname, setNickname] = useState('')
   const [password, setPassword] = useState('')
@@ -66,16 +68,15 @@ export function JoinRoomModal({ onClose }: JoinRoomModalProps) {
     e.preventDefault()
     setError(null)
 
-    const trimmedRoomJid = roomJid.trim()
     const trimmedNickname = nickname.trim()
 
-    if (!trimmedRoomJid) {
+    if (!roomJid.trim()) {
       setError(t('rooms.pleaseEnterRoomAddress'))
       return
     }
 
-    // Basic room JID validation
-    if (!trimmedRoomJid.includes('@')) {
+    const targetRoomJid = resolveRoomAddress(roomJid, mucServiceJid)
+    if (!targetRoomJid) {
       setError(t('rooms.invalidRoomAddress'))
       return
     }
@@ -90,11 +91,11 @@ export function JoinRoomModal({ onClose }: JoinRoomModalProps) {
     setJoining(true)
     try {
       // Issue #37: warn before joining a room that would expose the user's real JID.
-      if (!(await confirmJoin(trimmedRoomJid))) return
-      await joinRoom(trimmedRoomJid, trimmedNickname, password.length > 0 ? { password } : undefined)
-      await joinResult(trimmedRoomJid)
+      if (!(await confirmJoin(targetRoomJid))) return
+      await joinRoom(targetRoomJid, trimmedNickname, password.length > 0 ? { password } : undefined)
+      await joinResult(targetRoomJid)
       void setActiveConversation(null)
-      void setActiveRoom(trimmedRoomJid)
+      void setActiveRoom(targetRoomJid)
       onClose()
     } catch (err) {
       showJoinError(err)
@@ -102,6 +103,8 @@ export function JoinRoomModal({ onClose }: JoinRoomModalProps) {
       setJoining(false)
     }
   }
+
+  const serviceCompletion = defaultServiceCompletion(roomJid, mucServiceJid)
 
   return (
     <>
@@ -111,18 +114,35 @@ export function JoinRoomModal({ onClose }: JoinRoomModalProps) {
           <label htmlFor="room-jid" className="block text-xs font-semibold text-fluux-muted uppercase mb-2">
             {t('rooms.roomAddress')}
           </label>
-          <TextInput
-            ref={inputRef}
-            id="room-jid"
-            type="text"
-            value={roomJid}
-            onChange={(e) => setRoomJid(e.target.value)}
-            placeholder={t('rooms.roomAddressPlaceholder')}
-            disabled={joining}
-            className="w-full px-3 py-2 bg-fluux-bg text-fluux-text rounded
-                       border border-transparent
-                       placeholder:text-fluux-muted disabled:opacity-50"
-          />
+          {/* A room address reads left to right in every locale, so the typed
+              name and the service completing it stay in that order. */}
+          <div
+            dir="ltr"
+            className="text-field-group flex items-center w-full bg-fluux-bg text-fluux-text rounded
+                       border border-transparent"
+          >
+            <TextInput
+              ref={inputRef}
+              id="room-jid"
+              type="text"
+              value={roomJid}
+              onChange={(e) => setRoomJid(e.target.value)}
+              placeholder={mucServiceJid ? t('rooms.roomLocalPlaceholder') : t('rooms.roomAddressPlaceholder')}
+              aria-describedby={serviceCompletion ? 'room-jid-service' : undefined}
+              disabled={joining}
+              className="no-focus-ring flex-1 min-w-24 px-3 py-2 bg-transparent
+                         placeholder:text-fluux-muted disabled:opacity-50"
+            />
+            {serviceCompletion && (
+              <span
+                id="room-jid-service"
+                title={serviceCompletion}
+                className={`min-w-0 truncate pe-3 text-fluux-muted select-none${joining ? ' opacity-50' : ''}`}
+              >
+                {serviceCompletion}
+              </span>
+            )}
+          </div>
         </div>
 
         <div>
@@ -178,7 +198,7 @@ export function JoinRoomModal({ onClose }: JoinRoomModalProps) {
           <p className="text-sm text-fluux-error">{error}</p>
         )}
         <p className="text-xs text-fluux-muted">
-          {t('rooms.joinRoomHint')}
+          {mucServiceJid ? t('rooms.joinRoomHintWithService') : t('rooms.joinRoomHint')}
         </p>
 
         <DialogFormActions

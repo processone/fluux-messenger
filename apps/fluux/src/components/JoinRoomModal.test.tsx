@@ -47,6 +47,7 @@ const { mockJoinRoom, mockJoinResult, mockSetActiveRoom, mockSetActiveConversati
 
 let mockUserJid = 'testuser@example.com'
 let mockOwnNickname: string | null = null
+let mockMucServiceJid: string | null = null
 
 vi.mock('@fluux/sdk', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@fluux/sdk')>()),
@@ -70,6 +71,10 @@ vi.mock('@fluux/sdk/react', () => ({
     const state = { setActiveConversation: mockSetActiveConversation }
     return selector ? selector(state) : state
   }),
+  useAdminStore: vi.fn((selector: (s: Record<string, unknown>) => unknown) => {
+    const state = { mucServiceJid: mockMucServiceJid }
+    return selector ? selector(state) : state
+  }),
 }))
 
 // Mock the useModalInput hook
@@ -91,6 +96,7 @@ describe('JoinRoomModal', () => {
     vi.clearAllMocks()
     mockUserJid = 'testuser@example.com'
     mockOwnNickname = null
+    mockMucServiceJid = null
     mockJoinRoom.mockResolvedValue(undefined)
     mockJoinResult.mockResolvedValue(undefined)
   })
@@ -234,6 +240,94 @@ describe('JoinRoomModal', () => {
       await waitFor(() => {
         expect(mockJoinRoom).toHaveBeenCalledWith('room@conference.example.com', 'MyNick', undefined)
       })
+    })
+  })
+
+  describe('default MUC service', () => {
+    const SERVICE = 'conference.example.com'
+    const completion = () => document.getElementById('room-jid-service')
+
+    beforeEach(() => {
+      mockMucServiceJid = SERVICE
+    })
+
+    it.each([
+      ['lobby', `lobby@${SERVICE}`],
+      ['lobby@', `lobby@${SERVICE}`],
+    ])('joins %j on the account\'s MUC service', async (typed, joined) => {
+      render(<JoinRoomModal onClose={mockOnClose} />)
+
+      fireEvent.change(screen.getByLabelText('rooms.roomAddress'), { target: { value: typed } })
+      fireEvent.click(screen.getByRole('button', { name: 'rooms.joinRoom' }))
+
+      await waitFor(() => {
+        expect(mockJoinRoom).toHaveBeenCalledWith(joined, 'testuser', undefined)
+      })
+      expect(mockJoinResult).toHaveBeenCalledWith(joined)
+      expect(mockSetActiveRoom).toHaveBeenCalledWith(joined)
+      expect(screen.queryByText('rooms.invalidRoomAddress')).not.toBeInTheDocument()
+    })
+
+    it('joins a full address on another service exactly as typed', async () => {
+      render(<JoinRoomModal onClose={mockOnClose} />)
+
+      fireEvent.change(screen.getByLabelText('rooms.roomAddress'), { target: { value: 'lobby@muc.other.org' } })
+      fireEvent.click(screen.getByRole('button', { name: 'rooms.joinRoom' }))
+
+      await waitFor(() => {
+        expect(mockJoinRoom).toHaveBeenCalledWith('lobby@muc.other.org', 'testuser', undefined)
+      })
+    })
+
+    it('shows the service a bare room name will join, inside the address field', () => {
+      render(<JoinRoomModal onClose={mockOnClose} />)
+      const input = screen.getByLabelText('rooms.roomAddress')
+
+      expect(input).toHaveAttribute('placeholder', 'rooms.roomLocalPlaceholder')
+      expect(completion()).toHaveTextContent(`@${SERVICE}`)
+      expect(screen.getByText('rooms.joinRoomHintWithService')).toBeInTheDocument()
+
+      fireEvent.change(input, { target: { value: 'lobby' } })
+      expect(completion()).toHaveTextContent(`@${SERVICE}`)
+      expect(input).toHaveAccessibleDescription(`@${SERVICE}`)
+
+      fireEvent.change(input, { target: { value: 'lobby@' } })
+      expect(completion()).toHaveTextContent(SERVICE)
+      expect(completion()).not.toHaveTextContent('@')
+
+      fireEvent.change(input, { target: { value: 'lobby@muc.other.org' } })
+      expect(completion()).toBeNull()
+      expect(input).not.toHaveAccessibleDescription()
+    })
+
+    it('refuses an address with no room name', async () => {
+      render(<JoinRoomModal onClose={mockOnClose} />)
+
+      fireEvent.change(screen.getByLabelText('rooms.roomAddress'), { target: { value: `@${SERVICE}` } })
+      fireEvent.click(screen.getByRole('button', { name: 'rooms.joinRoom' }))
+
+      await waitFor(() => {
+        expect(screen.getByText('rooms.invalidRoomAddress')).toBeInTheDocument()
+      })
+      expect(mockJoinRoom).not.toHaveBeenCalled()
+    })
+  })
+
+  describe('without a discovered MUC service', () => {
+    it('asks for a full address and shows no service', async () => {
+      render(<JoinRoomModal onClose={mockOnClose} />)
+      const input = screen.getByLabelText('rooms.roomAddress')
+
+      expect(input).toHaveAttribute('placeholder', 'rooms.roomAddressPlaceholder')
+      expect(screen.getByText('rooms.joinRoomHint')).toBeInTheDocument()
+      fireEvent.change(input, { target: { value: 'lobby' } })
+      expect(document.getElementById('room-jid-service')).toBeNull()
+
+      fireEvent.click(screen.getByRole('button', { name: 'rooms.joinRoom' }))
+      await waitFor(() => {
+        expect(screen.getByText('rooms.invalidRoomAddress')).toBeInTheDocument()
+      })
+      expect(mockJoinRoom).not.toHaveBeenCalled()
     })
   })
 

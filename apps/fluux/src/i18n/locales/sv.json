@@ -339,6 +339,8 @@
         "pleaseEnterRoomAddress": "Ange en rumsadress",
         "invalidRoomAddress": "Ogiltig rumsadress (ska vara rum@conference.server)",
         "joinRoomHint": "Ange hela rumsadressen för att gå med i ett offentligt chattrum.",
+        "joinRoomHintWithService": "Ange ett rumsnamn, eller hela rumsadressen för att gå med i ett rum på en annan server.",
+        "roomLocalPlaceholder": "rum",
         "failedToJoinRoom": "Kunde inte gå med i rummet",
         "passwordProtected": "Det här rummet är lösenordsskyddat",
         "roomPassword": "Lösenord",

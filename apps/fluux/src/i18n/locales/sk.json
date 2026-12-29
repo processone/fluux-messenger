@@ -340,6 +340,8 @@
         "pleaseEnterRoomAddress": "Prosím zadajte adresu miestnosti",
         "invalidRoomAddress": "Neplatná adresa miestnosti (mala by byť miestnosť@conference.server)",
         "joinRoomHint": "Zadajte úplnú adresu miestnosti pre pripojenie k verejnej chatovacej miestnosti.",
+        "joinRoomHintWithService": "Zadajte názov miestnosti alebo úplnú adresu pre pripojenie k miestnosti na inom serveri.",
+        "roomLocalPlaceholder": "miestnosť",
         "failedToJoinRoom": "Nepodarilo sa pripojiť k miestnosti",
         "passwordProtected": "Táto miestnosť je chránená heslom",
         "roomPassword": "Heslo",

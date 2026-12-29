@@ -339,6 +339,8 @@
         "pleaseEnterRoomAddress": "Molimo unesite adresu sobe",
         "invalidRoomAddress": "Nevažeća adresa sobe (trebala bi biti soba@conference.poslužitelj)",
         "joinRoomHint": "Unesite punu adresu sobe za pridruživanje javnoj sobi za razgovor.",
+        "joinRoomHintWithService": "Unesite naziv sobe ili punu adresu sobe za pridruživanje sobi na drugom poslužitelju.",
+        "roomLocalPlaceholder": "soba",
         "failedToJoinRoom": "Pridruživanje sobi nije uspjelo",
         "passwordProtected": "Ova soba je zaštićena lozinkom",
         "roomPassword": "Lozinka",

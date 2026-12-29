@@ -339,6 +339,8 @@
         "pleaseEnterRoomAddress": "Voer een groepsadres in",
         "invalidRoomAddress": "Ongeldig groepsadres (moet groep@conference.server zijn)",
         "joinRoomHint": "Voer het volledige groepsadres in om een publieke chatgroep te joinen.",
+        "joinRoomHintWithService": "Voer een groepsnaam in, of het volledige groepsadres om een groep op een andere server te joinen.",
+        "roomLocalPlaceholder": "groep",
         "failedToJoinRoom": "Groep joinen mislukt",
         "passwordProtected": "Deze ruimte is beveiligd met een wachtwoord",
         "roomPassword": "Wachtwoord",

@@ -340,6 +340,8 @@
         "pleaseEnterRoomAddress": "Veuillez entrer une adresse de salon",
         "invalidRoomAddress": "Adresse de salon invalide (doit être salon@conference.serveur)",
         "joinRoomHint": "Entrez l'adresse complète du salon pour rejoindre une discussion publique.",
+        "joinRoomHintWithService": "Entrez un nom de salon, ou l'adresse complète d'un salon hébergé sur un autre serveur.",
+        "roomLocalPlaceholder": "salon",
         "failedToJoinRoom": "Échec de la connexion au salon",
         "passwordProtected": "Ce salon est protégé par un mot de passe",
         "roomPassword": "Mot de passe",

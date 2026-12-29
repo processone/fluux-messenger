@@ -340,6 +340,8 @@
         "pleaseEnterRoomAddress": "נא להזין כתובת חדר",
         "invalidRoomAddress": "כתובת חדר לא תקינה (צריך להיות room@conference.server)",
         "joinRoomHint": "הזן את כתובת החדר המלאה להצטרפות לחדר צ'אט ציבורי.",
+        "joinRoomHintWithService": "הזן שם חדר, או את כתובת החדר המלאה כדי להצטרף לחדר בשרת אחר.",
+        "roomLocalPlaceholder": "room",
         "failedToJoinRoom": "ההצטרפות לחדר נכשלה",
         "passwordProtected": "חדר זה מוגן בסיסמה",
         "roomPassword": "סיסמה",
