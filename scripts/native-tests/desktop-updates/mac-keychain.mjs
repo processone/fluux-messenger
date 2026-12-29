@@ -8,7 +8,7 @@ const quote=value=>{
   return `"${value.replaceAll('\\','\\\\').replaceAll('"','\\"')}"`
 }
 
-export function createHostedMacKeychain(directory,execute) {
+export function createHostedMacKeychain(directory,execute,recordRollback=()=>{}) {
   if (!execute) {
     if (process.platform !== 'darwin' || process.env.GITHUB_ACTIONS !== 'true' || process.env.RUNNER_ENVIRONMENT !== 'github-hosted') throw new Error('Keychain setup requires an approved disposable hosted Mac')
     execute=(line)=>{
@@ -24,15 +24,20 @@ export function createHostedMacKeychain(directory,execute) {
   const password=randomUUID()
   let created=false
   let closed=false
-  const close=()=>{
+  const close=(record=()=>{})=>{
     if (closed) return
     const errors=[]
-    for (const command of [`default-keychain -d user -s ${quote(defaults[0])}`,`list-keychains -d user -s ${originalList.map(quote).join(' ')}`]) {
-      try { execute(command) } catch { errors.push('Could not restore hosted keychain settings') }
+    for (const [label,command] of [['keychain-restore-default',`default-keychain -d user -s ${quote(defaults[0])}`],['keychain-restore-search-list',`list-keychains -d user -s ${originalList.map(quote).join(' ')}`]]) {
+      try { record(label);execute(command) } catch { errors.push('Could not restore hosted keychain settings') }
     }
     if (errors.length) throw new Error(errors.join('; '))
-    if (JSON.stringify(paths(execute('list-keychains -d user')))!==JSON.stringify(originalList) || JSON.stringify(paths(execute('default-keychain -d user')))!==JSON.stringify(defaults)) throw new Error('Hosted keychain restoration was not applied')
-    if (created) execute(`delete-keychain ${quote(keychain)}`)
+    record('keychain-check-search-list')
+    const restoredList=paths(execute('list-keychains -d user'))
+    if (JSON.stringify(restoredList)!==JSON.stringify(originalList)) throw new Error('Hosted keychain restoration was not applied')
+    record('keychain-check-default')
+    const restoredDefault=paths(execute('default-keychain -d user'))
+    if (JSON.stringify(restoredDefault)!==JSON.stringify(defaults)) throw new Error('Hosted keychain restoration was not applied')
+    if (created) { record('keychain-delete');execute(`delete-keychain ${quote(keychain)}`) }
     closed=true
   }
   try {
@@ -48,7 +53,7 @@ export function createHostedMacKeychain(directory,execute) {
     if (effectiveList.length!==1 || effectiveList[0]!==keychain || effectiveDefault.length!==1 || effectiveDefault[0]!==keychain) throw new Error('Native keychain isolation was not applied')
     return {path:keychain,close}
   } catch (error) {
-    try { close() } catch (cleanup) { throw setupRollbackFailure(error,[cleanup]) }
+    try { close(recordRollback) } catch (cleanup) { throw setupRollbackFailure(error,[cleanup]) }
     throw error
   }
 }

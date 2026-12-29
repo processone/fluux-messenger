@@ -5,7 +5,7 @@ import {join} from 'node:path'
 import {randomUUID} from 'node:crypto'
 import {setupRollbackFailure} from './native-result.mjs'
 
-export async function installHostedFeedMapping() {
+export async function installHostedFeedMapping(recordRollback=()=>{}) {
   if(process.env.GITHUB_ACTIONS!=='true'||process.env.RUNNER_ENVIRONMENT!=='github-hosted'||!['darwin','win32'].includes(process.platform))throw new Error('Fixed-feed interception requires a disposable hosted runner')
   for(const name of ['HTTP_PROXY','HTTPS_PROXY','ALL_PROXY','http_proxy','https_proxy','all_proxy'])if(process.env[name])throw new Error('A proxy prevents isolated fixed-feed qualification')
   const names=['github.com','raw.githubusercontent.com']
@@ -17,20 +17,23 @@ export async function installHostedFeedMapping() {
   }
   const owner=randomUUID(),newline=process.platform==='win32'?'\r\n':'\n'
   const changed=Buffer.concat([original,Buffer.from(`${newline}# Disposable Fluux updater proof ${owner}${newline}127.0.0.1 ${names.join(' ')}${newline}`)])
-  const flush=()=>process.platform==='darwin'
+  const flush=(record=()=>{})=>{
+    record('flush-host-cache')
+    return process.platform==='darwin'
     ?execFileSync('/usr/bin/dscacheutil',['-flushcache'],{stdio:'pipe'})
     :execFileSync('ipconfig.exe',['/flushdns'],{stdio:'pipe'})
-  const write=bytes=>{
-    if(process.platform==='darwin')execFileSync('sudo',['-n','tee',file],{input:bytes,stdio:['pipe','ignore','pipe']})
+  }
+  const write=(bytes,record=()=>{})=>{
+    if(process.platform==='darwin'){record('restore-host-mapping');execFileSync('sudo',['-n','tee',file],{input:bytes,stdio:['pipe','ignore','pipe']})}
     else writeFileSync(file,bytes)
     if(!readFileSync(file).equals(bytes))throw new Error('Host mapping write did not apply exactly')
-    flush()
+    flush(record)
   }
   let closed=false
-  const close=()=>{
+  const close=(record=()=>{})=>{
     if(closed)return
     if(!readFileSync(file).equals(changed))throw new Error('Host mappings changed outside this fixture; refuse to overwrite them')
-    write(original)
+    write(original,record)
     closed=true
   }
   try {
@@ -44,7 +47,7 @@ export async function installHostedFeedMapping() {
     const errors=[]
     try {
       const current=readFileSync(file)
-      if(current.equals(changed))close()
+      if(current.equals(changed))close(recordRollback)
       else if(!current.equals(original))throw new Error('Host mapping changed unexpectedly')
     } catch(cleanup) {errors.push(cleanup)}
     throw setupRollbackFailure(error,errors)

@@ -18,41 +18,45 @@ export async function hostedInstallation(root,record) {
     if(!metadata.isDirectory()||metadata.isSymbolicLink()||await readFile(marker,'utf8')!==owner)throw new Error('Installation ownership changed')
   }
   const run=(program,args)=>hostedCommand(program,args,{log:join(root,`installation-${++sequence}-private.log`)})
-  const windows=async mode=>{
+  const windows=async (mode,recordCleanup=()=>{})=>{
     const config=join(root,'stop-config.json')
     await writeFile(config,JSON.stringify({application}),{mode:0o600})
+    recordCleanup(mode==='-CleanupOnly'?'windows-stop-fixture':'windows-verify-fixture-stopped')
     await run('powershell.exe',['-NoProfile','-NonInteractive','-File',resolve('scripts/native-tests/desktop-updates/windows-ui.ps1'),'-Configuration',config,mode])
   }
-  const macPids=async()=>{
+  const macPids=async(recordCleanup=()=>{})=>{
     let metadata
     try{metadata=await lstat(application)}catch(error){if(error.code!=='ENOENT')throw error}
     if(metadata) {
       if(!metadata.isDirectory()||metadata.isSymbolicLink())throw new Error('Installed bundle ownership changed')
+      recordCleanup('fixture-read-executable')
       const binary=execFileSync('/usr/bin/plutil',['-extract','CFBundleExecutable','raw','-o','-',join(application,'Contents','Info.plist')],{encoding:'utf8'}).trim()
       if(!/^[A-Za-z0-9 _.-]+$/.test(binary)||binary==='.'||binary==='..')throw new Error('Invalid installed executable')
       macExecutable=join(application,'Contents','MacOS',binary)
     }
     if(!macExecutable)return []
+    recordCleanup('fixture-list-processes')
     return execFileSync('/bin/ps',['-axo','pid=,comm='],{encoding:'utf8'}).split('\n').flatMap(row=>{
       const match=/^\s*(\d+)\s+(.+)$/.exec(row)
       return match?.[2]===macExecutable?[Number(match[1])]:[]
     })
   }
-  const isStopped=async()=>{
+  const isStopped=async(recordCleanup=()=>{})=>{
     await verify()
-    if(process.platform==='win32'){await windows('-VerifyStopped');return true}
-    return (await macPids()).length===0
+    if(process.platform==='win32'){await windows('-VerifyStopped',recordCleanup);return true}
+    return (await macPids(recordCleanup)).length===0
   }
-  const stop=async()=>{
+  const stop=async(recordCleanup=()=>{})=>{
     await verify()
-    if(process.platform==='win32')await windows('-CleanupOnly')
-    else for(const pid of await macPids()) {
+    if(process.platform==='win32')await windows('-CleanupOnly',recordCleanup)
+    else for(const pid of await macPids(recordCleanup)) {
+      recordCleanup('fixture-check-process')
       const current=execFileSync('/bin/ps',['-p',String(pid),'-o','comm='],{encoding:'utf8'}).trim()
       if(current!==macExecutable)throw new Error('Owned app process identity changed')
       process.kill(pid,'SIGKILL')
     }
     const deadline=performance.now()+10_000
-    while(!await isStopped()) {
+    while(!await isStopped(recordCleanup)) {
       if(performance.now()>=deadline)throw new Error('Owned app did not stop')
       await delay(100)
     }
@@ -81,6 +85,6 @@ export async function hostedInstallation(root,record) {
       const metadata=await lstat(application)
       if(metadata.isSymbolicLink()||(process.platform==='win32'?!metadata.isFile():!metadata.isDirectory()))throw new Error('The exact installed application is missing')
     },
-    async close(){await stop();await verify();await rm(directory,{recursive:true});await rm(marker)},
+    async close(recordCleanup=()=>{}){await stop(recordCleanup);await verify();await rm(directory,{recursive:true});await rm(marker)},
   }
 }
