@@ -185,8 +185,12 @@ For the ordinary debug and release-configuration APKs, check that opening a
 posted one-to-one message notification after Android stops the process starts
 Fluux and opens that chat after sign-in. Use `am kill`, not force-stop, and
 verify the original process is gone and the notification remains in the shade.
-Include a known contact with no previous chat, so the first message can survive
-in the cache before the conversation list is saved. On debug, also tap after
+Include a known contact with no previous chat. In a separate run, record the
+message arrival, notification and `am kill` times. Stop Fluux within two
+seconds of the alert and start it from the launcher instead of tapping the
+alert. The contact must appear in Messages and its row must open the cached
+first message without another delivery or a server archive result. Compare
+with the same timed run on an unchanged build. On debug, also tap after
 removing the task from Recents, then stop Fluux and
 reopen that task from the launcher. A warm tap still opens the chat; an
 ordinary launch does not replay the tap that started the task.

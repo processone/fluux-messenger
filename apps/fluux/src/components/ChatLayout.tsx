@@ -104,6 +104,11 @@ function AndroidPushQuietSync() {
  */
 function GlobalEffects() {
   const { client } = useXMPPContext()
+  const rosterAccount = useRosterStore((s) => s.isLoaded ? s.accountJid : null)
+  useEffect(() => {
+    if (platform().os === 'android' && rosterAccount) void chatStore.getState().restoreMissingRosterChats()
+  }, [rosterAccount])
+
   // Update dock/favicon badge with unread count
   useNotificationBadge()
 
