@@ -180,10 +180,10 @@ jobs:
       - *controller
       - *candidate
       - *node
-      # Both apt installs in this job are bounded within its limit: a try that fails or
-      # stalls is cut, and the next asks the runner's next Ubuntu mirror first. Each try's
-      # limit is several times the step's usual time. The wrapper runs as root so its
-      # timeout can end apt itself, not only sudo.
+      # A stalled apt install in this job is cut and retried rather than left to hold the
+      # job until its limit, and the next try asks the runner's next Ubuntu mirror first.
+      # Each try's limit is several times the step's usual time. The wrapper runs as root
+      # so its timeout can end apt itself, not only sudo.
       - name: Prepare trusted APT and install process and filesystem isolation
         env:
           CI_RETRY_CLEANUP: scripts/ci-apt-cleanup.sh
