@@ -13,6 +13,11 @@ on:
         description: 'Isolated Desktop updater journeys with disposable signing; no production signing or publication'
         type: boolean
         default: false
+      desktop_update_platform:
+        description: 'Platforms for disposable updater journeys'
+        type: choice
+        options: [all, macos-15]
+        default: all
       desktop_update_diagnostic:
         description: 'One separately consented diagnostic; never a full updater journey'
         type: choice
@@ -264,14 +269,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-15-intel, macos-15, windows-latest]
-        include:
-          - os: macos-15-intel
-            arch: x64
-          - os: macos-15
-            arch: arm64
-          - os: windows-latest
-            arch: x64
+        include: ${{ fromJSON(inputs.desktop_update_platform == 'macos-15' && '[{"os":"macos-15","arch":"arm64"}]' || '[{"os":"macos-15-intel","arch":"x64"},{"os":"macos-15","arch":"arm64"},{"os":"windows-latest","arch":"x64"}]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
     steps:

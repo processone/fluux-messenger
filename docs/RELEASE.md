@@ -767,8 +767,10 @@ signing material is part of this disposable check.
 The existing manual `platform-native.yml` workflow, with
 `desktop_update_candidates=true`, builds and exercises bridge/two-Beta/RC/final
 packages on Intel macOS (`macos-15-intel`), Apple Silicon macOS (`macos-15`)
-and Windows (`windows-latest`) hosted runners, using a disposable updater
-key and ad-hoc macOS or unsigned Windows packages. It accepts a JSON array with
+and Windows (`windows-latest`) hosted runners by default, using a disposable updater
+key and ad-hoc macOS or unsigned Windows packages. Set `desktop_update_platform`
+to `macos-15` to run only the Apple Silicon journey; this does not prove the
+other platforms. It accepts a JSON array with
 a Stable bridge, two Betas, optional RCs and a final release. Disposable journeys
 require `expected_commit`, the full reviewed source commit. Before checkout or
 setup, every job refuses a different selected workflow commit; checkout pins that
@@ -800,12 +802,15 @@ installed app for channel selection, native authority, replacement/account
 continuity and fresh Beta preference seeding. Windows repeats the journeys with
 MSI and NSIS packages. Each native format runs three consecutive rounds without
 retries. Candidate-build success alone is never a journey pass.
+The macOS driver receives its disposable configuration through the private XCTest
+run description rather than opening a separate configuration file. The run
+description and driver output remain private and are not uploaded as proof.
 The workflow publishes no release or feed and uses no production signing inputs.
-Obtain separate consent before dispatching it. Each of the three jobs has a
+Obtain separate consent before dispatching it. Each selected job has a
 90-minute cancellation trigger, not an all-in elapsed-time bound. The always-run
 proof and candidate uploads and job finalization can continue after cancellation.
 Any future reviewed runner limit must account for setup, builds, native journeys,
-restoration, artifact uploads and job finalization across all three jobs. Do not
+restoration, artifact uploads and job finalization across all selected jobs. Do not
 use the sum of job timeouts as a guaranteed combined runner-use cap, or dispatch
 until the reviewed execution and finalization allowance fits the approved limit.
 Provider job elapsed time and reported billable usage are separate observations;
@@ -820,9 +825,10 @@ The arm64 check builds only the tiny owned XCTest driver and compares its
 bootstrap with an unresolved application-identifier proxy. File-open failures
 retain only bounded error codes, fixed domain and metadata/ownership flags, and
 agreement with the stage path the host actually created. The test still opens
-the original configuration-derived path; the extra injection never redirects an
-open. Agreement compares path values, not file identity, permissions or effective
-entitlements. A non-reproduction with the new throwing open describes the
+the historical configuration-derived path; the extra injection never redirects an
+open. This diagnostic replays the earlier file-based hand-off, not the current
+macOS journey's environment-based configuration. Agreement compares path values,
+not file identity, permissions or effective entitlements. A non-reproduction with the new throwing open describes the
 instrumented run, not the cause of the earlier failure.
 
 Access evidence requires exactly one complete record from the expected failed
