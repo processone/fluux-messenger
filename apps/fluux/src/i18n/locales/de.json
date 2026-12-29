@@ -821,7 +821,7 @@
             "omemoNotReady": "Nicht gesendet. Der OMEMO-Schutz ist noch nicht bereit. Prüfe die Verschlüsselungseinstellungen und versuche es erneut.",
             "omemoPlaintext": {
                 "title": "Unverschlüsselt senden?",
-                "message": "Diese Unterhaltung enthält Nachrichten, die mit OMEMO verschlüsselt sind. Fluux unterstützt OMEMO auf diesem Gerät nicht. Deine Nachricht wird unverschlüsselt gesendet.",
+                "message": "Diese Unterhaltung enthält Nachrichten, die mit OMEMO verschlüsselt sind. Deine Nachricht wird unverschlüsselt gesendet.",
                 "send": "Unverschlüsselt senden"
             },
             "omemoLegacyTextOnly": "Nachricht nicht gesendet. Ältere OMEMO-Versionen unterstützen diesen Nachrichtentyp nicht.",

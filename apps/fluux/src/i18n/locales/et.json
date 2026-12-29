@@ -820,7 +820,7 @@
             "omemoNotReady": "Saatmata. OMEMO kaitse pole valmis. Kontrolli krüptimisseadeid ja proovi uuesti.",
             "omemoPlaintext": {
                 "title": "Kas saata krüptimata?",
-                "message": "Selles vestluses on OMEMO-ga krüptitud sõnumeid, kuid Fluux ei toeta OMEMO-t selles seadmes. Sinu sõnum saadetakse krüptimata.",
+                "message": "Selles vestluses on OMEMO-ga krüptitud sõnumeid. Sinu sõnum saadetakse krüptimata.",
                 "send": "Saada krüptimata"
             },
             "omemoLegacyTextOnly": "Sõnumit ei saadetud. Vanem OMEMO ei toeta seda tüüpi sõnumeid.",

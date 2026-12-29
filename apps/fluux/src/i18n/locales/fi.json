@@ -818,7 +818,7 @@
             "omemoNotReady": "Ei lähetetty. OMEMO-suojaus ei ole valmis. Tarkista salausasetukset ja yritä uudelleen.",
             "omemoPlaintext": {
                 "title": "Lähetetäänkö salaamattomana?",
-                "message": "Tässä keskustelussa on OMEMOlla salattuja viestejä, mutta Fluux ei tue OMEMOa tällä laitteella. Viestisi lähetetään salaamattomana.",
+                "message": "Tässä keskustelussa on OMEMOlla salattuja viestejä. Viestisi lähetetään salaamattomana.",
                 "send": "Lähetä salaamattomana"
             },
             "omemoLegacyTextOnly": "Viestiä ei lähetetty. Vanha OMEMO-versio ei tue tätä viestityyppiä.",

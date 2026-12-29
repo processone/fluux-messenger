@@ -818,7 +818,7 @@
             "omemoNotReady": "Ikke sendt. OMEMO-beskyttelsen er ikke klar. Tjek krypteringsindstillingerne, og prøv igen.",
             "omemoPlaintext": {
                 "title": "Send uden kryptering?",
-                "message": "Denne samtale indeholder beskeder krypteret med OMEMO, som Fluux ikke understøtter på denne enhed. Din besked sendes ukrypteret.",
+                "message": "Denne samtale indeholder beskeder krypteret med OMEMO. Din besked sendes ukrypteret.",
                 "send": "Send ukrypteret"
             },
             "omemoLegacyTextOnly": "Beskeden blev ikke sendt. Ældre OMEMO understøtter ikke denne type besked.",

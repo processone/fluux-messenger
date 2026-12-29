@@ -818,7 +818,7 @@
             "omemoNotReady": "Ekki sent. OMEMO-vörnin er ekki tilbúin. Athugaðu dulkóðunarstillingarnar og reyndu aftur.",
             "omemoPlaintext": {
                 "title": "Senda án dulkóðunar?",
-                "message": "Í þessu samtali eru skilaboð dulkóðuð með OMEMO, sem Fluux styður ekki á þessu tæki. Skilaboðin þín verða send ódulkóðuð.",
+                "message": "Í þessu samtali eru skilaboð dulkóðuð með OMEMO. Skilaboðin þín verða send ódulkóðuð.",
                 "send": "Senda ódulkóðað"
             },
             "omemoLegacyTextOnly": "Skilaboðin voru ekki send. Eldri útgáfa OMEMO styður ekki þessa tegund skilaboða.",

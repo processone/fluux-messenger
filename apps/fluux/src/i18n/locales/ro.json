@@ -822,7 +822,7 @@
             "omemoNotReady": "Nu s-a trimis. Protecția OMEMO nu este gata. Verifică setările de criptare și încearcă din nou.",
             "omemoPlaintext": {
                 "title": "Trimiți fără criptare?",
-                "message": "Această conversație conține mesaje criptate cu OMEMO, pe care Fluux nu îl acceptă pe acest dispozitiv. Mesajul tău va fi trimis necriptat.",
+                "message": "Această conversație conține mesaje criptate cu OMEMO. Mesajul tău va fi trimis necriptat.",
                 "send": "Trimite necriptat"
             },
             "omemoLegacyTextOnly": "Mesajul nu a fost trimis. Versiunea veche de OMEMO nu acceptă acest tip de mesaj.",

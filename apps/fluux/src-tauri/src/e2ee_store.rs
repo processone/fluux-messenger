@@ -381,6 +381,36 @@ impl Store {
     }
 }
 
+#[cfg(target_os = "ios")]
+fn exclude_from_ios_backup(root: &Path) -> Result<()> {
+    use core_foundation::{
+        base::TCFType,
+        boolean::CFBoolean,
+        string::CFStringRef,
+        url::{CFURLSetResourcePropertyForKey, CFURL},
+    };
+    // The Rust binding gates this constant on a macOS feature, but iOS exports it too.
+    unsafe extern "C" {
+        static kCFURLIsExcludedFromBackupKey: CFStringRef;
+    }
+    let url = CFURL::from_path(root, true).context("No URL for the iOS sealed store")?;
+    // A backup cannot carry the device-only Keychain key. Keep the profile, snapshots,
+    // and opt-in marker out of backups together, before writing any account data.
+    let excluded = unsafe {
+        CFURLSetResourcePropertyForKey(
+            url.as_concrete_TypeRef(),
+            kCFURLIsExcludedFromBackupKey,
+            CFBoolean::true_value().as_CFTypeRef(),
+            std::ptr::null_mut(),
+        )
+    };
+    anyhow::ensure!(
+        excluded != 0,
+        "Could not exclude the iOS sealed store from backups"
+    );
+    Ok(())
+}
+
 fn private_dir(path: &Path) -> Result<()> {
     let mut dir = fs::DirBuilder::new();
     dir.recursive(true);
@@ -394,6 +424,8 @@ fn private_dir(path: &Path) -> Result<()> {
 
 fn scoped_profile(root: &Path) -> Result<(PathBuf, String)> {
     private_dir(root)?;
+    #[cfg(target_os = "ios")]
+    exclude_from_ios_backup(root)?;
     // A rename keeps the directory's file identity; a copy has a different
     // one even if it includes every byte of the original profile directory.
     let identity = profile_file_identity(root)?;

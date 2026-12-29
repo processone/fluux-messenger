@@ -2,7 +2,7 @@
 
 This guide explains how end-to-end encryption (E2EE) works in Fluux Messenger and walks you through enabling it, sharing your identity with contacts, backing up your key, and moving to a new device.
 
-For OpenPGP, turn it on in **Settings → Encryption → OpenPGP** and keep your backup code somewhere safe. For experimental desktop OMEMO, opt in from **Settings → Encryption → OMEMO**.
+For OpenPGP, turn it on in **Settings → Encryption → OpenPGP** and keep your backup code somewhere safe. For experimental OMEMO, opt in from **Settings → Encryption → OMEMO**.
 
 ## What end-to-end encryption means
 
@@ -206,13 +206,13 @@ Not currently. Encryption is enabled per account. If your contact's client suppo
 If you had published a backup, restore it: open Settings → Encryption → OpenPGP and enter the backup code. If you had not, generate a new key and your old encrypted messages will no longer be readable.
 
 **Will this work with OMEMO?**
-On supported desktops, Fluux can send and receive [OMEMO 2](https://xmpp.org/extensions/xep-0384.html) and legacy OMEMO in one-to-one chats. To try it, turn it on under **Settings → Encryption → OMEMO**. It is experimental and off by default. It does not enable OMEMO on web or mobile or in rooms. There, Fluux asks once per chat, until the app reloads, before sending an unencrypted message in a one-to-one chat that contains OMEMO messages it cannot read. Flatpak cannot enable it with Btrfs app storage because the sandbox hides the mount records needed to protect the original key.
+On supported desktops, Android and iPhone, Fluux can send and receive [OMEMO 2](https://xmpp.org/extensions/xep-0384.html) and legacy OMEMO in one-to-one chats. To try it, turn it on under **Settings → Encryption → OMEMO**. It is experimental and off by default. OMEMO is not available in a browser or in rooms. In a browser or on a phone with OMEMO off, Fluux asks once per one-to-one chat, until the app reloads, before sending an unencrypted message in a chat that contains OMEMO messages it cannot read. Flatpak cannot enable it with Btrfs app storage because the sandbox hides the mount records needed to protect the original key.
 
 On Linux, this screen shows **Key storage** for the selected account when OMEMO is on. **OS keyring** means Fluux confirmed the key is stored in the system keyring. **Local file** means Linux file permissions protect the key instead. **Unknown** means Fluux could not confirm the backing through ordinary storage use. The label updates if ordinary OMEMO use confirms the backing or can no longer confirm it. Opening Settings does not unlock or change storage.
 
 A device on both lists receives OMEMO 2; legacy-only devices receive the legacy envelope in the same stanza. Fluux uploads each encrypted file once. If a contact device needs legacy OMEMO, Fluux automatically sends the file first and its caption in a second encrypted message. Both messages reach the same devices, including OMEMO 2 devices. If the second send fails, retry the caption on its own. Your own legacy-only devices receive standalone files but skip copies of unsupported content. Fluux does not send unsupported protected content in cleartext. See [OMEMO interoperability](OMEMO_INTEROP.md) for what the checks cover.
 
-When you opt in to desktop OMEMO, An OMEMO 2 signed prekey is due for replacement 28 elapsed days after the server confirms it. Fluux replaces it while connected, or checks for an overdue replacement when you reconnect. The previous private key stays available for 28 days after the server confirms its replacement. This does not change your device fingerprint, verification decisions or established sessions. A delayed first message that still needs a retired key may be unreadable. Legacy OMEMO keys are not rotated.
+An OMEMO 2 signed prekey is due for replacement 28 elapsed days after the server confirms it. Fluux replaces it while connected, or checks for an overdue replacement when you reconnect. The previous private key stays available for 28 days after the server confirms its replacement. This does not change your device fingerprint, verification decisions or established sessions. A delayed first message that still needs a retired key may be unreadable. Legacy OMEMO keys are not rotated.
 
 If a contact device and one of your other devices share a legacy device ID, Fluux blocks the send. The legacy format cannot distinguish the two recipients.
 

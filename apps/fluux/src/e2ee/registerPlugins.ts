@@ -13,7 +13,7 @@
 import { E2EEPluginError, getStorageScopeJid, type E2EEManager } from '@fluux/sdk'
 import type { XMPPClient } from '@fluux/sdk/core'
 import { platform } from '@/platform'
-import { isOpenpgpEnabled, useEncryptionSettingsStore } from '../stores/encryptionSettingsStore'
+import { isOpenpgpEnabled, loadOmemoEnabled, useEncryptionSettingsStore } from '../stores/encryptionSettingsStore'
 import { loadConversationPlaintextOverrides } from '../stores/conversationPlaintextOverrideStore'
 import { classifyBoundaryError, OPENPGP_DESCRIPTOR, SequoiaPgpPlugin } from '@fluux/openpgp-plugin'
 import { createAppDesktopHost } from './appDesktopHost'
@@ -24,7 +24,7 @@ import { resolveOmemoSendPolicy } from './omemoSendPolicy'
 import { installOmemoProtocolPreference } from './omemoProtocolPreference'
 
 /**
- * Expected plugin IDs are declared before login so messages for a disabled plugin stay pending.
+ * Protocol declarations let incoming messages wait for a plugin that has not registered yet.
  * Browser builds have no sealed native store and do not install OMEMO.
  */
 export const E2EE_PLUGIN_IDS: readonly string[] = supportsOmemoEndpoint()
@@ -37,6 +37,14 @@ export function configureAccountEncryption(manager: E2EEManager): void {
     manager.setForcedPlaintext({ kind: 'direct', peer: jid }, true)
   }
   if (!supportsOmemoEndpoint()) return
+  if (platform().shell === 'mobile') {
+    manager.setExpectedPluginFilter((id) => {
+      if (id !== OMEMO_ID) return true
+      // Only a known opt-out can make an OMEMO message unsupported. A temporary
+      // storage failure must not discard a message intended for this device.
+      try { return loadOmemoEnabled(account) } catch { return true }
+    })
+  }
   installOmemoProtocolPreference(manager, () => getStorageScopeJid() === account)
   manager.setPlaintextGuard(async (peer) => {
     const enabled = await resolveOmemoSendPolicy(account)

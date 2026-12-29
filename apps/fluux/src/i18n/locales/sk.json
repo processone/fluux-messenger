@@ -823,7 +823,7 @@
             "omemoNotReady": "Neodoslané. Ochrana OMEMO nie je pripravená. Skontrolujte nastavenia šifrovania a skúste to znova.",
             "omemoPlaintext": {
                 "title": "Odoslať bez šifrovania?",
-                "message": "Táto konverzácia obsahuje správy šifrované pomocou OMEMO, ktoré Fluux na tomto zariadení nepodporuje. Vaša správa sa odošle nešifrovaná.",
+                "message": "Táto konverzácia obsahuje správy šifrované pomocou OMEMO. Vaša správa sa odošle nešifrovaná.",
                 "send": "Odoslať nešifrovane"
             },
             "omemoLegacyTextOnly": "Správa nebola odoslaná. Staršia verzia OMEMO nepodporuje tento typ správy.",

@@ -822,7 +822,7 @@
             "omemoNotReady": "Neišsiųsta. OMEMO apsauga neparuošta. Patikrinkite šifravimo nustatymus ir bandykite dar kartą.",
             "omemoPlaintext": {
                 "title": "Siųsti be šifravimo?",
-                "message": "Šiame pokalbyje yra pranešimų, užšifruotų naudojant OMEMO, kurio „Fluux“ šiame įrenginyje nepalaiko. Jūsų pranešimas bus išsiųstas nešifruotas.",
+                "message": "Šiame pokalbyje yra pranešimų, užšifruotų naudojant OMEMO. Jūsų pranešimas bus išsiųstas nešifruotas.",
                 "send": "Siųsti nešifruotą"
             },
             "omemoLegacyTextOnly": "Žinutė neišsiųsta. Senesnė OMEMO versija nepalaiko šio tipo žinučių.",

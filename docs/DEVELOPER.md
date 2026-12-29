@@ -1107,10 +1107,12 @@ Android and iOS use the same authenticated snapshots and per-account locks.
 Android puts both the snapshots and wrapped master keys in the app's non-backup
 storage. A non-exportable Android Keystore key wraps the per-account master keys
 and authenticates the slot name. iOS stores the master keys in a dedicated
-Keychain service, available after first unlock on that device only. Neither
-mobile OS falls back to a file containing an unwrapped master key. This store is
-not a cross-installation backup; if the phone cannot open its original key,
-Fluux does not silently replace it.
+Keychain service, available after first unlock on that device only. iOS excludes
+the entire sealed store from backups before writing any account data so restore
+or device transfer cannot bring back snapshots and opt-in state without their
+master keys. Neither mobile OS falls back to a file containing an unwrapped
+master key. This store is not a cross-installation backup; if the phone cannot
+open its original key, Fluux does not silently replace it.
 
 On phones, the per-account OMEMO opt-in is a separate, atomic native write,
 confirmed before the app publishes the device. It is not inferred from WebView

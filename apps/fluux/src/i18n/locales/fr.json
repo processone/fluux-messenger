@@ -847,7 +847,7 @@
             "omemoNotReady": "Envoi bloqué. La protection OMEMO n’est pas prête. Vérifiez les réglages de chiffrement, puis réessayez.",
             "omemoPlaintext": {
                 "title": "Envoyer sans chiffrement ?",
-                "message": "Cette conversation contient des messages chiffrés avec OMEMO, que Fluux ne prend pas en charge sur cet appareil. Votre message sera envoyé en clair.",
+                "message": "Cette conversation contient des messages chiffrés avec OMEMO. Votre message sera envoyé en clair.",
                 "send": "Envoyer en clair"
             },
             "omemoLegacyTextOnly": "Message non envoyé. L’ancienne version d’OMEMO ne prend pas en charge ce type de message.",

@@ -824,7 +824,7 @@
             "omemoNotReady": "Ni poslano. Zaščita OMEMO ni pripravljena. Preverite nastavitve šifriranja in poskusite znova.",
             "omemoPlaintext": {
                 "title": "Želite poslati brez šifriranja?",
-                "message": "Ta pogovor vsebuje sporočila, šifrirana z OMEMO, ki ga Fluux v tej napravi ne podpira. Vaše sporočilo bo poslano nešifrirano.",
+                "message": "Ta pogovor vsebuje sporočila, šifrirana z OMEMO. Vaše sporočilo bo poslano nešifrirano.",
                 "send": "Pošlji nešifrirano"
             },
             "omemoLegacyTextOnly": "Sporočilo ni bilo poslano. Starejša različica OMEMO ne podpira te vrste sporočil.",
