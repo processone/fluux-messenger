@@ -2,7 +2,7 @@
 // Intent (FLM-347): a right-click on a message opens Fluux's message menu at the pointer.
 
 import { describe, it, expect, vi, afterEach } from 'vitest'
-import { render, screen, fireEvent, within } from '@testing-library/react'
+import { render, screen, fireEvent, createEvent, within, act } from '@testing-library/react'
 import type { BaseMessage } from '@fluux/sdk'
 import { MessageBubble, type MessageBubbleProps } from './MessageBubble'
 import { MessageInteractionContext } from './useMessageInteractionHold'
@@ -52,7 +52,7 @@ describe('message right-click menu', () => {
     expect(m).toHaveStyle({ left: '120px', top: '80px' })
     const items = within(m).getAllByRole('button').map((b) => b.getAttribute('aria-label') ?? b.textContent)
     expect(items.slice(0, 4)).toEqual(['chat.reactWith', 'chat.reactWith', 'chat.reactWith', 'chat.moreReactions'])
-    expect(items.slice(4)).toEqual(['chat.reply', 'chat.copyMessage', 'chat.saveMessage', 'chat.editMessage', 'chat.deleteMessage'].filter((i) => items.includes(i)))
+    expect(items.slice(4)).toEqual(['chat.reply', 'chat.copyMessage', 'chat.saveMessage'])
     fireEvent.click(within(m).getByRole('button', { name: 'chat.reply' }))
     expect(p.onReply).toHaveBeenCalledOnce()
     expect(menu()).toBeNull()
@@ -66,6 +66,50 @@ describe('message right-click menu', () => {
     fireEvent.keyDown(menu()!, { key: 'Escape' })
     expect(menu()).toBeNull()
     expect(document.documentElement.dataset.messageMenu).toBeUndefined()
+  })
+
+  function touchContextMenu(target: Element) {
+    const event = createEvent.contextMenu(target, { clientX: 120, clientY: 80 })
+    Object.defineProperty(event, 'pointerType', { value: 'touch' })
+    return fireEvent(target, event)
+  }
+
+  it('opens no pointer menu for a touch contextmenu while the hold is still pending', () => {
+    vi.useFakeTimers()
+    try {
+      render(<MessageBubble {...props()} />)
+      const text = screen.getByText('Hello, world!')
+      fireEvent.touchStart(text.closest('[data-msg-chrome]')!)
+      act(() => { vi.advanceTimersByTime(300) })
+      expect(touchContextMenu(text)).toBe(false)
+      expect(menu()).toBeNull()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('shows one touch sheet and no pointer menu for a touch contextmenu after the hold fired and the finger lifted', () => {
+    vi.useFakeTimers()
+    try {
+      render(<MessageBubble {...props()} />)
+      const text = screen.getByText('Hello, world!')
+      const chrome = text.closest('[data-msg-chrome]')!
+      fireEvent.touchStart(chrome)
+      act(() => { vi.advanceTimersByTime(500) })
+      fireEvent.touchEnd(chrome)
+      expect(screen.getByRole('dialog', { name: 'chat.moreOptions' })).toBeInTheDocument()
+      expect(touchContextMenu(text)).toBe(false)
+      expect(menu()).toBeNull()
+      expect(screen.getByRole('dialog', { name: 'chat.moreOptions' })).toBeInTheDocument()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('keeps the pointer menu for a touch contextmenu that no message hold owns', () => {
+    render(<MessageBubble {...props()} />)
+    touchContextMenu(screen.getByText('Hello, world!'))
+    expect(menu()).not.toBeNull()
   })
 
   it('leaves Shift + right-click to the system menu', () => {
