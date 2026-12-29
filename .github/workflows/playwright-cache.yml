@@ -100,6 +100,12 @@ jobs:
       # root-owned partial/ and lock files. Both installs are bounded as in the jobs
       # that restore this cache.
       #
+      # The preflight restores missing or empty Ubuntu sources and checks their
+      # signatures, so it runs once before either install.
+      - name: Check the Ubuntu package sources
+        if: steps.check.outputs.cache-hit != 'true'
+        run: scripts/ci-browser-apt.sh
+
       # The Rust packages go first. apt installs a package's recommended packages
       # only when it newly installs that package, and install-deps installs none,
       # so a Rust install after it would leave out recommended packages (such as
@@ -113,7 +119,6 @@ jobs:
         env:
           CI_RETRY_CLEANUP: scripts/ci-apt-cleanup.sh
         run: |
-          scripts/ci-browser-apt.sh
           sudo --preserve-env=CI_RETRY_CLEANUP env "PATH=$PATH" scripts/ci-retry.sh 3 300 \
             npx playwright install-deps chromium webkit
 
