@@ -212,6 +212,10 @@ jobs:
           name: ios-simulator-${{ github.sha }}
           path: ${{ runner.temp }}/fluux-ios-simulator.tar.gz
           if-no-files-found: error
+      # The simulator build rewrites the iOS and mobile schemas: rust-cache restores no artifacts of
+      # the app crate, so its build script always runs. Last, so drift still uploads the archive.
+      - name: Check generated files are up to date
+        run: git diff --exit-code apps/fluux/src-tauri/gen/
 
   android:
     if: inputs.desktop_update_candidates != true && !inputs.desktop_update_diagnostic
