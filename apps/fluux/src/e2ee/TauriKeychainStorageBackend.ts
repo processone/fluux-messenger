@@ -86,7 +86,7 @@ export function watchLinuxOmemoStorageMode(account: string, onMode: (mode: Linux
   }
 }
 
-/** A desktop-only backend. The SDK still owns plugin key names within this namespace. */
+/** The sealed native backend. The SDK still owns plugin key names within this namespace. */
 export class TauriKeychainStorageBackend implements StorageBackend {
   // Capture before the asynchronous native normalization, so a late lookup cannot outlive erasure.
   private readonly ticket = ++sequence

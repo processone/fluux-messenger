@@ -1,6 +1,7 @@
 import { create } from 'zustand'
 import { buildScopedStorageKey, getStorageScopeJid, setSavedSealing, type E2EEErrorKind } from '@fluux/sdk'
-import { knownSealedAccountIdentity } from '@/e2ee/sealedAccountIdentity'
+import { knownSealedAccountIdentity, loadMobileOmemoOptIn, persistMobileOmemoOptIn } from '@/e2ee/sealedAccountIdentity'
+import { platform } from '@/platform'
 
 /**
  * Typed snapshot of why E2EE plugin registration failed — mirrors
@@ -50,9 +51,25 @@ function omemoPreferenceKey(account = getStorageScopeJid()): string | undefined 
   return identity ? buildScopedStorageKey(OMEMO_STORAGE_KEY_BASE, identity) : undefined
 }
 
-export function loadOmemoEnabled(account?: string): boolean {
+export function loadOmemoEnabled(account = getStorageScopeJid()): boolean {
+  if (platform().shell === 'mobile') {
+    const identity = account && knownSealedAccountIdentity(account)
+    if (!identity) throw new Error('No canonical mobile OMEMO account')
+    return loadMobileOmemoOptIn(identity)
+  }
   const key = omemoPreferenceKey(account)
   return !!key && localStorage.getItem(key) === '1'
+}
+
+export async function saveOmemoEnabled(account: string, enabled: boolean, checkAccount: () => void): Promise<void> {
+  checkAccount()
+  if (platform().shell !== 'mobile') {
+    useEncryptionSettingsStore.getState().setOmemoEnabled(enabled)
+    return
+  }
+  await persistMobileOmemoOptIn(account, enabled, checkAccount)
+  checkAccount()
+  useEncryptionSettingsStore.setState({ omemoEnabled: enabled, omemoRegistrationError: null })
 }
 
 function loadOmemoEnabledForDisplay(): boolean {

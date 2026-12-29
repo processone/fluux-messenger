@@ -5,6 +5,7 @@
 mod credentials;
 #[cfg(target_os = "ios")]
 mod download;
+mod e2ee_store;
 #[cfg(target_os = "ios")]
 mod invoke_headers;
 #[cfg(target_os = "ios")]
@@ -33,6 +34,8 @@ mod xmpp_proxy;
 mod android_app_view;
 #[cfg(target_os = "android")]
 mod android_credentials;
+#[cfg(target_os = "android")]
+mod android_omemo_keys;
 #[cfg(target_os = "android")]
 mod android_push;
 #[cfg(target_os = "android")]
@@ -125,6 +128,7 @@ pub fn run() {
         .plugin(keyboard_insets())
         .plugin(android_push::init())
         .plugin(android_credentials::init())
+        .plugin(android_omemo_keys::init())
         .plugin(android_status_bar::init());
     #[cfg(target_os = "ios")]
     let builder = builder
@@ -152,6 +156,15 @@ pub fn run() {
             xmpp_proxy::commands::withdraw_certificate_review,
             xmpp_proxy::commands::forget_trusted_certificate,
             xmpp_proxy::commands::stop_xmpp_proxy,
+            e2ee_store::commands::e2ee_store_account_key,
+            e2ee_store::commands::e2ee_store_get,
+            e2ee_store::commands::e2ee_store_put,
+            e2ee_store::commands::e2ee_store_delete,
+            e2ee_store::commands::e2ee_store_list,
+            e2ee_store::commands::e2ee_omemo_availability,
+            e2ee_store::commands::e2ee_store_erase_account,
+            e2ee_store::commands::e2ee_omemo_opt_in,
+            e2ee_store::commands::e2ee_omemo_set_opt_in,
             credentials::commands::save_credentials,
             credentials::commands::get_credentials,
             credentials::commands::record_credential_erase,
@@ -190,6 +203,15 @@ pub fn run() {
     #[cfg(target_os = "android")]
     let builder = builder.invoke_handler(tauri::generate_handler![
         android_push::android_push_update,
+        e2ee_store::commands::e2ee_store_account_key,
+        e2ee_store::commands::e2ee_store_get,
+        e2ee_store::commands::e2ee_store_put,
+        e2ee_store::commands::e2ee_store_delete,
+        e2ee_store::commands::e2ee_store_list,
+        e2ee_store::commands::e2ee_omemo_availability,
+        e2ee_store::commands::e2ee_store_erase_account,
+        e2ee_store::commands::e2ee_omemo_opt_in,
+        e2ee_store::commands::e2ee_omemo_set_opt_in,
         android_credentials::save_credentials,
         android_credentials::get_credentials,
         android_credentials::delete_credentials,

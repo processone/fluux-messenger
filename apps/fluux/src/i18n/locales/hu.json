@@ -818,7 +818,7 @@
             "omemoNotReady": "Nem sikerült elküldeni. Az OMEMO-védelem még nem áll készen. Ellenőrizd a titkosítási beállításokat, és próbáld újra.",
             "omemoPlaintext": {
                 "title": "Elküldöd titkosítás nélkül?",
-                "message": "Ebben a beszélgetésben OMEMO-val titkosított üzenetek vannak, amelyet a Fluux ezen az eszközön nem támogat. Az üzeneted titkosítatlanul lesz elküldve.",
+                "message": "Ebben a beszélgetésben OMEMO-val titkosított üzenetek vannak. Az üzeneted titkosítatlanul lesz elküldve.",
                 "send": "Küldés titkosítatlanul"
             },
             "omemoLegacyTextOnly": "Az üzenet nem lett elküldve. A régi OMEMO nem támogatja ezt az üzenettípust.",
@@ -849,6 +849,8 @@
             "previewVerification": "Titkosított üzenet · ellenőrzésre vár",
             "encryptedDecrypting": "Titkosított üzenet, visszafejtés...",
             "encryptedDisabled": "A titkosítás ki van kapcsolva. Kapcsolja be a beállításokban",
+            "omemoWasOff": "Az OMEMO ki volt kapcsolva · Titkosított üzenet",
+            "omemoWasOffTooltip": "Az üzenet érkezésekor az OMEMO ki volt kapcsolva. Ez az eszköz nem tudja elolvasni az üzenetet.",
             "unsupportedMethodTooltip": "{{method}} titkosítással, ezt a módszert ez az eszköz még nem támogatja",
             "unsupportedMessage": "Titkosított üzenet: a(z) {{method}} nem támogatott",
             "unsupportedMessageGeneric": "Titkosított üzenet: a módszer nem támogatott",

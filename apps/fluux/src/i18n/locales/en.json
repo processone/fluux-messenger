@@ -818,6 +818,8 @@
             "previewVerification": "Encrypted message · awaiting verification",
             "encryptedDecrypting": "Encrypted message, decrypting...",
             "encryptedDisabled": "Encryption disabled. Enable it in the settings",
+            "omemoWasOff": "OMEMO was off · Encrypted message",
+            "omemoWasOffTooltip": "OMEMO was off when this message arrived. This device can’t read it.",
             "unsupportedMethodTooltip": "Encrypted with {{method}}, a method this device doesn't support yet",
             "unsupportedMessage": "Encrypted message: {{method}} not supported",
             "unsupportedMessageGeneric": "Encrypted message: method not supported",
@@ -844,7 +846,7 @@
             "omemoNotReady": "Not sent. OMEMO protection is not ready. Check Encryption settings and try again.",
             "omemoPlaintext": {
                 "title": "Send without encryption?",
-                "message": "This conversation has messages encrypted with OMEMO, which Fluux doesn't support on this device. Your message will be sent unencrypted.",
+                "message": "This conversation has messages encrypted with OMEMO. Your message will be sent unencrypted.",
                 "send": "Send unencrypted"
             },
             "omemoLegacyTextOnly": "Message not sent. Legacy OMEMO does not support this type of message.",

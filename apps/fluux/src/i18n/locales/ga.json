@@ -824,7 +824,7 @@
             "omemoNotReady": "Níor seoladh é. Níl cosaint OMEMO réidh. Seiceáil na socruithe criptithe agus bain triail eile as.",
             "omemoPlaintext": {
                 "title": "Seol gan chriptiú?",
-                "message": "Tá teachtaireachtaí sa chomhrá seo atá criptithe le OMEMO, modh nach dtacaíonn Fluux leis ar an ngléas seo. Seolfar do theachtaireacht gan chriptiú.",
+                "message": "Tá teachtaireachtaí sa chomhrá seo atá criptithe le OMEMO. Seolfar do theachtaireacht gan chriptiú.",
                 "send": "Seol gan chriptiú"
             },
             "omemoLegacyTextOnly": "Níor seoladh an teachtaireacht. Ní thacaíonn seanleagan OMEMO leis an gcineál seo teachtaireachta.",
@@ -855,6 +855,8 @@
             "previewVerification": "Teachtaireacht chriptithe · ag fanacht le fíorú",
             "encryptedDecrypting": "Teachtaireacht criptithe, ag díchriptiú...",
             "encryptedDisabled": "Tá an criptiú díchumasaithe. Cumasaigh é sna socruithe",
+            "omemoWasOff": "Bhí OMEMO múchta · Teachtaireacht chriptithe",
+            "omemoWasOffTooltip": "Bhí OMEMO múchta nuair a tháinig an teachtaireacht seo. Ní féidir leis an ngléas seo í a léamh.",
             "unsupportedMethodTooltip": "Criptithe le {{method}}, modh nach dtacaíonn an gléas seo leis go fóill",
             "unsupportedMessage": "Teachtaireacht chriptithe: ní thacaítear le {{method}}",
             "unsupportedMessageGeneric": "Teachtaireacht chriptithe: ní thacaítear leis an modh",

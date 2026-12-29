@@ -4,7 +4,7 @@ import { AlertTriangle, ChevronRight, X } from 'lucide-react'
 import { SettingsSection } from '@/components/ui/SettingsSection'
 import { useRouteSync } from '@/hooks/useRouteSync'
 import { useEncryptionSettingsStore } from '@/stores/encryptionSettingsStore'
-import { platform } from '@/platform'
+import { supportsOmemoEndpoint } from '@/e2ee/omemoAvailability'
 import { OpenPgpSettings } from './OpenPgpSettings'
 import { OmemoSettings } from './OmemoSettings'
 import { useOwnOmemoDeviceCount } from './useOwnOmemoDeviceCount'
@@ -41,7 +41,7 @@ function EncryptionOverview() {
   const { navigateToSettings } = useRouteSync()
   const openpgpStateKey = OPENPGP_STATE_KEYS[useOpenPgpOverviewState()]
   const deviceCount = useOwnOmemoDeviceCount()
-  const omemoEnabled = useEncryptionSettingsStore((state) => state.omemoEnabled) && platform().shell === 'desktop'
+  const omemoEnabled = useEncryptionSettingsStore((state) => state.omemoEnabled) && supportsOmemoEndpoint()
   const omemoRegistered = useEncryptionSettingsStore((state) => state.omemoRegistered)
   const omemoFailure = useEncryptionSettingsStore((state) => state.omemoRegistrationError)
   const [limitationsDismissed, setLimitationsDismissed] = useState(

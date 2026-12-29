@@ -824,7 +824,7 @@
             "omemoNotReady": "Ni poslano. Zaščita OMEMO ni pripravljena. Preverite nastavitve šifriranja in poskusite znova.",
             "omemoPlaintext": {
                 "title": "Želite poslati brez šifriranja?",
-                "message": "Ta pogovor vsebuje sporočila, šifrirana z OMEMO, ki ga Fluux v tej napravi ne podpira. Vaše sporočilo bo poslano nešifrirano.",
+                "message": "Ta pogovor vsebuje sporočila, šifrirana z OMEMO. Vaše sporočilo bo poslano nešifrirano.",
                 "send": "Pošlji nešifrirano"
             },
             "omemoLegacyTextOnly": "Sporočilo ni bilo poslano. Starejša različica OMEMO ne podpira te vrste sporočil.",
@@ -855,6 +855,8 @@
             "previewVerification": "Šifrirano sporočilo · čaka na preverjanje",
             "encryptedDecrypting": "Šifrirano sporočilo, dešifriranje...",
             "encryptedDisabled": "Šifriranje je izklopljeno. Vklopite ga v nastavitvah",
+            "omemoWasOff": "OMEMO je bilo izklopljeno · Šifrirano sporočilo",
+            "omemoWasOffTooltip": "Ko je sporočilo prispelo, je bilo OMEMO izklopljeno. Ta naprava ga ne more prebrati.",
             "unsupportedMethodTooltip": "Šifrirano z {{method}}, metoda, ki je ta naprava še ne podpira",
             "unsupportedMessage": "Šifrirano sporočilo: {{method}} ni podprto",
             "unsupportedMessageGeneric": "Šifrirano sporočilo: metoda ni podprta",

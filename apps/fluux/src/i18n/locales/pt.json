@@ -823,7 +823,7 @@
             "omemoNotReady": "Não enviado. A proteção OMEMO não está pronta. Verifique as configurações de criptografia e tente novamente.",
             "omemoPlaintext": {
                 "title": "Enviar sem criptografia?",
-                "message": "Esta conversa contém mensagens encriptadas com OMEMO, que o Fluux não suporta neste dispositivo. A sua mensagem será enviada sem criptografia.",
+                "message": "Esta conversa contém mensagens encriptadas com OMEMO. A sua mensagem será enviada sem criptografia.",
                 "send": "Enviar sem criptografia"
             },
             "omemoLegacyTextOnly": "Mensagem não enviada. A versão antiga do OMEMO não suporta este tipo de mensagem.",
@@ -854,6 +854,8 @@
             "previewVerification": "Mensagem cifrada · a aguardar verificação",
             "encryptedDecrypting": "Mensagem cifrada, a decifrar...",
             "encryptedDisabled": "Criptografia desativada. Ative-a nas configurações",
+            "omemoWasOff": "O OMEMO estava desativado · Mensagem encriptada",
+            "omemoWasOffTooltip": "O OMEMO estava desativado quando esta mensagem chegou. Este dispositivo não consegue lê-la.",
             "unsupportedMethodTooltip": "Encriptado com {{method}}, um método que este dispositivo ainda não suporta",
             "unsupportedMessage": "Mensagem criptografada: {{method}} não suportado",
             "unsupportedMessageGeneric": "Mensagem criptografada: método não suportado",
