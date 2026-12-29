@@ -5,11 +5,11 @@ import { ConfirmDialog } from '@/components/ConfirmDialog'
 import { SettingsSection } from '@/components/ui/SettingsSection'
 import { Toggle } from '@/components/ui/Toggle'
 import { resolveOmemoSendPolicy } from '@/e2ee/omemoSendPolicy'
-import { getOmemoAvailability, type OmemoAvailability } from '@/e2ee/omemoAvailability'
+import { getOmemoAvailability, supportsOmemoEndpoint, type OmemoAvailability } from '@/e2ee/omemoAvailability'
 import { eraseSealedAccount, watchLinuxOmemoStorageMode, type LinuxOmemoStorageMode } from '@/e2ee/TauriKeychainStorageBackend'
 import { pauseOmemoPublicationForErasure, registerOmemo, resumeOmemoMaintenance, turnOffOmemo, unregisterOmemoForAccount } from '@/e2ee/registerOmemo'
 import { platform } from '@/platform'
-import { useEncryptionSettingsStore } from '@/stores/encryptionSettingsStore'
+import { saveOmemoEnabled, useEncryptionSettingsStore } from '@/stores/encryptionSettingsStore'
 import { useToastStore } from '@/stores/toastStore'
 import { OmemoDevicesSection } from './OmemoDevicesSection'
 
@@ -43,20 +43,20 @@ export function OmemoSettings() {
   const [availability, setAvailability] = useState<OmemoAvailability | null>(null)
   const [busy, setBusy] = useState(false)
   const [confirmAccount, setConfirmAccount] = useState<string | null>(null)
-  const { shell, os } = platform()
-  const desktop = shell === 'desktop'
+  const { os } = platform()
+  const endpoint = supportsOmemoEndpoint()
   const account = jid ? getBareJid(jid) : null
   const online = status === 'online' && !!account
   const key = 'settings.encryption.omemo'
 
   useEffect(() => {
-    if (!desktop) return
+    if (!endpoint) return
     let cancelled = false
     void getOmemoAvailability().then((result) => {
       if (!cancelled) setAvailability(result)
     })
     return () => { cancelled = true }
-  }, [desktop])
+  }, [endpoint])
 
   const refused = os === 'macos' && enabled && failure?.code === 'e2ee-keychain-refused'
   const setEnabled = async (value: boolean) => {
@@ -73,7 +73,10 @@ export function OmemoSettings() {
         }
         await resolveOmemoSendPolicy(account)
         if (!manager || client.e2ee !== manager || getStorageScopeJid() !== account) return
-        useEncryptionSettingsStore.getState().setOmemoEnabled(true)
+        const checkAccount = () => {
+          if (client.e2ee !== manager || getStorageScopeJid() !== account) throw new Error('Account changed')
+        }
+        await saveOmemoEnabled(account, true, checkAccount)
         await registerOmemo(client)
         // The plugin was already registered when the keychain refused the
         // first read, so there is no new plugin event to wake deferred MAM.
@@ -112,7 +115,7 @@ export function OmemoSettings() {
           const code = error instanceof E2EEPluginError ? error.code : undefined
           addToast('error', t(`${key}.failure.${code}`, { defaultValue: t(`${key}.failure.omemo-withdraw-list`) }))
           checkAccount()
-          await unregisterOmemoForAccount(manager)
+          await unregisterOmemoForAccount(manager, checkAccount)
         }
       }
       await eraseSealedAccount(confirmAccount, checkAccount)
@@ -129,7 +132,7 @@ export function OmemoSettings() {
 
   return (
     <section className="w-full space-y-6">
-      {desktop && (
+      {endpoint && (
         <SettingsSection title={t(`${key}.experimental`)}>
           <div className="flex items-center justify-between gap-3">
             <p id="omemo-availability" className="text-sm text-fluux-muted">

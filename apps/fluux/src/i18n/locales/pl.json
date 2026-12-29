@@ -824,7 +824,7 @@
             "omemoNotReady": "Nie wysłano. Ochrona OMEMO nie jest gotowa. Sprawdź ustawienia szyfrowania i spróbuj ponownie.",
             "omemoPlaintext": {
                 "title": "Wysłać bez szyfrowania?",
-                "message": "Ta rozmowa zawiera wiadomości zaszyfrowane metodą OMEMO, której Fluux nie obsługuje na tym urządzeniu. Twoja wiadomość zostanie wysłana bez szyfrowania.",
+                "message": "Ta rozmowa zawiera wiadomości zaszyfrowane metodą OMEMO. Twoja wiadomość zostanie wysłana bez szyfrowania.",
                 "send": "Wyślij bez szyfrowania"
             },
             "omemoLegacyTextOnly": "Nie wysłano wiadomości. Starsza wersja OMEMO nie obsługuje tego typu wiadomości.",
@@ -855,6 +855,8 @@
             "previewVerification": "Zaszyfrowana wiadomość · oczekuje na weryfikację",
             "encryptedDecrypting": "Wiadomość zaszyfrowana, odszyfrowywanie...",
             "encryptedDisabled": "Szyfrowanie wyłączone. Włącz je w ustawieniach",
+            "omemoWasOff": "OMEMO było wyłączone · Zaszyfrowana wiadomość",
+            "omemoWasOffTooltip": "OMEMO było wyłączone w chwili odebrania wiadomości. To urządzenie nie może jej odczytać.",
             "unsupportedMethodTooltip": "Zaszyfrowano metodą {{method}}, ta metoda nie jest jeszcze obsługiwana na tym urządzeniu",
             "unsupportedMessage": "Wiadomość zaszyfrowana: {{method}} nie jest obsługiwane",
             "unsupportedMessageGeneric": "Wiadomość zaszyfrowana: metoda nie jest obsługiwana",

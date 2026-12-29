@@ -1,6 +1,6 @@
 use super::{Store, B64};
 use base64::Engine as _;
-use tauri::{AppHandle, Manager, Runtime};
+use tauri::{AppHandle, Manager, Runtime, WebviewWindow};
 
 #[derive(Debug, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "kebab-case")]
@@ -77,9 +77,14 @@ fn omemo_availability_requires_known_non_btrfs_for_flatpak() {
 }
 
 async fn run<R: Runtime, T: Send + 'static>(
-    app: AppHandle<R>,
+    window: WebviewWindow<R>,
     operation: impl FnOnce(&Store) -> anyhow::Result<T> + Send + 'static,
 ) -> Result<T, String> {
+    #[cfg(target_os = "android")]
+    if !crate::android_app_view::is_app_view(&window) {
+        return Err("OMEMO storage is only available to the app view".into());
+    }
+    let app = window.app_handle().clone();
     tokio::task::spawn_blocking(move || {
         #[cfg(test)]
         let store = {
@@ -89,8 +94,17 @@ async fn run<R: Runtime, T: Send + 'static>(
                 .inner()
                 .clone()
         };
-        #[cfg(not(test))]
+        #[cfg(all(not(test), not(any(target_os = "ios", target_os = "android"))))]
         let store = Store::system(app.path().app_data_dir()?);
+        #[cfg(all(not(test), target_os = "ios"))]
+        let store = Store::mobile(app.path().app_data_dir()?, crate::ios_keychain::IosOmemoKeys);
+        #[cfg(all(not(test), target_os = "android"))]
+        let store = {
+            use anyhow::Context as _;
+            let keys = app.try_state::<crate::android_omemo_keys::AndroidOmemoKeys<R>>()
+                .context("No Android OMEMO key store configured")?;
+            Store::mobile(keys.profile()?, keys.inner().clone())
+        };
         #[cfg(any(target_os = "linux", test))]
         let store = {
             use super::storage_mode::CHANGED_EVENT;
@@ -139,12 +153,12 @@ fn omemo_fence_uses_the_canonical_store_account() {
 
 #[tauri::command]
 pub async fn e2ee_store_get<R: Runtime>(
-    app: AppHandle<R>,
+    window: WebviewWindow<R>,
     account: String,
     namespace: String,
     key: String,
 ) -> Result<Option<String>, String> {
-    run(app, move |store| {
+    run(window, move |store| {
         Ok(store
             .get(&account, &namespace, &key)?
             .map(|value| B64.encode(value)))
@@ -154,13 +168,13 @@ pub async fn e2ee_store_get<R: Runtime>(
 
 #[tauri::command]
 pub async fn e2ee_store_put<R: Runtime>(
-    app: AppHandle<R>,
+    window: WebviewWindow<R>,
     account: String,
     namespace: String,
     key: String,
     value_b64: String,
 ) -> Result<(), String> {
-    run(app, move |store| {
+    run(window, move |store| {
         let value = B64
             .decode(value_b64)
             .map_err(|_| anyhow::anyhow!("Invalid record bytes"))?;
@@ -171,41 +185,41 @@ pub async fn e2ee_store_put<R: Runtime>(
 
 #[tauri::command]
 pub async fn e2ee_store_delete<R: Runtime>(
-    app: AppHandle<R>,
+    window: WebviewWindow<R>,
     account: String,
     namespace: String,
     key: String,
 ) -> Result<(), String> {
-    run(app, move |store| store.delete(&account, &namespace, &key)).await
+    run(window, move |store| store.delete(&account, &namespace, &key)).await
 }
 
 #[tauri::command]
 pub async fn e2ee_store_list<R: Runtime>(
-    app: AppHandle<R>,
+    window: WebviewWindow<R>,
     account: String,
     namespace: String,
     prefix: String,
 ) -> Result<Vec<String>, String> {
-    run(app, move |store| store.list(&account, &namespace, &prefix)).await
+    run(window, move |store| store.list(&account, &namespace, &prefix)).await
 }
 
 #[tauri::command]
 pub async fn e2ee_store_erase_account<R: Runtime>(
-    app: AppHandle<R>,
+    window: WebviewWindow<R>,
     account: String,
     confirmed: bool,
 ) -> Result<(), String> {
-    run(app, move |store| store.erase_account(&account, confirmed)).await
+    run(window, move |store| store.erase_account(&account, confirmed)).await
 }
 
 #[cfg(target_os = "macos")]
 #[tauri::command]
 pub async fn e2ee_store_retry_keychain_access<R: Runtime>(
-    app: AppHandle<R>,
+    window: WebviewWindow<R>,
     account: String,
 ) -> Result<bool, String> {
     use crate::keychain_refusal::RefusedRetry;
-    run(app, move |store| {
+    run(window, move |store| {
         let account = store.account(&account)?;
         match store
             .secrets
@@ -220,4 +234,16 @@ pub async fn e2ee_store_retry_keychain_access<R: Runtime>(
         }
     })
     .await
+}
+
+#[cfg(any(target_os = "ios", target_os = "android"))]
+#[tauri::command]
+pub async fn e2ee_omemo_opt_in<R: Runtime>(window: WebviewWindow<R>, account: String) -> Result<bool, String> {
+    run(window, move |store| store.mobile_opt_in(&account)).await
+}
+
+#[cfg(any(target_os = "ios", target_os = "android"))]
+#[tauri::command]
+pub async fn e2ee_omemo_set_opt_in<R: Runtime>(window: WebviewWindow<R>, account: String, enabled: bool) -> Result<(), String> {
+    run(window, move |store| store.set_mobile_opt_in(&account, enabled)).await
 }

@@ -818,7 +818,7 @@
             "omemoNotReady": "Inte skickat. OMEMO-skyddet är inte redo. Kontrollera krypteringsinställningarna och försök igen.",
             "omemoPlaintext": {
                 "title": "Skicka utan kryptering?",
-                "message": "Den här konversationen innehåller meddelanden som är krypterade med OMEMO, vilket Fluux inte stöder på den här enheten. Ditt meddelande skickas okrypterat.",
+                "message": "Den här konversationen innehåller meddelanden som är krypterade med OMEMO. Ditt meddelande skickas okrypterat.",
                 "send": "Skicka okrypterat"
             },
             "omemoLegacyTextOnly": "Meddelandet skickades inte. Äldre OMEMO stöder inte den här typen av meddelande.",
@@ -849,6 +849,8 @@
             "previewVerification": "Krypterat meddelande · väntar på verifiering",
             "encryptedDecrypting": "Krypterat meddelande, dekrypterar...",
             "encryptedDisabled": "Kryptering inaktiverad. Aktivera den i inställningarna",
+            "omemoWasOff": "OMEMO var avstängt · Krypterat meddelande",
+            "omemoWasOffTooltip": "OMEMO var avstängt när meddelandet kom. Den här enheten kan inte läsa det.",
             "unsupportedMethodTooltip": "Krypterat med {{method}}, en metod som den här enheten inte stöder ännu",
             "unsupportedMessage": "Krypterat meddelande: {{method}} stöds inte",
             "unsupportedMessageGeneric": "Krypterat meddelande: metoden stöds inte",

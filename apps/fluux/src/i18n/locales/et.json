@@ -820,7 +820,7 @@
             "omemoNotReady": "Saatmata. OMEMO kaitse pole valmis. Kontrolli krüptimisseadeid ja proovi uuesti.",
             "omemoPlaintext": {
                 "title": "Kas saata krüptimata?",
-                "message": "Selles vestluses on OMEMO-ga krüptitud sõnumeid, kuid Fluux ei toeta OMEMO-t selles seadmes. Sinu sõnum saadetakse krüptimata.",
+                "message": "Selles vestluses on OMEMO-ga krüptitud sõnumeid. Sinu sõnum saadetakse krüptimata.",
                 "send": "Saada krüptimata"
             },
             "omemoLegacyTextOnly": "Sõnumit ei saadetud. Vanem OMEMO ei toeta seda tüüpi sõnumeid.",
@@ -851,6 +851,8 @@
             "previewVerification": "Krüptitud sõnum · ootab kinnitamist",
             "encryptedDecrypting": "Krüpteeritud sõnum, dekrüpteerimine...",
             "encryptedDisabled": "Krüpteerimine on välja lülitatud. Lülitage see seadetes sisse",
+            "omemoWasOff": "OMEMO oli välja lülitatud · Krüptitud sõnum",
+            "omemoWasOffTooltip": "Sõnumi saabudes oli OMEMO välja lülitatud. See seade ei saa seda lugeda.",
             "unsupportedMethodTooltip": "Krüptitud meetodiga {{method}}, seda meetodit see seade veel ei toeta",
             "unsupportedMessage": "Krüpteeritud sõnum: {{method}} pole toetatud",
             "unsupportedMessageGeneric": "Krüpteeritud sõnum: meetod pole toetatud",

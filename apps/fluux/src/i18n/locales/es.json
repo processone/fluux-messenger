@@ -822,7 +822,7 @@
             "omemoNotReady": "No se ha enviado. La protección OMEMO no está lista. Revisa la configuración de cifrado e inténtalo de nuevo.",
             "omemoPlaintext": {
                 "title": "¿Enviar sin cifrar?",
-                "message": "Esta conversación contiene mensajes cifrados con OMEMO, que Fluux no admite en este dispositivo. Tu mensaje se enviará sin cifrar.",
+                "message": "Esta conversación contiene mensajes cifrados con OMEMO. Tu mensaje se enviará sin cifrar.",
                 "send": "Enviar sin cifrar"
             },
             "omemoLegacyTextOnly": "Mensaje no enviado. La versión antigua de OMEMO no admite este tipo de mensaje.",
@@ -853,6 +853,8 @@
             "previewVerification": "Mensaje cifrado · pendiente de verificación",
             "encryptedDecrypting": "Mensaje cifrado, descifrando...",
             "encryptedDisabled": "Cifrado desactivado. Actívalo en los ajustes",
+            "omemoWasOff": "OMEMO estaba desactivado · Mensaje cifrado",
+            "omemoWasOffTooltip": "OMEMO estaba desactivado al recibir este mensaje. Este dispositivo no puede leerlo.",
             "unsupportedMethodTooltip": "Cifrado con {{method}}: un método que este dispositivo aún no admite",
             "unsupportedMessage": "Mensaje cifrado: {{method}} no compatible",
             "unsupportedMessageGeneric": "Mensaje cifrado: método no compatible",

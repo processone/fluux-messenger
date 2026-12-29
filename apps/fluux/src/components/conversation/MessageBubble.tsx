@@ -934,7 +934,7 @@ export const MessageBubble = memo(function MessageBubble({
           ) : message.encryptedPayload ? (
             <EncryptedPlaceholder reason={message.securityContext?.failureReason} protocolId={message.securityContext?.protocolId} />
           ) : message.unsupportedEncryption ? (
-            <UnsupportedEncryptionNotice method={message.unsupportedEncryption.name} />
+            <UnsupportedEncryptionNotice info={message.unsupportedEncryption} messageType={message.type} />
           ) : (hideForwardFallback && !shown.body) ? null : (
             <>
             {hasForwardFallback && !hideForwardFallback && (

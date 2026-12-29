@@ -1038,7 +1038,7 @@ To replay the migration, quit the app, delete `.identity-migrated` and the
 restore the `com.processone.fluux*` ones. In the Flatpak, delete the
 `~/.var/app/net.process_one.fluux` sandbox instead.
 
-### Desktop E2EE plugin storage
+### Native E2EE plugin storage
 
 `TauriKeychainStorageBackend` implements the SDK `StorageBackend` for one bare
 account JID and one native namespace. Equivalent spellings of a bare JID address
@@ -1085,7 +1085,7 @@ Use a kernel that assigns a different mount UUID and statfs ID to the copy. Run
 `cargo test --locked --bin fluux detected_btrfs_duplicate_blocks_both_volumes -- --ignored --nocapture`.
 Both fixtures use disposable credentials.
 
-The desktop registrar checks `e2ee_omemo_availability` before opening this
+The native registrar checks `e2ee_omemo_availability` before opening this
 adapter. The probe does not open the sealed store. Flatpak stays blocked if
 its app data is on Btrfs or its filesystem cannot be identified; the
 sandbox hides the mount records needed to protect the original key.
@@ -1103,6 +1103,23 @@ no account or mode; it tells the view to reread the status of its active account
 A confirmed mode describes backing, not a live provider health or unlock check.
 The command doesn't change eligibility.
 
+Android and iOS use the same authenticated snapshots and per-account locks.
+Android puts both the snapshots and wrapped master keys in the app's non-backup
+storage. A non-exportable Android Keystore key wraps the per-account master keys
+and authenticates the slot name. iOS stores the master keys in a dedicated
+Keychain service, available after first unlock on that device only. iOS excludes
+the entire sealed store from backups before writing any account data so restore
+or device transfer cannot bring back snapshots and opt-in state without their
+master keys. Neither mobile OS falls back to a file containing an unwrapped
+master key. This store is not a cross-installation backup; if the phone cannot
+open its original key, Fluux does not silently replace it.
+
+On phones, the per-account OMEMO opt-in is a separate, atomic native write,
+confirmed before the app publishes the device. It is not inferred from WebView
+storage or from having a registered device. A missing decision for an existing
+sealed account or an unavailable policy blocks an unapproved plaintext send.
+Browser and desktop preference storage are unchanged.
+
 For an opted-in account, install the adapter under `omemo:2`; do not replace
 the OpenPGP storage backend. Turning OMEMO off withdraws that device's PEP
 entries rather than deleting local keys. Do not use `e2ee_store_delete` for
@@ -1110,7 +1127,8 @@ account erasure or wire `e2ee_store_erase_account` to ordinary logout. Invoke
 erasure only after the user confirms erasing that account's local E2EE data.
 A failed erasure may be retried explicitly.
 
-The opted-in desktop registrar also enables OMEMO 2 signed-prekey maintenance.
+The registrar also enables OMEMO 2 signed-prekey maintenance for opted-in
+accounts on desktop, Android and iOS.
 The 28-day schedule starts at confirmed publication, or at the first successful
 post-upgrade registration for a pre-existing key of unknown age. Bundle refills
 do not reset it. The sealed `omemo2/signed-prekeys` record holds the active key,

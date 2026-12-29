@@ -20,6 +20,7 @@ export const changelog: ChangelogEntry[] = [
       type: 'added',
       items: [
         'Verify an OpenPGP key with a live short-code check while both contacts have Fluux open. If the check cannot run, compare full fingerprints instead. Existing verifications stay in place; consider re-checking important contacts verified with an earlier short code.',
+        'On Android and iPhone, turn on OMEMO in Settings → Encryption → OMEMO to send and read encrypted messages in one-to-one chats. Your keys stay protected by the phone, and your device keeps its identity when you reopen Fluux. When OMEMO is off, Fluux shows an unreadable-message notice and asks before you reply without encryption in that chat.',
       ],
     }, {
       type: 'fixed',

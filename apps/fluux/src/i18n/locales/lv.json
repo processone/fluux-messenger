@@ -821,7 +821,7 @@
             "omemoNotReady": "Nav nosūtīts. OMEMO aizsardzība nav gatava. Pārbaudiet šifrēšanas iestatījumus un mēģiniet vēlreiz.",
             "omemoPlaintext": {
                 "title": "Vai sūtīt bez šifrēšanas?",
-                "message": "Šajā sarunā ir ziņojumi, kas šifrēti ar OMEMO, ko Fluux šajā ierīcē neatbalsta. Jūsu ziņojums tiks nosūtīts nešifrēts.",
+                "message": "Šajā sarunā ir ziņojumi, kas šifrēti ar OMEMO. Jūsu ziņojums tiks nosūtīts nešifrēts.",
                 "send": "Sūtīt nešifrētu"
             },
             "omemoLegacyTextOnly": "Ziņojums netika nosūtīts. Vecākā OMEMO versija neatbalsta šo ziņojuma veidu.",
@@ -852,6 +852,8 @@
             "previewVerification": "Šifrēts ziņojums · gaida verifikāciju",
             "encryptedDecrypting": "Šifrēta ziņa, atšifrēšana...",
             "encryptedDisabled": "Šifrēšana ir izslēgta. Ieslēdziet to iestatījumos",
+            "omemoWasOff": "OMEMO bija izslēgts · Šifrēts ziņojums",
+            "omemoWasOffTooltip": "Kad pienāca ziņojums, OMEMO bija izslēgts. Šī ierīce nevar to izlasīt.",
             "unsupportedMethodTooltip": "Šifrēts ar {{method}}, šī metode šajā ierīcē vēl netiek atbalstīta",
             "unsupportedMessage": "Šifrēts ziņojums: {{method}} netiek atbalstīts",
             "unsupportedMessageGeneric": "Šifrēts ziņojums: metode netiek atbalstīta",

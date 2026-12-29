@@ -818,7 +818,7 @@
             "omemoNotReady": "Ei lähetetty. OMEMO-suojaus ei ole valmis. Tarkista salausasetukset ja yritä uudelleen.",
             "omemoPlaintext": {
                 "title": "Lähetetäänkö salaamattomana?",
-                "message": "Tässä keskustelussa on OMEMOlla salattuja viestejä, mutta Fluux ei tue OMEMOa tällä laitteella. Viestisi lähetetään salaamattomana.",
+                "message": "Tässä keskustelussa on OMEMOlla salattuja viestejä. Viestisi lähetetään salaamattomana.",
                 "send": "Lähetä salaamattomana"
             },
             "omemoLegacyTextOnly": "Viestiä ei lähetetty. Vanha OMEMO-versio ei tue tätä viestityyppiä.",
@@ -849,6 +849,8 @@
             "previewVerification": "Salattu viesti · odottaa vahvistusta",
             "encryptedDecrypting": "Salattu viesti, puretaan salausta...",
             "encryptedDisabled": "Salaus poistettu käytöstä. Ota se käyttöön asetuksissa",
+            "omemoWasOff": "OMEMO oli pois käytöstä · Salattu viesti",
+            "omemoWasOffTooltip": "OMEMO oli pois käytöstä, kun viesti saapui. Tämä laite ei voi lukea sitä.",
             "unsupportedMethodTooltip": "Salattu menetelmällä {{method}}, tätä menetelmää tämä laite ei vielä tue",
             "unsupportedMessage": "Salattu viesti: {{method}} ei tueta",
             "unsupportedMessageGeneric": "Salattu viesti: menetelmää ei tueta",

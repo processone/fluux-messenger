@@ -2,8 +2,8 @@ import { connectionStore, E2EEPluginError, getBareJid } from '@fluux/sdk'
 import type { XMPPClient } from '@fluux/sdk/core'
 import type { OmemoPlugin } from '@fluux/omemo-plugin'
 import { platform } from '@/platform'
-import { useEncryptionSettingsStore } from '@/stores/encryptionSettingsStore'
-import { getOmemoAvailability } from './omemoAvailability'
+import { loadOmemoEnabled, saveOmemoEnabled, useEncryptionSettingsStore } from '@/stores/encryptionSettingsStore'
+import { getOmemoAvailability, supportsOmemoEndpoint } from './omemoAvailability'
 import { OMEMO_ID } from './omemoProtocolPreference'
 import { knownSealedAccountIdentity } from './sealedAccountIdentity'
 
@@ -53,9 +53,15 @@ export function endOmemoSleep(client: XMPPClient): boolean {
   return sleeping.delete(client)
 }
 
+function optedIn(manager: Manager): boolean {
+  if (platform().shell !== 'mobile') return settings().omemoEnabled
+  // A new mobile session cannot borrow a previous account's displayed setting.
+  try { return loadOmemoEnabled(manager.getAccountJid()) } catch { return false }
+}
+
 function readyForMaintenance(client: XMPPClient, manager: Manager): boolean {
-  return platform().shell === 'desktop' && connectionStore.getState().status === 'online' && !sleeping.has(client) &&
-    belongsToSession(client, manager) && settings().omemoEnabled && !withdrawing.has(manager) &&
+  return supportsOmemoEndpoint() && connectionStore.getState().status === 'online' && !sleeping.has(client) &&
+    belongsToSession(client, manager) && optedIn(manager) && !withdrawing.has(manager) &&
     !publicationPaused(manager.getAccountJid())
 }
 
@@ -105,10 +111,10 @@ async function getOrRegisterOmemo(client: XMPPClient, manager: Manager, checkAcc
   // The native namespace accepts lowercase ASCII names; the SDK ID also versions the plugin’s record prefix.
   client.setE2EEStorageBackend(new TauriKeychainStorageBackend(manager.getAccountJid(), 'omemo'), OMEMO_ID)
   const plugin = new OmemoPlugin({
-    legacyRotation: import.meta.env.VITE_OMEMO_LEGACY_ROTATION === 'true',
+    legacyRotation: platform().shell === 'desktop' && import.meta.env.VITE_OMEMO_LEGACY_ROTATION === 'true',
     rotationGuard: () => {
       accountGuard(client, manager)()
-      if (sleeping.has(client) || !settings().omemoEnabled || publicationPaused(manager.getAccountJid())) {
+      if (sleeping.has(client) || !optedIn(manager) || publicationPaused(manager.getAccountJid())) {
         throw new E2EEPluginError('transient', 'omemo-publication-paused', 'OMEMO publication is paused for this account')
       }
     },
@@ -119,7 +125,7 @@ async function getOrRegisterOmemo(client: XMPPClient, manager: Manager, checkAcc
 
 export function registerOmemo(client: XMPPClient): Promise<void> {
   const manager = client.e2ee
-  if (!manager || platform().shell !== 'desktop' || !settings().omemoEnabled || !belongsToSession(client, manager)) {
+  if (!manager || !supportsOmemoEndpoint() || !optedIn(manager) || !belongsToSession(client, manager)) {
     return Promise.resolve()
   }
   const account = manager.getAccountJid()
@@ -137,7 +143,7 @@ export function registerOmemo(client: XMPPClient): Promise<void> {
   const checkAccount = accountGuard(client, manager)
   const checkPublication = () => {
     checkAccount()
-    if (sleeping.has(client) || publicationPaused(account)) throw new Error('OMEMO publication is paused')
+    if (sleeping.has(client) || !optedIn(manager) || publicationPaused(account)) throw new Error('OMEMO publication is paused')
   }
   attempt.operation = (async () => {
     try {
@@ -167,7 +173,7 @@ export function registerOmemo(client: XMPPClient): Promise<void> {
 
 export async function turnOffOmemo(client: XMPPClient): Promise<void> {
   const manager = client.e2ee
-  if (!manager || platform().shell !== 'desktop') {
+  if (!manager || !supportsOmemoEndpoint()) {
     throw new E2EEPluginError('transient', 'omemo-offline', 'Connect to withdraw this OMEMO device')
   }
   const checkAccount = accountGuard(client, manager)
@@ -179,16 +185,17 @@ export async function turnOffOmemo(client: XMPPClient): Promise<void> {
     const plugin = await getOrRegisterOmemo(client, manager, checkAccount)
     await plugin.withdrawIdentity(checkAccount)
     checkAccount()
-    await unregisterOmemoForAccount(manager)
+    await unregisterOmemoForAccount(manager, checkAccount)
   } finally {
     withdrawing.delete(manager)
     resumeOmemoMaintenance(client)
   }
 }
 
-export async function unregisterOmemoForAccount(manager: Manager): Promise<void> {
+export async function unregisterOmemoForAccount(manager: Manager, checkAccount: () => void): Promise<void> {
   pauseOmemoMaintenance(manager)
-  settings().setOmemoEnabled(false)
+  await saveOmemoEnabled(manager.getAccountJid(), false, checkAccount)
+  checkAccount()
   settings().setOmemoRegistration(false)
   published.delete(manager)
   await manager.unregister(OMEMO_ID)

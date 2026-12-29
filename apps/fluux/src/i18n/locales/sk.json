@@ -823,7 +823,7 @@
             "omemoNotReady": "Neodoslané. Ochrana OMEMO nie je pripravená. Skontrolujte nastavenia šifrovania a skúste to znova.",
             "omemoPlaintext": {
                 "title": "Odoslať bez šifrovania?",
-                "message": "Táto konverzácia obsahuje správy šifrované pomocou OMEMO, ktoré Fluux na tomto zariadení nepodporuje. Vaša správa sa odošle nešifrovaná.",
+                "message": "Táto konverzácia obsahuje správy šifrované pomocou OMEMO. Vaša správa sa odošle nešifrovaná.",
                 "send": "Odoslať nešifrovane"
             },
             "omemoLegacyTextOnly": "Správa nebola odoslaná. Staršia verzia OMEMO nepodporuje tento typ správy.",
@@ -854,6 +854,8 @@
             "previewVerification": "Šifrovaná správa · čaká na overenie",
             "encryptedDecrypting": "Šifrovaná správa, dešifrovanie...",
             "encryptedDisabled": "Šifrovanie je vypnuté. Zapnite ho v nastaveniach",
+            "omemoWasOff": "OMEMO bolo vypnuté · Šifrovaná správa",
+            "omemoWasOffTooltip": "Pri prijatí správy bolo OMEMO vypnuté. Toto zariadenie ju nedokáže prečítať.",
             "unsupportedMethodTooltip": "Šifrované pomocou {{method}}, metóda, ktorú toto zariadenie zatiaľ nepodporuje",
             "unsupportedMessage": "Šifrovaná správa: {{method}} nie je podporovaný",
             "unsupportedMessageGeneric": "Šifrovaná správa: metóda nie je podporovaná",

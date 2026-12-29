@@ -14,13 +14,13 @@ OpenPGP (XEP-0373/0374) via Sequoia-PGP is the current E2EE layer on desktop and
 secrecy is provided via scheduled encryption subkey rotation. See `docs/ENCRYPTION.md` for
 details.
 
-### OMEMO (experimental on desktop)
+### OMEMO (experimental on native apps)
 
 OMEMO 2 (`urn:xmpp:omemo:2`) and legacy OMEMO text messaging are experimental, opt-in methods for one-to-one
 chats. OMEMO is off by default and appears under Settings → Encryption → OMEMO.
-The desktop plugin keeps its keys in the sealed store. Fluux
+Desktop, Android and iOS keep their OMEMO keys in a sealed store. Fluux
 leaves OMEMO off in Flatpak on Btrfs because the sandbox hides the mount records
-needed to protect the original key. Web and iOS can manage the account's device
+needed to protect the original key. The web app can manage the account's device
 lists but do not register an OMEMO plugin.
 
 The [library](../packages/omemo/README.md) implements both OMEMO 2 and legacy

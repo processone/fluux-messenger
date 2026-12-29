@@ -818,7 +818,7 @@
             "omemoNotReady": "Niet verzonden. OMEMO-bescherming is nog niet klaar. Controleer de versleutelingsinstellingen en probeer het opnieuw.",
             "omemoPlaintext": {
                 "title": "Zonder versleuteling verzenden?",
-                "message": "Dit gesprek bevat berichten die zijn versleuteld met OMEMO, wat Fluux op dit apparaat niet ondersteunt. Je bericht wordt onversleuteld verzonden.",
+                "message": "Dit gesprek bevat berichten die zijn versleuteld met OMEMO. Je bericht wordt onversleuteld verzonden.",
                 "send": "Onversleuteld verzenden"
             },
             "omemoLegacyTextOnly": "Bericht niet verzonden. De oudere versie van OMEMO ondersteunt dit type bericht niet.",
@@ -849,6 +849,8 @@
             "previewVerification": "Versleuteld bericht · wacht op verificatie",
             "encryptedDecrypting": "Versleuteld bericht, ontsleutelen...",
             "encryptedDisabled": "Versleuteling uitgeschakeld. Schakel deze in de instellingen in",
+            "omemoWasOff": "OMEMO stond uit · Versleuteld bericht",
+            "omemoWasOffTooltip": "OMEMO stond uit toen dit bericht binnenkwam. Dit apparaat kan het niet lezen.",
             "unsupportedMethodTooltip": "Versleuteld met {{method}}, een methode die dit apparaat nog niet ondersteunt",
             "unsupportedMessage": "Versleuteld bericht: {{method}} wordt niet ondersteund",
             "unsupportedMessageGeneric": "Versleuteld bericht: methode wordt niet ondersteund",
