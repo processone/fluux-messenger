@@ -164,12 +164,26 @@ fn strict_deadline_timer(
             Some(&queue),
         )
     };
-    let block = RcBlock::new(fire);
+    let block = RcBlock::new(move || {
+        tracing::debug!(
+            deadline_offset_ns = deadline_offset_ns(Instant::now(), deadline),
+            "Quit deadline timer fired"
+        );
+        fire();
+    });
     unsafe { timer.set_event_handler_with_block(RcBlock::as_ptr(&block)) };
     let remaining = deadline.saturating_duration_since(Instant::now());
     let start = DispatchTime::try_from(remaining).expect("quit delay is at most two seconds");
     timer.set_timer(start, DispatchTime::FOREVER.0, 0);
     timer
+}
+
+/// Nanoseconds from `deadline` to `now`, negative when `now` comes first.
+fn deadline_offset_ns(now: Instant, deadline: Instant) -> i64 {
+    match now.checked_duration_since(deadline) {
+        Some(late) => late.as_nanos() as i64,
+        None => -((deadline - now).as_nanos() as i64),
+    }
 }
 
 /// Runs the forced Tauri exit for app-menu Quit and Command-Q at the shared
@@ -294,6 +308,17 @@ mod tests {
         });
         let fired_at = receive.recv_timeout(Duration::from_secs(2));
         assert!(fired_at.expect("the exit fallback never fired") >= deadline);
+    }
+
+    #[test]
+    fn quit_deadline_offset_reads_an_early_callback_as_negative() {
+        // The live fallback checks read this offset: an early callback must
+        // not pass for an on-time one.
+        let deadline = Instant::now() + Duration::from_millis(5);
+        let early = deadline - Duration::from_nanos(1_500);
+        let late = deadline + Duration::from_micros(75);
+        assert_eq!(deadline_offset_ns(early, deadline), -1_500);
+        assert_eq!(deadline_offset_ns(late, deadline), 75_000);
     }
 
     #[test]
