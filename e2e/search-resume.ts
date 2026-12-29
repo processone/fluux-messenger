@@ -7,7 +7,7 @@ test('The iOS Search resume contract: the shell leaves an active Search field fo
   const field = page.getByRole('combobox')
   await field.fill('the')
 
-  // Headless tabs stay visible. Exercise the app's foreground handler here; UIKit delivers the real event in the simulator journey.
+  // Headless tabs stay visible. Exercise the app's foreground handler directly.
   const keptFocus = await field.evaluate(input => {
     document.dispatchEvent(new Event('visibilitychange'))
     return document.activeElement === input
