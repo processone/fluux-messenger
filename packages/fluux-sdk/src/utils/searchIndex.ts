@@ -53,6 +53,7 @@ const DB_VERSION = 7
 const TOKENS_STORE = 'search-tokens'
 const DOCS_STORE = 'search-docs'
 const META_STORE = 'search-meta'
+const ROOM_REFERENCE_BACKFILL_KEY = 'room-reference-backfill-complete'
 /** Time-sorted rows keyed `[token, -timestamp, docNo]`: negative time makes ascending keys newest first. */
 const POSTINGS_STORE = 'search-postings'
 /** Meta keys of the time-sorted index. */
@@ -353,6 +354,7 @@ function openSearchDB(targetDbName: string, onClosed: () => void, blockedTimeout
           void tx.objectStore(META_STORE).put({ key: POSTINGS_READY_KEY, value: '1' })
           void tx.objectStore(META_STORE).put({ key: FILTERS_READY_KEY, value: '1' })
           void tx.objectStore(META_STORE).put({ key: FILTERS_BUILD_KEY, value: FILTERS_BUILD })
+          void tx.objectStore(META_STORE).put({ key: ROOM_REFERENCE_BACKFILL_KEY, value: '1' })
         }
         // Guarded: a later version bump re-runs this callback on a store that
         // already has the index, and re-creating it throws ConstraintError,
@@ -695,6 +697,10 @@ function docSharesChatOwner(doc: DocEntry, message: Message): boolean {
     doc.from === message.from
 }
 
+function roomReplyReference(reply: RoomMessage['replyTo']): DocEntry['replyTo'] {
+  return reply ? { id: reply.id, ...(reply.to ? { to: reply.to } : {}) } : null
+}
+
 function createDocEntry(
   message: Message | RoomMessage,
   indexId: string,
@@ -722,7 +728,7 @@ function createDocEntry(
     doc.nick = message.nick
     if (message.occupantId) doc.occupantId = message.occupantId
     if (message.receivedAt) doc.receivedAt = message.receivedAt.getTime()
-    doc.replyTo = message.replyTo ? { id: message.replyTo.id, ...(message.replyTo.to ? { to: message.replyTo.to } : {}) } : null
+    doc.replyTo = roomReplyReference(message.replyTo)
     // The archive ids the room gave this message's edits name it in a reply too. They are
     // lookup keys only: ownership and removal read roomDocumentIdentityKeys, which omits them.
     doc.identityKeys = [...roomDocumentIdentityKeys(doc), ...correctionReferenceKeys(roomScope(message.roomJid), message)]
@@ -1806,6 +1812,70 @@ function docToResult(doc: DocEntry): SearchIndexResult {
 
 const BACKFILL_KEY = 'backfill-complete'
 const BACKFILL_BATCH_SIZE = 500
+const ROOM_REFERENCE_BATCH_SIZE = 100
+
+async function roomReferenceBackfillComplete(scopeJid: string | null): Promise<boolean> {
+  return !!(await startSearchRequest(scopeJid, db => db.get(META_STORE, ROOM_REFERENCE_BACKFILL_KEY)))
+}
+
+async function backfillRoomReferences(scope: ReturnType<typeof captureSearchMaintenance>): Promise<void> {
+  scope.assertCurrent()
+  if (await roomReferenceBackfillComplete(scope.jid)) return
+  scope.assertCurrent()
+  await messageCache.iterateAllMessages('room', ROOM_REFERENCE_BATCH_SIZE, async batch => {
+    scope.assertCurrent()
+    const sources = batch.flatMap(row => {
+      if (row.isRetracted || isNoLocalStore(row)) return []
+      const room = roomScope(row.roomJid)
+      const editKeys = correctionReferenceKeys(room, row)
+      return row.replyTo || editKeys.length ? [{ row, room, editKeys }] : []
+    })
+    if (!sources.length) return
+    const tx = await startSearchRequest(scope.jid, db => db.transaction(DOCS_STORE, 'readwrite'))
+    void tx.done.catch(() => {})
+    try {
+      const lookup = tx.store.index('identityKeys')
+      for (const { row, room, editKeys } of sources) {
+        scope.assertCurrent()
+        const keys = new Set(identityKeys(room, row))
+        const ids = new Set([row.id])
+        const copies = (await Promise.all([...keys].map(key => lookup.getAll(key)))).flat()
+        for (const doc of new Map(copies.map(copy => [copy.indexId, copy])).values()) {
+          if (archiveIdentityConflict(doc, row) || !docBelongsToRoomIdentityClosure(doc, row, keys, ids)) continue
+          const learnsReply = doc.replyTo === undefined && row.replyTo &&
+            (doc.body === row.body || (doc.stanzaId && doc.stanzaId === row.stanzaId))
+          const missingEdits = editKeys.filter(key => !doc.identityKeys?.includes(key))
+          if (!learnsReply && !missingEdits.length) continue
+          scope.assertCurrent()
+          // Only the references change. Re-indexing could discard text and archive-search-only matches.
+          await tx.store.put({
+            ...doc,
+            ...(learnsReply ? { replyTo: roomReplyReference(row.replyTo) } : {}),
+            ...(missingEdits.length ? { identityKeys: [...doc.identityKeys ?? roomDocumentIdentityKeys(doc), ...missingEdits] } : {}),
+          })
+        }
+      }
+      await tx.done
+    } catch (error) {
+      try { tx.abort() } catch { /* The failed request may already have aborted the transaction. */ }
+      await tx.done.catch(() => {})
+      throw error
+    }
+  })
+  await startSearchRequest(scope.jid, db => {
+    scope.assertCurrent()
+    return db.put(META_STORE, { key: ROOM_REFERENCE_BACKFILL_KEY, value: '1' })
+  })
+}
+
+/** Enrich the account's existing documents before a local search applies room mutes. */
+export async function migrateRoomSearchReferences(): Promise<void> {
+  if (!isIndexedDBAvailable()) return
+  const scope = captureSearchMaintenance()
+  if (await roomReferenceBackfillComplete(scope.jid)) return
+  scope.assertCurrent()
+  await maintainIndex(scope.jid, () => backfillRoomReferences(scope))
+}
 
 /**
  * The document-key format a completed backfill wrote. A chat document is keyed by
@@ -2461,6 +2531,7 @@ async function clearIndexStores(tx: SearchWriteTx): Promise<void> {
   await meta.put({ key: POSTINGS_READY_KEY, value: '1' })
   await meta.put({ key: FILTERS_READY_KEY, value: '1' })
   await meta.put({ key: FILTERS_BUILD_KEY, value: FILTERS_BUILD })
+  await meta.put({ key: ROOM_REFERENCE_BACKFILL_KEY, value: '1' })
 }
 
 async function clearIndexData(scope: string | null, assertCurrent: () => void): Promise<void> {
