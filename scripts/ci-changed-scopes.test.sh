@@ -47,7 +47,7 @@ echo "ci-changed-scopes:"
 
 # --- Rule 2: docs and metadata affect nothing ---------------------------------
 expect "root README"                 false false false README.md
-expect "nested doc"                  false false false docs/superpowers/plans/2026-07-28-ci-selective-tests.md
+expect "nested doc"                  false false false docs/qa/ipad-iphone-duo-simulators.md
 expect "agent instructions"          false false false .claude/CLAUDE.md
 expect "renovate config"             false false false renovate.json
 expect "project metadata"            false false false fluux-messenger.doap

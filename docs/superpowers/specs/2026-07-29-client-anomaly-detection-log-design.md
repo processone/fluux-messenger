@@ -887,10 +887,9 @@ Each stage is independently useful and independently revertable.
 | 4 | `resource/` **rates with denominators**, baseline, `npm run anomaly:review` incl. explicit retention pruning | The review loop closes and drift detection starts | none |
 | 5 | Four SDK seams (§5.5), then `xmpp-traffic/` and `pointer-regression` | The safe invariants requiring new SDK visibility | four read-only additions, measured (§5.5) |
 
-Stage 5 shipped in four slices, each with its own plan under `docs/superpowers/plans/`: 5a the
-outbound stanza seam, 5b the archive merge outcome, 5c the read-state generation, 5d the unread
-diagnostic. Three of the four seams turned out smaller than this design assumed, and each plan
-records what the code said instead.
+Stage 5 shipped in four slices covering outbound stanzas, archive merge outcomes,
+read-state generation and unread diagnostics. See the [invariant registry](../../ANOMALY_INVARIANTS.md)
+for the checks that use these signals.
 
 Stage 0 is separated out because the gate correction is a live pre-existing bug (§2.1) that is worth
 landing on its own, and because every later stage depends on the gate being right.

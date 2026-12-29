@@ -2,8 +2,7 @@
 
 **Date:** 2026-07-24
 **Status:** Approved after four review rounds. **Split during planning:** the throttle
-(§1, §2 items 1-4, §3, §4, §5.1/5.3/5.4) ships first — see
-[the plan](../plans/2026-07-24-throttled-persist.md). The compat-map removal (§2 item 5 and the
+(§1, §2 items 1-4, §3, §4, §5.1/5.3/5.4) ships first. The compat-map removal (§2 item 5 and the
 §5.2 compat/rebuild-fidelity tests) is deferred to its own cycle; see §2.2 below.
 
 ## Problem
