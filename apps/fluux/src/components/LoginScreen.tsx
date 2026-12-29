@@ -13,7 +13,7 @@ import { BrandMark } from './brand/BrandMark'
 import { detectRenderLoop } from '@/utils/renderLoopDetector'
 import { useConnectionStatus, useConnectionActions, useXMPPContext, deleteFastToken, classifyConnectionError, validateBareJid, connectionStore } from '@fluux/sdk'
 import { Loader2, KeyRound, Eye, EyeOff, Wrench, AlertTriangle } from 'lucide-react'
-import { saveSession } from '@/utils/sessionStorage'
+import { clearSession, getSession, saveSession } from '@/utils/sessionStorage'
 import { onSignInAccepted } from '@/utils/signInAccepted'
 import { getResource } from '@/utils/xmppResource'
 import {
@@ -36,12 +36,13 @@ import { useLoginPrefillStore } from '@/stores/loginPrefillStore'
 import { useLoginPrefillDeepLink } from '@/hooks/useLoginPrefillDeepLink'
 import { useToastStore } from '@/stores/toastStore'
 import { isWebSocketAddress } from '@/utils/webSocketAddress'
+import { nativeLocalWritesSettled, persistNativeLocalItems } from '@/utils/nativeLocalStorage'
 
 const STORAGE_KEY_SERVER = 'xmpp-last-server'
 const STORAGE_KEY_REMEMBER = 'xmpp-remember-me'
 
-// Android keeps one remembered sign-in in its own store, and this form keeps
-// its rules for it to Android: the other platforms' keychains are unchanged.
+// Android keeps one remembered sign-in in its own store, which orders its
+// logout erase among its saves (keychain.ts), so this form does not run it.
 function usesAndroidSavedSignIn(): boolean {
   const host = platform()
   return host.shell === 'mobile' && host.os === 'android'
@@ -147,9 +148,10 @@ export function LoginScreen({ claimConnection }: LoginScreenProps) {
   // The erase of the saved sign-in that the logout opening this form asked
   // for is not done (see deleteCredentials).
   const [eraseNotKept, setEraseNotKept] = useState(false)
+  const [choiceNotSaved, setChoiceNotSaved] = useState(false)
   const passwordKept = useSyncExternalStore(savedPasswordKept.subscribe, savedPasswordKept.getState)
-  // Android: the saved sign-in whose password fills the field, until the
-  // person types their own. Another account or server must not be sent it.
+  // The saved sign-in whose password fills the field, until the person types
+  // their own. Another account or server must not be sent it.
   const autofilledFrom = useRef<{ jid: string; server: string | null } | null>(null)
   const changeTarget = useCallback((next: { jid?: string; server?: string }) => {
     const saved = autofilledFrom.current
@@ -250,13 +252,11 @@ export function LoginScreen({ claimConnection }: LoginScreenProps) {
       // Only check keychain if we previously saved credentials (avoids prompt on first run)
       // Logout opens this form before its keychain erase runs, and that erase
       // can fail: a password it leaves must not reach the form, where the eye
-      // button would show it. Android: a link arriving during the read chooses
-      // the account too, and the record still holds an earlier account or
-      // server when saving the one chosen last failed: neither gets the saved
-      // password.
-      const android = usesAndroidSavedSignIn()
-      const keepSavedPasswordOut = () => getReconnectIntent() === 'logged-out' || (android && linkOwnsForm())
-      const chosenLast = (saved: StoredCredentials) => !android || !savedJid || savedSignInFits(saved, savedJid, savedServer ?? '')
+      // button would show it. A link arriving during the read chooses the
+      // account too, and the keychain still holds an earlier account or server
+      // when the one chosen last was not saved: neither gets the saved password.
+      const keepSavedPasswordOut = () => getReconnectIntent() === 'logged-out' || linkOwnsForm()
+      const chosenLast = (saved: StoredCredentials) => !savedJid || savedSignInFits(saved, savedJid, savedServer ?? '')
       if (usesKeychain && hasSavedCredentials() && !hasLinkPrefill && !keepSavedPasswordOut()) {
         // Wait for browser to paint the login screen before triggering keychain prompt
         // Double requestAnimationFrame ensures the paint has completed
@@ -266,7 +266,7 @@ export function LoginScreen({ claimConnection }: LoginScreenProps) {
         if (credentials && !keepSavedPasswordOut() && chosenLast(credentials)) {
           setJid(credentials.jid.trim())
           setPassword(credentials.password)
-          if (android) autofilledFrom.current = { jid: credentials.jid, server: credentials.server }
+          autofilledFrom.current = { jid: credentials.jid, server: credentials.server }
           setServer(credentials.server || '')
           setLoadedFromKeychain(true)
           setRememberMe(true)
@@ -489,8 +489,38 @@ export function LoginScreen({ claimConnection }: LoginScreenProps) {
     // Save JID and server for next time
     // Store the resolved server (not the raw input) so FAST token auto-reconnect
     // can use it even when the server field was left empty (hidden by default).
-    localStorage.setItem(STORAGE_KEY_JID, loginJid)
-    localStorage.setItem(STORAGE_KEY_SERVER, actualServer || server)
+    const lastTarget = { [STORAGE_KEY_JID]: loginJid, [STORAGE_KEY_SERVER]: actualServer || server }
+    setChoiceNotSaved(false)
+    if (platform().nativeLocalStorage) {
+      // An earlier submission may still be storing its choice; what it leaves on
+      // disk, not the copy read before it lands, is what this one compares with.
+      await nativeLocalWritesSettled(localStorage)
+      if (!formStillCurrent()) return
+    }
+    if (platform().nativeLocalStorage && Object.entries(lastTarget).some(([key, value]) => localStorage.getItem(key) !== value)) {
+      // On iPhone a plain write reaches the disk later and its failure goes unseen:
+      // startup would then still take the replaced account for the one chosen last
+      // and sign in to it. No sign-in starts before the new choice is on disk.
+      try {
+        await persistNativeLocalItems(localStorage, lastTarget)
+      } catch (error) {
+        console.error('Failed to save the chosen account:', error)
+        if (formStillCurrent()) {
+          // No sign-in started: an earlier attempt's error and diagnosis no longer apply.
+          connectionStore.getState().setError(null)
+          setChoiceNotSaved(true)
+        }
+        return
+      }
+    } else {
+      for (const [key, value] of Object.entries(lastTarget)) localStorage.setItem(key, value)
+    }
+    // A reload restores this tab's session before it reads the keychain: once
+    // this choice is stored, one another account or server left must not reopen
+    // it, even if this sign-in fails or an edit made meanwhile stops it here.
+    const heldSession = platform().nativeKeychain ? getSession() : null
+    if (heldSession && !savedSignInFits(heldSession, loginJid, server)) clearSession()
+    if (!formStillCurrent()) return
 
     // Save remember me preference
     localStorage.setItem(STORAGE_KEY_REMEMBER, rememberMe ? 'true' : 'false')
@@ -803,6 +833,13 @@ export function LoginScreen({ claimConnection }: LoginScreenProps) {
             <div role="alert" className="p-3 bg-fluux-red/20 border border-fluux-red/50 rounded-lg text-fluux-error text-sm flex gap-2">
               <AlertTriangle className="size-4 shrink-0 mt-0.5" aria-hidden="true" />
               <p>{t('login.savedPasswordNotErased')}</p>
+            </div>
+          )}
+
+          {choiceNotSaved && (
+            <div role="alert" className="p-3 bg-fluux-red/20 border border-fluux-red/50 rounded-lg text-fluux-error text-sm flex gap-2">
+              <AlertTriangle className="size-4 shrink-0 mt-0.5" aria-hidden="true" />
+              <p>{t('login.accountChoiceNotSaved')}</p>
             </div>
           )}
 

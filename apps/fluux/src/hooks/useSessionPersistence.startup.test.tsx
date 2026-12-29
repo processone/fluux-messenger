@@ -91,6 +91,13 @@ vi.mock('@fluux/sdk/react', () => ({
 }))
 
 const JID = 'user@example.com'
+// Android keeps its own store; iPhone and macOS stand for the other keychains,
+// which share this code.
+const SAVED_PASSWORD_PLATFORMS = [
+  { name: 'iPhone', shell: 'mobile', os: 'ios' },
+  { name: 'macOS', shell: 'desktop', os: 'macos' },
+  { name: 'Android', shell: 'mobile', os: 'android' },
+] as const
 const LOGIN_LINK = 'xmpp:alice@other.example?connect;server=wss://other.example/ws'
 const JOIN_LINK = 'xmpp:team@conference.example.com?join'
 
@@ -225,7 +232,7 @@ describe('useSessionPersistence — startup owner', () => {
       })
 
       it('leaves transient retry at the SDK default for a direct keychain startup', async () => {
-        seedKeychain(jid)
+        seedKeychain(jid, 'process-one.net')
         mockGetCredentials.mockResolvedValue({ jid: ` ${jid} `, password: 'keychain-password', server: '' })
 
         renderHook(() => useSessionPersistence())
@@ -241,7 +248,7 @@ describe('useSessionPersistence — startup owner', () => {
 
       it('keeps JavaScript keepalive and transient retries for the keychain error fallback', async () => {
         seedKeychain(jid, '')
-        mockGetCredentials.mockResolvedValue({ jid, password: 'retry-password', server: 'ignored.example' })
+        mockGetCredentials.mockResolvedValue({ jid, password: 'retry-password', server: null })
         statusHolder.value = 'error'
 
         renderHook(() => useSessionPersistence())
@@ -336,10 +343,10 @@ describe('useSessionPersistence — startup owner', () => {
       expect(localStorage.getItem(`fluux:fast-token:${JID}`)).toBeNull()
     })
 
-    // FLM-2167 review, the captain's choice: a password saved for another
-    // server is not sent to the server chosen since.
-    it('offers no fallback password on Android when it was saved for another server', async () => {
-      setPlatformForTesting({ shell: 'mobile', os: 'android' })
+    // A password saved for another server is not sent to the server chosen
+    // since: the person types it again.
+    it.each(SAVED_PASSWORD_PLATFORMS)('offers no fallback password on $name when it was saved for another server', async ({ shell, os }) => {
+      setPlatformForTesting({ shell, os })
       seedFastToken(JID, 'other.example.net')
       seedKeychain(JID, 'other.example.net')
       renderHook(() => useSessionPersistence())
@@ -492,10 +499,10 @@ describe('useSessionPersistence — startup owner', () => {
       expect(getSession()).toBeNull()
     })
 
-    // FLM-2167 review: Android's one record still holds an earlier account when
-    // saving the account entered last failed; startup must not reopen it.
-    it('does not reopen on Android a saved sign-in for another account than the last one entered', async () => {
-      setPlatformForTesting({ shell: 'mobile', os: 'android' })
+    // The keychain still holds an earlier account when the account entered
+    // last was not saved: startup must not reopen it.
+    it.each(SAVED_PASSWORD_PLATFORMS)('does not reopen on $name a saved sign-in for another account than the last one entered', async ({ shell, os }) => {
+      setPlatformForTesting({ shell, os })
       seedKeychain('second@example.com')
       mockGetCredentials.mockResolvedValue({ jid: 'first@example.com', password: 'first-pw', server: 'example.com' })
       const { result, rerender } = renderHook(() => useSessionPersistence())
@@ -506,10 +513,10 @@ describe('useSessionPersistence — startup owner', () => {
       expect(mockConnect).not.toHaveBeenCalled()
     })
 
-    // FLM-2167 review, the captain's choice: the saved password is bound to its
-    // server too, so a server chosen since asks for the password again.
-    it('does not reopen on Android a saved sign-in for another server than the last one entered', async () => {
-      setPlatformForTesting({ shell: 'mobile', os: 'android' })
+    // The saved password is bound to its server too: a server chosen since
+    // asks for the password again.
+    it.each(SAVED_PASSWORD_PLATFORMS)('does not reopen on $name a saved sign-in for another server than the last one entered', async ({ shell, os }) => {
+      setPlatformForTesting({ shell, os })
       seedKeychain(JID, 'other.example.net')
       const { result, rerender } = renderHook(() => useSessionPersistence())
       await waitFor(() => expect(mockGetCredentials).toHaveBeenCalled())
@@ -517,6 +524,50 @@ describe('useSessionPersistence — startup owner', () => {
       rerender()
       await waitFor(() => expect(result.current.startupPending).toBe(false))
       expect(mockConnect).not.toHaveBeenCalled()
+    })
+
+    // On iPhone a reload can land after the form stored another account or
+    // server, before it retired the tab session it replaced: that session must
+    // not reopen the earlier account, and one that fits the stored choice stays.
+    describe('when a reload on iPhone still holds the tab session of an earlier choice', () => {
+      const FIRST = 'first@example.com'
+      beforeEach(() => {
+        setPlatformForTesting({ shell: 'mobile', os: 'ios' })
+        saveSession(FIRST, 'session-pw', 'example.com')
+        mockGetCredentials.mockResolvedValue({ jid: FIRST, password: 'first-pw', server: 'example.com' })
+      })
+
+      it.each([
+        { change: 'account', jid: 'second@example.com', server: 'example.com' },
+        { change: 'server', jid: FIRST, server: 'other.example.net' },
+      ])('does not sign in with it once another $change is stored', async ({ jid, server }) => {
+        seedKeychain(jid, server)
+        const { result, rerender } = renderHook(() => useSessionPersistence())
+        await flush()
+        rerender()
+        await waitFor(() => expect(result.current.startupPending).toBe(false))
+        expect(mockConnect).not.toHaveBeenCalled()
+        expect(getSession()).toBeNull()
+      })
+
+      it('does not reconnect, and removes it, when nothing else is saved', async () => {
+        localStorage.setItem('xmpp-last-jid', 'second@example.com')
+        localStorage.setItem('xmpp-last-server', 'example.com')
+        expect(startupReconnectExpected()).toBe(false)
+        const { result } = renderHook(() => useSessionPersistence())
+        expect(result.current.startupPending).toBe(false)
+        await flush()
+        expect(mockConnect).not.toHaveBeenCalled()
+        expect(getSession()).toBeNull()
+      })
+
+      it('signs in with it when it fits the account and server stored', async () => {
+        seedKeychain(FIRST, 'example.com')
+        renderHook(() => useSessionPersistence())
+        await waitFor(() => expect(mockConnect).toHaveBeenCalledTimes(1))
+        expect(mockConnect).toHaveBeenCalledWith(expect.objectContaining({ jid: FIRST, password: 'session-pw' }))
+        expect(mockGetCredentials).not.toHaveBeenCalled()
+      })
     })
 
     // FLM-2167 review: a save that landed after an unticked Remember me sign-in

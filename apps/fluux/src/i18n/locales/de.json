@@ -70,6 +70,7 @@
         "keychainEraseNotKept": "Fluux konnte nicht sicherstellen, dass dein gespeichertes Passwort entfernt wurde, daher kann es noch auf diesem Gerät liegen. Melde dich ab, um es erneut zu versuchen, oder melde dich an, ohne „Angemeldet bleiben“ anzukreuzen.",
         "keychainEraseNotKeptWindows": "Fluux konnte nicht sicherstellen, dass dein gespeichertes Passwort entfernt wurde, daher kann es noch auf diesem Gerät liegen. Melde dich ab, um es erneut zu versuchen, oder melde dich an, ohne „Angemeldet bleiben“ anzukreuzen. Ein neuer Versuch findet ein Passwort, das eine frühere Fluux-Version gespeichert hat, möglicherweise nicht: Falls eines bleibt, entferne es in der Windows-Anmeldeinformationsverwaltung, wo sein Name genau deine Kontoadresse ist, direkt gefolgt von .com.processone.fluux.",
         "savedPasswordNotErased": "Dein gespeichertes Passwort konnte nicht von diesem Telefon entfernt werden. Fluux verwendet es nicht und versucht es erneut, wenn du dich das nächste Mal abmeldest oder ohne „Angemeldet bleiben“ anmeldest. Als letzter Ausweg entfernt das Löschen des Fluux-Speichers in den Android-Einstellungen das Passwort, löscht aber auch alle Daten von Fluux auf diesem Telefon, auch Nachrichten, die du behalten wolltest.",
+        "accountChoiceNotSaved": "Fluux hat dich nicht angemeldet, weil das gewählte Konto und der gewählte Server nicht auf diesem Telefon gespeichert werden konnten. Bitte versuche es erneut.",
         "connecting": "Verbinden...",
         "connect": "Verbinden",
         "showPassword": "Passwort anzeigen",

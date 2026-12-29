@@ -70,6 +70,7 @@
         "keychainEraseNotKept": "A Fluux nem tudta ellenőrizni, hogy a mentett jelszó törlődött-e, ezért lehet, hogy még ezen az eszközön van. Az újrapróbálkozáshoz jelentkezzen ki, vagy jelentkezzen be az „Emlékezz rám” bejelölése nélkül.",
         "keychainEraseNotKeptWindows": "A Fluux nem tudta ellenőrizni, hogy a mentett jelszó törlődött-e, ezért lehet, hogy még ezen az eszközön van. Az újrapróbálkozáshoz jelentkezzen ki, vagy jelentkezzen be az „Emlékezz rám” bejelölése nélkül. Az újrapróbálkozás nem feltétlenül talál meg egy jelszót, amelyet a Fluux egy korábbi verziója mentett: ha ilyen megmarad, törölje a Windows Hitelesítőadat-kezelőjében, ahol a neve pontosan a fiókja címe, közvetlenül utána pedig .com.processone.fluux áll.",
         "savedPasswordNotErased": "A mentett jelszót nem sikerült eltávolítani erről a telefonról. A Fluux nem fogja használni, és újra megpróbálja, amikor legközelebb kijelentkezel, vagy az „Emlékezz rám” nélkül jelentkezel be. Végső megoldásként a Fluux tárhelyének törlése az Android beállításaiban eltávolítja a jelszót, de a Fluux minden adatát is törli erről a telefonról, a megtartani kívánt üzeneteket is beleértve.",
+        "accountChoiceNotSaved": "A Fluux nem jelentkezett be, mert nem sikerült menteni erre a telefonra a kiválasztott fiókot és szervert. Próbáld újra.",
         "connecting": "Csatlakozás...",
         "connect": "Csatlakozás",
         "showPassword": "Jelszó megjelenítése",

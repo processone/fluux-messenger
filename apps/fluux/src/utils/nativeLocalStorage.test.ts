@@ -4,6 +4,7 @@ import {
   bootNativeLocalStorage,
   installNativeLocalStorage,
   isWebviewOnlyKey,
+  persistNativeLocalItems,
   type InstalledNativeStorage,
   type NativeStorageBackend,
   type StorageChange,
@@ -169,6 +170,37 @@ describe('installNativeLocalStorage', () => {
     await native.flush()
     expect(localStorage.length).toBe(0)
     expect(stored).toEqual({})
+  })
+
+  // Startup reads the account and server entered last together: a sign-in to
+  // another one stores both on disk before it starts, or leaves both as they were.
+  it('stores confirmed items in one native write, visible only once stored, or not at all', async () => {
+    const { backend, stored, changes } = fakeBackend({ 'xmpp-last-jid': 'alice@example.com', 'xmpp-last-server': 'example.com' })
+    install({ ...stored }, backend)
+    const chosen = { 'xmpp-last-jid': 'bob@example.org', 'xmpp-last-server': 'example.org' }
+    let store!: () => void
+    vi.mocked(backend.apply).mockImplementationOnce(async (change) => {
+      await new Promise<void>((resolve) => { store = resolve })
+      changes.push(change)
+      Object.assign(stored, change.set)
+    })
+
+    const saved = persistNativeLocalItems(localStorage, chosen)
+    await vi.waitFor(() => expect(store).toBeTypeOf('function'))
+    expect(localStorage.getItem('xmpp-last-jid')).toBe('alice@example.com')
+    store()
+    await saved
+
+    expect(changes).toEqual([{ clear: false, set: chosen, remove: [] }])
+    expect(localStorage.getItem('xmpp-last-jid')).toBe('bob@example.org')
+    expect(localStorage.getItem('xmpp-last-server')).toBe('example.org')
+
+    vi.mocked(backend.apply).mockRejectedValueOnce(new Error('No space left on device'))
+    await expect(persistNativeLocalItems(localStorage, { 'xmpp-last-jid': 'carol@example.net', 'xmpp-last-server': 'example.net' }))
+      .rejects.toThrow('No space left on device')
+    expect(localStorage.getItem('xmpp-last-jid')).toBe('bob@example.org')
+    expect(localStorage.getItem('xmpp-last-server')).toBe('example.org')
+    expect(stored).toEqual(chosen)
   })
 
   it('leaves sessionStorage alone', () => {
