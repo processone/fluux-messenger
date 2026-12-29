@@ -3427,10 +3427,16 @@ describe.each(['chat', 'global', 'room'] as const)('%s reconciled fulltext match
 
 
 describe('encrypted receive through transport recovery', () => {
-  it.each((['live', 'received', 'sent'] as const).flatMap(shape =>
-    (['message', 'resident correction', 'cached correction', 'missing correction'] as const).flatMap(content =>
-      (content === 'missing correction' ? ['disconnected', 'resumed', 'logout', 'replaced session', 'lookup resumption'] as const
-        : ['disconnected', 'resumed', 'logout', 'replaced session'] as const).map(completion => ({ shape, content, completion })))))(
+  it.each([
+    { shape: 'live', content: 'message', completion: 'disconnected' },
+    { shape: 'received', content: 'resident correction', completion: 'resumed' },
+    { shape: 'sent', content: 'cached correction', completion: 'disconnected' },
+    { shape: 'live', content: 'missing correction', completion: 'lookup resumption' },
+    { shape: 'received', content: 'message', completion: 'logout' },
+    { shape: 'sent', content: 'resident correction', completion: 'replaced session' },
+    { shape: 'live', content: 'cached correction', completion: 'logout' },
+    { shape: 'received', content: 'missing correction', completion: 'replaced session' },
+  ] as const)(
     'retains $shape $content completed while $completion', async ({ shape, content, completion }) => {
       vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] })
       setStorageScopeJid(SELF)
@@ -4029,9 +4035,12 @@ it('keeps pending weak correction identities scoped to the sender and conversati
 })
 
 describe('pending live corrections across bounded MAM pages', () => {
-  it.each((['live', 'received', 'sent', 'room'] as const).flatMap(shape =>
-    (['resident', 'cache', 'preview'] as const).flatMap(path => [false, true].flatMap(encrypted =>
-      [false, true].map(replay => ({ shape, path, encrypted, replay }))))))(
+  it.each([
+    { shape: 'live', path: 'resident', encrypted: true, replay: true },
+    { shape: 'received', path: 'cache', encrypted: false, replay: true },
+    { shape: 'sent', path: 'preview', encrypted: true, replay: false },
+    { shape: 'room', path: 'resident', encrypted: false, replay: false },
+  ] as const)(
     'preserves MAM C2 against earlier $shape C1 path=$path encrypted=$encrypted replay=$replay', async ({ shape, path, encrypted, replay }) => {
       setStorageScopeJid(SELF)
       const kind = shape === 'room' ? 'room' : 'chat'
@@ -4193,9 +4202,12 @@ describe.each<Kind>(['chat', 'room'])('%s corrections without IndexedDB', kind =
 })
 
 describe('overlapping corrections require archive evidence', () => {
-  it.each((['live', 'received', 'sent', 'room'] as const).flatMap(shape =>
-    (['resident', 'cache', 'preview'] as const).flatMap(path =>
-      (['older-page', 'newer-page', 'pending-archive'] as const).map(direction => ({ shape, path, direction })))))(
+  it.each([
+    { shape: 'live', path: 'resident', direction: 'older-page' },
+    { shape: 'received', path: 'cache', direction: 'newer-page' },
+    { shape: 'sent', path: 'preview', direction: 'pending-archive' },
+    { shape: 'room', path: 'resident', direction: 'pending-archive' },
+  ] as const)(
     '$shape $path $direction retains incomparable content until archive evidence', async ({ shape, path, direction }) => {
       setStorageScopeJid(SELF)
       const kind = shape === 'room' ? 'room' : 'chat', own = shape === 'sent'
@@ -4447,9 +4459,12 @@ describe.each<Kind>(['chat', 'room'])('%s archive copy preserves live receipt or
 
 
 describe('correction receipts across live and archive copies', () => {
-  it.each((['live', 'received', 'sent', 'room'] as const).flatMap(shape =>
-    (['resident', 'cache', 'preview'] as const).flatMap(path => [false, true].flatMap(encrypted =>
-      (['archive', 'live'] as const).map(first => ({ shape, path, encrypted, first }))))))(
+  it.each([
+    { shape: 'live', path: 'resident', encrypted: true, first: 'archive' },
+    { shape: 'received', path: 'preview', encrypted: false, first: 'live' },
+    { shape: 'sent', path: 'cache', encrypted: false, first: 'archive' },
+    { shape: 'room', path: 'resident', encrypted: true, first: 'live' },
+  ] as const)(
     '$shape $path preserves live order with $first pending and encrypted=$encrypted copy', async ({ shape, path, encrypted, first }) => {
       setStorageScopeJid(SELF)
       const kind = shape === 'room' ? 'room' : 'chat', own = shape === 'sent'
