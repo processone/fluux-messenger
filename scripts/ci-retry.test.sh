@@ -58,7 +58,15 @@ check "a timed-out try leaves no descendant in its group running" "1" "$?"
 # A try that fails before its limit can still leave a process it started, as a
 # cut apt-get leaves its download method. Only the try's process group is ended:
 # a process of the same name that the try did not start keeps running.
-cp "$(command -v sleep)" "$WORK/held-lock"
+#
+# held-lock is a script rather than a copy of sleep: a multi-call coreutils, as
+# on Ubuntu 26.04, refuses to run under a name it does not know. Its interpreter
+# is named by absolute path, so the process keeps the script's name (through env
+# it would take the interpreter's), and it waits on a FIFO nobody writes rather
+# than in a child process, so ending it leaves nothing running.
+mkfifo "$WORK/never"
+printf '#!%s\nread -t "$1" <> "%s"\n' "$BASH" "$WORK/never" > "$WORK/held-lock"
+chmod +x "$WORK/held-lock"
 "$WORK/held-lock" 60 &
 bystander=$!
 bash "$RETRY" 1 5 bash -c '"$2" 60 & echo $! > "$1"; exit 3' _ "$WORK/left" "$WORK/held-lock" >/dev/null 2>&1
