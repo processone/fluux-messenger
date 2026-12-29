@@ -45,7 +45,6 @@ import { blockingStore } from '../stores/blockingStore'
 import { consoleStore } from '../stores/consoleStore'
 import { ignoreStore } from '../stores/ignoreStore'
 import { pinnedStore } from '../stores/pinnedStore'
-import { detectPlatform } from './platform'
 import { isDeadSocketError } from './modules/connectionUtils'
 import { ownAvatarKeyForSender } from './modules/avatarMetadata'
 import { reportRawStanzasSent } from './modules/smPatches'
@@ -529,10 +528,6 @@ export class XMPPClient {
     // generating ids. Installed here (not as an import-time side effect) so
     // it survives tree-shaking and covers the /core entry point too.
     ensureCryptoRandomUUID()
-
-    // Detect platform early for caps/client identification
-    // This is async but we fire-and-forget; the result is cached for later use
-    void detectPlatform()
 
     Object.defineProperty(this, queryPepNodeSymbol, {
       configurable: false,
