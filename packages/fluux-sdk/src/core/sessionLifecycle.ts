@@ -30,7 +30,7 @@ import {
 import { NS_CARBONS, NS_P1_PUSH_WEBPUSH } from './namespaces'
 import { getLocalPart } from './jid'
 import { logInfo, logWarn } from './logger'
-import { getCachedPlatform } from './platform'
+import { getPlatform } from './platform'
 import { SDK_VERSION } from '../version'
 import { generateUUID } from '../utils/uuid'
 import { raceDeadline } from '../utils/deadline'
@@ -132,7 +132,7 @@ export class SessionLifecycleEngine {
     // leak across sessions — server capabilities can change between logins.
     this.deps.discovery.resetSessionCache()
 
-    const platform = getCachedPlatform() ?? 'unknown'
+    const platform = getPlatform()
     logInfo(`SDK v${SDK_VERSION}, platform: ${platform}, session #${generation}`)
 
     // Transition presence machine to connected state

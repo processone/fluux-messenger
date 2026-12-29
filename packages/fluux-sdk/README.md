@@ -26,6 +26,8 @@ Fluux SDK push the cursor to the maximum to decouple as much as possible UI from
 
 The SDK is designed as a **headless XMPP client**. This means it handles all XMPP protocol complexity internally, exposing only a clean, simple API to your application.
 
+Tauri hosts should register the native OS plugin (`tauri_plugin_os::init()`) so the SDK can identify Android and iOS clients as mobile. Without the plugin, a Tauri host is identified as desktop. Browsers and headless Node consumers do not need a native plugin.
+
 ### Signal Flow
 
 ```

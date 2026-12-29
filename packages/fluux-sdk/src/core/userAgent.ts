@@ -18,7 +18,7 @@
 
 import { xml, Element } from '@xmpp/client'
 import { generateUUID } from '../utils/uuid'
-import { getCachedPlatform, type Platform } from './platform'
+import { getClientNameForPlatform, getPlatform } from './platform'
 
 const STORAGE_KEY_ID = 'fluux:user-agent-id'
 const STORAGE_KEY_DEVICE = 'fluux:user-agent-device'
@@ -82,18 +82,6 @@ export function clearUserAgentIdentity(): void {
   }
 }
 
-function defaultDeviceName(platform: Platform | null): string {
-  switch (platform) {
-    case 'mobile':
-      return 'Fluux Mobile'
-    case 'desktop':
-      return 'Fluux Desktop'
-    case 'web':
-    default:
-      return 'Fluux Web'
-  }
-}
-
 /**
  * Read a user-supplied device name override, or null if none is set.
  * Callers should prefer `getEffectiveDeviceName()` unless they need to
@@ -136,7 +124,7 @@ export function setUserAgentDeviceName(name: string | null): void {
  * "Fluux Mobile").
  */
 export function getEffectiveDeviceName(): string {
-  return getUserAgentDeviceName() ?? defaultDeviceName(getCachedPlatform())
+  return getUserAgentDeviceName() ?? getClientNameForPlatform(getPlatform())
 }
 
 /**
