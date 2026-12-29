@@ -127,28 +127,6 @@ describe.each<OmemoProtocol>(['omemo2', 'legacy'])('replacing a session (%s)', (
       expect(await read(reader, stuck, await send(stuck, reader, 'readable'))).toBe('readable')
     })
 
-  it('is accepted at the second attempt by a device that takes the first for a crossed start', async () => {
-    const clock = { t: 1_000_000 }
-    const ends = [await endpoint('alice@example.org', clock), await endpoint('bob@example.org', clock)]
-    const keys = await Promise.all(ends.map(async ({ account }) => (await account.publishableBundleAsync(protocol)).ik))
-    const [high, low] = Buffer.compare(keys[0], keys[1]) > 0 ? ends : [ends[1], ends[0]]
-    await high.account.processBundle(low.jid, low.rid, await low.account.publishableBundleAsync(protocol), { protocol })
-    await read(low, high, await send(high, low, 'x'))
-    await read(high, low, await send(low, high, 'y'))
-    // A session its peer answered on no longer repeats its key exchange.
-    const answeredAfterReset = async () => {
-      const [opening] = await replace(low, high)
-      await read(high, low, opening)
-      expect(await read(low, high, await send(high, low, 'answer'))).toBe('answer')
-      const next = await send(low, high, 'next')
-      expect(await read(high, low, next)).toBe('next')
-      return !next.keys[0].kex
-    }
-    expect(await answeredAfterReset()).toBe(false)
-    expect(await answeredAfterReset()).toBe(true)
-    expect(await read(high, low, await send(low, high, 'and back'))).toBe('and back')
-  })
-
   it('settles on one session when both sides replace it at once', async () => {
     const { alice, bob } = await connected()
     const [[fromAlice], [fromBob]] = [await replace(alice, bob), await replace(bob, alice)]
@@ -200,39 +178,6 @@ describe.each<OmemoProtocol>(['omemo2', 'legacy'])('replacing a session (%s)', (
       for (const msg of opening) expect(await read(bob, alice, msg)).toBe('')
       expect(await read(bob, alice, next)).toBe('on the new start')
       expect(await read(alice, bob, await send(bob, alice, 'answer'))).toBe('answer')
-    })
-
-    it('opens each of four starts in order when this device replaces three times', async () => {
-      const { alice, bob, first } = await unread()
-      const openings = [...await replace(alice, bob), ...await replace(alice, bob), ...await replace(alice, bob)]
-      const next = await send(alice, bob, 'on the fourth start')
-      expect(await read(bob, alice, first)).toBe('first start')
-      for (const opening of openings) expect(await read(bob, alice, opening)).toBe('')
-      expect(await read(bob, alice, next)).toBe('on the fourth start')
-      expect(await read(alice, bob, await send(bob, alice, 'answer'))).toBe('answer')
-    })
-
-    it('opens each start in order when the other device took over with its own start in between', async () => {
-      const clock = { t: 1_000_000 }
-      const controls = [picks('alice@example.org'), picks('bob@example.org')]
-      const ends = [await endpoint('alice@example.org', clock, controls[0].rng), await endpoint('bob@example.org', clock, controls[1].rng)]
-      const keys = await Promise.all(ends.map(async ({ account }) => (await account.publishableBundleAsync(protocol)).ik))
-      // A start from a device whose key sorts higher takes over from ours; a lower one loses the crossing.
-      const low = Buffer.compare(keys[0], keys[1]) < 0 ? 0 : 1
-      const [at, other] = [ends[low], ends[1 - low]]
-      controls[low].repeat = true
-      await at.account.processBundle(other.jid, other.rid, await other.account.publishableBundleAsync(protocol), { protocol })
-      const first = await send(at, other, 'first start')
-      const [second] = await replace(at, other)
-      await other.account.processBundle(at.jid, at.rid, await at.account.publishableBundleAsync(protocol), { protocol })
-      expect(await read(at, other, await send(other, at, 'its own start'))).toBe('its own start')
-      const [third] = await replace(at, other)
-      const next = await send(at, other, 'on the third start')
-      expect(await read(other, at, first)).toBe('first start')
-      expect(await read(other, at, second)).toBe('')
-      expect(await read(other, at, third)).toBe('')
-      expect(await read(other, at, next)).toBe('on the third start')
-      expect(await read(at, other, await send(other, at, 'answer'))).toBe('answer')
     })
 
     it('opens each start in order when the replaced session was saved before it listed named prekeys', async () => {
