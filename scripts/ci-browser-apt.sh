@@ -121,7 +121,9 @@ SOURCES
 
 refresh() {
     # Strict mode rejects partial acquisitions; quiet output avoids logging credentials in mirror errors.
-    sudo env -u CI_RETRY_CLEANUP scripts/ci-retry.sh "$1" 90 bash -c 'apt-get -o APT::Update::Error-Mode=any update >/dev/null 2>&1' ||
+    # After a cut try, the cleanup ends any apt process the try left holding the lists lock
+    # and puts the runner's next mirror first, so the next try does not ask the same slow mirror.
+    sudo env CI_RETRY_CLEANUP=scripts/ci-apt-cleanup.sh scripts/ci-retry.sh "$1" 90 bash -c 'apt-get -o APT::Update::Error-Mode=any update >/dev/null 2>&1' ||
         fail 'strict APT refresh failed after bounded retries; Playwright dependency installation did not start'
 }
 

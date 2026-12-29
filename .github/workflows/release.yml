@@ -385,10 +385,25 @@ jobs:
           ref: refs/tags/${{ env.RELEASE_TAG }}
           persist-credentials: false
 
+      # A dispatch from main for an existing tag installs with the reviewed
+      # workflow's own scripts, which an older tag may not have.
+      - name: Checkout the reviewed package install tooling
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: release-workflow
+          sparse-checkout: |
+            scripts/ci-apt-install.sh
+            scripts/ci-apt-next-mirror.sh
+            scripts/ci-apt-prepare.sh
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      # Bounded download tries; a try that fails or stalls is followed by one that
+      # asks the runner's next Ubuntu mirror first.
       - name: Install Linux dependencies
         run: |
-          sudo apt-get update
-          sudo apt-get install -y \
+          sudo release-workflow/scripts/ci-apt-install.sh \
             libwebkit2gtk-4.1-dev \
             libayatana-appindicator3-dev \
             librsvg2-dev \
@@ -511,7 +526,7 @@ jobs:
       - name: Build Flatpak
         run: |
           # Install flatpak-builder
-          sudo apt-get install -y flatpak flatpak-builder
+          sudo release-workflow/scripts/ci-apt-install.sh flatpak flatpak-builder
           flatpak remote-add --user --if-not-exists flathub https://flathub.org/repo/flathub.flatpakrepo
 
           VERSION="${RELEASE_TAG#v}"
@@ -579,10 +594,25 @@ jobs:
           ref: refs/tags/${{ env.RELEASE_TAG }}
           persist-credentials: false
 
+      # A dispatch from main for an existing tag installs with the reviewed
+      # workflow's own scripts, which an older tag may not have.
+      - name: Checkout the reviewed package install tooling
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: release-workflow
+          sparse-checkout: |
+            scripts/ci-apt-install.sh
+            scripts/ci-apt-next-mirror.sh
+            scripts/ci-apt-prepare.sh
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      # Bounded download tries; a try that fails or stalls is followed by one that
+      # asks the runner's next Ubuntu mirror first.
       - name: Install Linux dependencies
         run: |
-          sudo apt-get update
-          sudo apt-get install -y \
+          sudo release-workflow/scripts/ci-apt-install.sh \
             libwebkit2gtk-4.1-dev \
             libayatana-appindicator3-dev \
             librsvg2-dev \

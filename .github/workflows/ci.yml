@@ -96,6 +96,9 @@ jobs:
       - name: Test the bounded apt install
         run: scripts/ci-apt-install.test.sh
 
+      - name: Test the apt retry cleanup
+        run: scripts/ci-apt-cleanup.test.sh
+
       # The PR's file list comes from the API rather than `git diff`: it is the
       # diff GitHub itself computes, so it is immune to force-pushes, rebases
       # and shallow clones, and needs no fetch-depth tuning. A failure here
@@ -249,7 +252,7 @@ jobs:
 
       - name: Compute apt package cache key
         id: apt-cache-key
-        run: echo "key=apt-debs-$ImageOS-$ImageVersion" >> "$GITHUB_OUTPUT"
+        run: echo "key=apt-debs-$ImageOS-$ImageVersion-${{ hashFiles('scripts/ci-rust-apt.sh') }}" >> "$GITHUB_OUTPUT"
 
       - name: Restore apt package cache
         uses: actions/cache/restore@v6
@@ -586,11 +589,12 @@ jobs:
       # time — but the azure apt mirror can be very slow at certain times of day, so the
       # downloaded .deb files are cached and pre-seeded into apt's archive dir. apt validates
       # cached debs by hash and re-downloads only what changed, so a stale cache degrades
-      # gracefully. Keyed on the runner image version (package versions roll with it, ~weekly);
-      # restore-only here — the shared cache is seeded from main by playwright-cache.yml.
+      # gracefully. Keyed on the runner image version (package versions roll with it, ~weekly)
+      # and on the Rust jobs' package list, which the same cache holds; restore-only here —
+      # the shared cache is seeded from main by playwright-cache.yml.
       - name: Compute apt package cache key
         id: apt-cache-key
-        run: echo "key=apt-debs-$ImageOS-$ImageVersion" >> "$GITHUB_OUTPUT"
+        run: echo "key=apt-debs-$ImageOS-$ImageVersion-${{ hashFiles('scripts/ci-rust-apt.sh') }}" >> "$GITHUB_OUTPUT"
 
       - name: Restore apt package cache
         uses: actions/cache/restore@v6
@@ -607,8 +611,9 @@ jobs:
             echo "Seeded $(ls "$HOME"/.apt-debs/*.deb 2>/dev/null | wc -l) cached .deb file(s)"
           fi
 
-      # A stalled mirror is cut and retried rather than left to the 30-minute backstop. The
-      # wrapper runs as root so its timeout can kill apt itself, not only sudo.
+      # A stalled mirror is cut and retried rather than left to the 30-minute backstop, and
+      # the cleanup after a cut try puts the runner's next Ubuntu mirror first. The wrapper
+      # runs as root so its timeout can kill apt itself, not only sudo.
       - name: Install Playwright OS dependencies
         env:
           CI_RETRY_CLEANUP: scripts/ci-apt-cleanup.sh
@@ -680,11 +685,11 @@ jobs:
         uses: actions/checkout@v7
 
       # Same shared .deb cache as the browser jobs, seeded from main by
-      # playwright-cache.yml. A stalled mirror is cut rather than left to the 30-minute
-      # backstop, and the next try asks the runner's next Ubuntu mirror.
+      # playwright-cache.yml with these packages too. A stalled mirror is cut rather than
+      # left to the 30-minute backstop, and the next try asks the runner's next Ubuntu mirror.
       - name: Compute apt package cache key
         id: apt-cache-key
-        run: echo "key=apt-debs-$ImageOS-$ImageVersion" >> "$GITHUB_OUTPUT"
+        run: echo "key=apt-debs-$ImageOS-$ImageVersion-${{ hashFiles('scripts/ci-rust-apt.sh') }}" >> "$GITHUB_OUTPUT"
 
       - name: Restore apt package cache
         uses: actions/cache/restore@v6
@@ -699,14 +704,7 @@ jobs:
           if [ -d "$HOME/.apt-debs" ]; then
             sudo cp "$HOME"/.apt-debs/*.deb /var/cache/apt/archives/ 2>/dev/null || true
           fi
-          sudo scripts/ci-apt-install.sh \
-            libwebkit2gtk-4.1-dev \
-            libayatana-appindicator3-dev \
-            librsvg2-dev \
-            patchelf \
-            libxss-dev \
-            libdbus-1-dev \
-            desktop-file-utils
+          sudo scripts/ci-rust-apt.sh
 
       - name: Validate Linux packaging metadata
         run: bash scripts/check-linux-packaging.sh
