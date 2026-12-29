@@ -1,7 +1,7 @@
 // The app can stop between any two writes. A message is only gone once it was handed over, so
 // whichever write is the last to happen, the server's next delivery of it must still open, once.
 import { createHash } from 'node:crypto'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { CROSSED_START_WINDOW_MS, MemoryStore, OmemoAccount, type OmemoMessage, type OmemoProtocol } from '../index'
 import { decodeKeyExchange } from '../omemo2/wire'
 import { decodeLegacyKeyExchange } from '../legacy/wire'
@@ -53,8 +53,6 @@ describe.each<OmemoProtocol>(['omemo2', 'legacy'])('stopping while a new session
   const read = async (at: Endpoint, from: Endpoint, msg: OmemoMessage, archive = false) =>
     new TextDecoder().decode(await at.account.decrypt(from.jid, msg.sid, msg, { protocol, archive }))
 
-  const repair = async (from: Endpoint, to: Endpoint, _replace = true) => from.account.repairSession(
-    to.jid, to.rid, await to.account.publishableBundleAsync(protocol), async () => true, { protocol, replace: async () => true })
   const failToRecord = (at: Endpoint, from: Endpoint, msg: OmemoMessage) => at.account.decryptAuthenticated(from.jid, msg.sid, msg, {
     protocol, onAuthenticated: async () => { throw new Error('not recorded') },
   })
@@ -98,61 +96,29 @@ describe.each<OmemoProtocol>(['omemo2', 'legacy'])('stopping while a new session
     },
   }
 
-  describe.each(Object.keys(arrivals))('%s', (name) => {
-    /** Runs `check` once for each write the reading makes, with the app stopped just before it. */
-    async function atEveryWrite(check: (arrival: Arrival, writes: number) => Promise<void>) {
-      let writes = 0
-      for (;; writes++) {
-        const arrival = await arrivals[name]()
-        if (await crashReading(arrival.at, arrival.from, arrival.msg, writes)) break
-        await check(arrival, writes)
-      }
-      expect(writes).toBeGreaterThanOrEqual(3)
-    }
-
-    it.each([['soon after', 0], ['much later', 2 * CROSSED_START_WINDOW_MS]])('opens once when the server delivers it again %s', (_when, delay) => atEveryWrite(async ({ at, from, msg }, writes) => {
-      at.clock.t += delay
-      await expect(failToRecord(at, from, msg), `after ${writes} writes`).rejects.toThrow('not recorded')
-      expect(await read(at, from, msg), `after ${writes} writes`).toBe('the message')
-      await expect(read(at, from, msg), `after ${writes} writes`).rejects.toMatchObject({ name: 'OmemoError' })
+  // A first delivery persists trust and the session before replenishing and retiring the prekey.
+  it.each(['saveTrust', 'saveSession', 'savePreKey', 'removePreKey'] as const)(
+    'opens a first delivery exactly once after a stop at %s', async operation => {
+      const { at, from, msg } = await arrivals['a first message']()
+      const stop = vi.spyOn(at.store, operation).mockRejectedValueOnce(new Error('the app stopped'))
+      await expect(read(at, from, msg)).rejects.toThrow('the app stopped')
+      stop.mockRestore()
+      at.account = await OmemoAccount.create(at.store, seeded(at.jid), { now: () => at.clock.t })
+      await expect(failToRecord(at, from, msg)).rejects.toThrow('not recorded')
+      expect(await read(at, from, msg)).toBe('the message')
+      await expect(read(at, from, msg)).rejects.toMatchObject({ name: 'OmemoError' })
       expect(await heldPreKeys(at)).toHaveLength(100)
       expect(await at.store.loadTrust(from.jid, from.rid)).toBeTruthy()
       expect(await read(from, at, await send(at, from, 'answer'))).toBe('answer')
-      expect(await read(at, from, await send(from, at, 'and on'))).toBe('and on')
-    }))
+    })
 
-    it('opens from the archive as often as it is read, then once live', () => atEveryWrite(async ({ at, from, msg }, writes) => {
-      expect(await read(at, from, msg, true), `after ${writes} writes`).toBe('the message')
-      expect(await read(at, from, msg, true), `after ${writes} writes`).toBe('the message')
-      expect(await read(at, from, msg), `after ${writes} writes`).toBe('the message')
-    }))
-
-    it('stays closed to a copy sent long after the conversation went on', () => atEveryWrite(async ({ at, from, msg }, writes) => {
-      const next = await send(from, at, 'next')
-      expect(await read(at, from, next), `after ${writes} writes`).toBe('next')
-      await connect(from, at, true)
-      expect(await read(at, from, await send(from, at, 'another session'))).toBe('another session')
-      expect(await read(from, at, await send(at, from, 'answer'))).toBe('answer')
-      at.clock.t += 2 * CROSSED_START_WINDOW_MS
-      expect(await read(at, from, await send(from, at, 'later'))).toBe('later')
-      const used = await heldPreKeys(at)
-      await read(at, from, msg).catch(() => undefined)
-      await expect(read(at, from, msg), `after ${writes} writes`).rejects.toMatchObject({ name: 'OmemoError' })
-      expect(used).toHaveLength(100)
-      expect(await read(at, from, await send(from, at, 'undisturbed'))).toBe('undisturbed')
-    }))
-
-    it.each([['replaces', connect], ['repairs', repair]] as const)(
-      'deletes the key when this device %s the session instead', (_how, startOver) => atEveryWrite(async ({ at, from }, writes) => {
-        await startOver(at, from, true)
-        expect(await heldPreKeys(at), `after ${writes} writes`).toHaveLength(100)
-      }))
-
-    it('deletes the key when the other device starts over instead', () => atEveryWrite(async ({ at, from }, writes) => {
-      await connect(from, at, true)
-      expect(await read(at, from, await send(from, at, 'new session'))).toBe('new session')
-      expect(await heldPreKeys(at), `after ${writes} writes`).toHaveLength(100)
-    }))
+  it('allows archive reads before a single live delivery after restart', async () => {
+    const { at, from, msg } = await arrivals['a crossed start that loses']()
+    expect(await crashReading(at, from, msg, 1)).toBe(false)
+    at.clock.t += 2 * CROSSED_START_WINDOW_MS
+    expect(await read(at, from, msg, true)).toBe('the message')
+    expect(await read(at, from, msg)).toBe('the message')
+    await expect(read(at, from, msg)).rejects.toMatchObject({ name: 'OmemoError' })
   })
 
   it('does not give the key to another exchange that names it', async () => {

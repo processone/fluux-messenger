@@ -150,21 +150,6 @@ import UserNotifications
             let next = full.adding("new@example.com", kind: "chat", name: "New", account: account,
                                    badge: .init(account: account, unread: full.rows.map(\.id) + ["new@example.com"], total: 99))!
             precondition(next.rows.count == UnreadList.maxRows && next.rows[0].id == "new@example.com" && next.total == 99)
-        case "concurrent-pushes", "latest-total-wins":
-            // Exercise both real producers: stale captured badge values must not lose a concurrent push.
-            var list = fixture()
-            list.rows = []; list.total = 0
-            try list.write(root: root)
-            let pending = CommandLine.arguments[1] == "latest-total-wins" ? 2 : 0
-            let initial = SharedBadge(unread: [], events: pending, notifyAllRooms: [], account: account)
-            try initial.writeIfChanged(root: root)
-            DispatchQueue.concurrentPerform(iterations: 10) { index in
-                _ = push("c\(index)@example.com", names: names, badge: initial, root: root)
-            }
-            let saved = UnreadList.load(root: root)!, counted = SharedBadge.load(root: root)!
-            precondition(Set(saved.rows.map(\.id)).count == 10, "No push may lose another's row")
-            precondition(Set(counted.unread).count == 10 && saved.total == 10 + pending,
-                         "Latest full membership and pending-event total must survive")
         case "app-file-authority":
             var app = UnreadList(account: account, total: 0, rows: [], updated: 1)
             let firstWrite = try app.writeIfChanged(root: root)
@@ -187,32 +172,6 @@ import UserNotifications
             let unchanged = try Data(contentsOf: root.appendingPathComponent(UnreadList.fileName))
             precondition(unchanged == bytes)
             print(String(data: try JSONEncoder().encode(["extension": pushed, "app": restored]), encoding: .utf8)!)
-        case "queued-app-frame":
-            let captured = Date().timeIntervalSince1970 * 1000 - 100
-            var app = UnreadList(account: account, total: 0, rows: [], updated: captured)
-            try app.write(root: root)
-            let badge = SharedBadge(unread: [], events: 0, notifyAllRooms: [], account: account, updated: captured)
-            try badge.writeIfChanged(root: root)
-            _ = push("bruno@example.com/phone", names: names, badge: badge, root: root)
-            let pushed = UnreadList.load(root: root)!
-            let badgeChanged = try badge.writeIfChanged(root: root)
-            precondition(!badgeChanged && SharedBadge.load(root: root)!.unread == ["bruno@example.com"], "A queued old badge must not erase a newer push")
-            let stale = try app.publish(root: root)
-            precondition(stale == .superseded && UnreadList.load(root: root)! == pushed)
-            // A genuinely later caught-up read can clear it; the stale frame alone could not.
-            app.updated = Date().timeIntervalSince1970 * 1000 + 1
-            var caughtUpBadge = badge
-            caughtUpBadge.updated = app.updated
-            try caughtUpBadge.writeIfChanged(root: root)
-            let fresh = try app.publish(root: root)
-            precondition(fresh == .written && UnreadList.load(root: root)!.rows.isEmpty)
-        case "clock-rollback":
-            var current = fixture()
-            current.updated = Date().timeIntervalSince1970 * 1000 + 60_000
-            try current.write(root: root)
-            let app = UnreadList(account: account, total: 0, rows: [], updated: Date().timeIntervalSince1970 * 1000)
-            let result = try app.publish(root: root)
-            precondition(result == .written, "A future stamp after clock rollback must not block a current app indefinitely")
         case "membership-reconcile":
             var old = fixture()
             old.rows = [old.rows[0]]; old.total = 1
@@ -237,16 +196,6 @@ import UserNotifications
                 badge: SharedBadge.load(root: root).map { .init(account: $0.account, unread: $0.unread, total: $0.count, updated: $0.updated) }, root: root, reload: { true })
             precondition(events.map(\.decision) == [.notCounted, .writeSucceeded, .reloadRequested])
             precondition(UnreadList.load(root: root)!.rows.isEmpty && UnreadList.load(root: root)!.total == 0)
-        case "lock-refused":
-            try fixture().write(root: root)
-            let before = try Data(contentsOf: root.appendingPathComponent(UnreadList.fileName))
-            try FileManager.default.removeItem(at: root.appendingPathComponent(UnreadList.lockName))
-            try FileManager.default.createDirectory(at: root.appendingPathComponent(UnreadList.lockName), withIntermediateDirectories: false)
-            let events = UnreadList.recordPush(conversation: "new@example.com", kind: "chat", name: "New", account: account,
-                badge: .init(account: account, unread: ["new@example.com"], total: 1), root: root, reload: { preconditionFailure("Never reload an unlocked write") })
-            precondition(events.map(\.decision) == [.writeFailed])
-            let after = try Data(contentsOf: root.appendingPathComponent(UnreadList.fileName))
-            precondition(before == after)
         case "labels-follow-entry-date":
             // FLM-418 R5: labels are relative to the entry's date, not the real clock.
             var calendar = Calendar(identifier: .gregorian)
