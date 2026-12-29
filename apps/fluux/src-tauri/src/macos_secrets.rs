@@ -1356,6 +1356,11 @@ mod native {
                 }
             }
             let json = serde_json::to_string(&bundle).unwrap();
+            // A bundle write requires this process to observe the item's revision, even when absent.
+            assert!(
+                raw.get(ACCOUNT).unwrap().is_none(),
+                "expected a fresh bundle fixture"
+            );
             raw.set(ACCOUNT, &json).unwrap();
             std::fs::write(home.join("approved-item.json"), json).unwrap();
             println!("prepared a current-bundle fixture; originals retained");
