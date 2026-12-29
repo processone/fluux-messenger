@@ -1367,12 +1367,15 @@ describe('LoginScreen credential validation', () => {
     // FLM-2197 review: logout opens this form, on desktop after a reload, and
     // the form runs the erase the logout recorded again. When that erase is
     // not done, the form says a saved password may remain and how to try
-    // again; once it is done, it says nothing.
+    // again; once it is done, it says nothing. FLM-2206 review: on Windows,
+    // where trying again may not reach a password an earlier version saved,
+    // it also says where to remove one by hand.
     it.each([
-        ['is done', true],
-        ['fails', false],
-    ] as const)('tells whether a saved password may remain when the erase a logout left %s', async (_, done) => {
-        setTestPlatform('desktop', 'windows')
+        ['is done', 'windows', true, null],
+        ['fails', 'windows', false, 'login.keychainEraseNotKeptWindows'],
+        ['fails', 'linux', false, 'login.keychainEraseNotKept'],
+    ] as const)('tells whether a saved password may remain when the erase a logout left %s on %s', async (_, os, done, notice) => {
+        setTestPlatform('desktop', os)
         markLoggedOut()
         mockDeleteCredentials.mockImplementation(keychainModule.actual!.deleteCredentials)
         if (done) mockNativeDelete.mockResolvedValue(undefined)
@@ -1386,7 +1389,7 @@ describe('LoginScreen credential validation', () => {
             expect(mockDeleteCredentials).toHaveBeenCalledExactlyOnceWith({ purpose: 'logout' })
             expect(mockNativeDelete).toHaveBeenCalledOnce()
             expect(mockNativeRecord).not.toHaveBeenCalled()
-            expect(screen.queryByText('login.keychainEraseNotKept') !== null).toBe(!done)
+            expect(screen.queryByText(/^login\.keychainEraseNotKept/)?.textContent ?? null).toBe(notice)
         } finally { errors.mockRestore() }
     })
     // FLM-2197: unticking Remember me erases a saved sign-in even when the
@@ -1415,7 +1418,7 @@ describe('LoginScreen credential validation', () => {
         fireEvent.change(container.querySelector('#password')!, { target: { value: 'typed-secret' } })
         fireEvent.click(screen.getByRole('button', { name: 'login.connect' }))
         await waitFor(() => expect(mockNativeDelete).toHaveBeenCalledOnce())
-        expect(mockNativeRecord).toHaveBeenCalledExactlyOnceWith({ explicit: false, accounts: expect.any(Array), page: expect.any(String), seq: expect.any(Number), earlier: [] })
+        expect(mockNativeRecord).toHaveBeenCalledExactlyOnceWith({ explicit: false, accounts: expect.any(Array), page: expect.any(String), seq: expect.any(Number), earlier: [], sweep: true })
         expect(mockNativeRecord.mock.invocationCallOrder[0]).toBeLessThan(mockNativeDelete.mock.invocationCallOrder[0])
         await act(() => new Promise(resolve => setTimeout(resolve, 0)))
         expect(mockConnect).not.toHaveBeenCalled()
@@ -1428,7 +1431,8 @@ describe('LoginScreen credential validation', () => {
     })
     // FLM-2197: an earlier version can leave a saved password while the
     // webview's saved-credentials flag is gone; unticking Remember me still
-    // asks the keychain to erase it before signing in.
+    // asks the keychain to erase it before signing in. FLM-2206: that erase
+    // may sweep what earlier versions left for accounts nothing names.
     it('erases a password an earlier version left when Remember me is unticked', async () => {
         setTestPlatform('desktop', 'windows')
         mockHasSavedCredentials.mockReturnValue(false)
@@ -1444,18 +1448,21 @@ describe('LoginScreen credential validation', () => {
         fireEvent.click(screen.getByRole('button', { name: 'login.connect' }))
 
         await waitFor(() => expect(mockConnect).toHaveBeenCalledOnce())
-        expect(mockNativeRecord).toHaveBeenCalledExactlyOnceWith({ explicit: false, accounts: expect.any(Array), page: expect.any(String), seq: expect.any(Number), earlier: [] })
+        expect(mockNativeRecord).toHaveBeenCalledExactlyOnceWith({ explicit: false, accounts: expect.any(Array), page: expect.any(String), seq: expect.any(Number), earlier: [], sweep: true })
         expect(mockNativeDelete).toHaveBeenCalledOnce()
     })
     // FLM-2197 review: an unticked sign-in's erase that the app did not
     // record, or that failed, leaves a saved password that may remain. The
-    // sign-in goes on, and the chat view's toasts say so, whole.
+    // sign-in goes on, and the chat view's toasts say so, whole. FLM-2206
+    // review: on Windows they also say where to remove a password an earlier
+    // version saved by hand.
     it.each([
-        ['records and runs it', true, true, false],
-        ['does not record it', false, true, true],
-        ['records it but the erase fails', true, false, true],
-    ] as const)('tells whether a saved password may remain when the app %s for an unticked sign-in', async (_, records, erases, warns) => {
-        setTestPlatform('desktop', 'windows')
+        ['records and runs it', 'windows', true, true, null],
+        ['does not record it', 'windows', false, true, 'login.keychainEraseNotKeptWindows'],
+        ['records it but the erase fails', 'windows', true, false, 'login.keychainEraseNotKeptWindows'],
+        ['records it but the erase fails', 'linux', true, false, 'login.keychainEraseNotKept'],
+    ] as const)('tells whether a saved password may remain when the app %s for an unticked sign-in on %s', async (_, os, records, erases, notice) => {
+        setTestPlatform('desktop', os)
         useToastStore.setState({ toasts: [] })
         mockDeleteCredentials.mockImplementation(keychainModule.actual!.deleteCredentials)
         if (records) mockNativeRecord.mockResolvedValue(undefined)
@@ -1474,8 +1481,8 @@ describe('LoginScreen credential validation', () => {
             await waitFor(() => expect(mockConnect).toHaveBeenCalledOnce())
             expect(mockNativeRecord).toHaveBeenCalledOnce()
             expect(mockNativeDelete).toHaveBeenCalledTimes(records ? 1 : 0)
-            expect(useToastStore.getState().toasts).toEqual(warns ? [
-                expect.objectContaining({ type: 'error', message: 'login.keychainEraseNotKept', wrap: true }),
+            expect(useToastStore.getState().toasts).toEqual(notice ? [
+                expect.objectContaining({ type: 'error', message: notice, wrap: true }),
             ] : [])
         } finally { errors.mockRestore(); useToastStore.setState({ toasts: [] }) }
     })

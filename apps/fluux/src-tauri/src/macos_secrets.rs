@@ -1335,13 +1335,14 @@ mod native {
                 if !saved.is_empty() {
                     assert_eq!(crate::credentials::load(&before).unwrap().unwrap().jid, "bob@example.org");
                 }
-                assert!(changes.record(pass == "explicit wipe", &[], "probe".into(), ask(), &[]));
+                assert!(changes.record(pass == "explicit wipe", &[], "probe".into(), ask(), &[], true));
                 changes.erase(&reopen()).unwrap();
                 let after = reopen();
                 println!("{pass}: after the erase {:?}", present(&after));
                 assert!(present(&after).is_empty());
                 assert!(crate::credentials::load(&after).unwrap().is_none());
-                assert_eq!(after.get(KEPT).unwrap().as_deref(), Some("fixture-passphrase"));
+                // Compared without printing it, so a failure shows no secret.
+                assert!(after.get(KEPT).unwrap().as_deref() == Some("fixture-passphrase"), "{KEPT} changed");
             }
             reopen().delete(KEPT).unwrap();
             println!("each erase removed every remembered sign-in and kept {KEPT}");
