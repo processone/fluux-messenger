@@ -119,7 +119,7 @@ export function ToastContainer() {
                         bg-fluux-sidebar border border-fluux-border border-s-4
                         ${colors.border}
                         rounded-lg shadow-lg animate-toast-in
-                        max-w-sm min-w-[280px]
+                        max-w-sm min-w-[min(280px,var(--toast-available-width,280px))]
                         ${hasAction ? 'cursor-pointer' : ''}`}
           >
             {toast.roomBanner ? (

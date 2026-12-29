@@ -1283,7 +1283,7 @@ html, body {
      side. Both sources describe the same edge, so take the larger, not their sum.
      Define it above #root so viewport-fixed overlays can use the same inset. */
   --fluux-safe-area-inset-top: max(env(safe-area-inset-top, 0px), var(--android-system-bars-inset-top, 0px));
-  /* #root, the landscape pane probe, touch menus, expanded code, and the image and avatar viewers
+  /* #root, the landscape pane probe, touch menus, dialogs, toasts, expanded code and viewers
      share these insets. WebView's env() can omit Android's landscape three-button bar.
      KeyboardInsetsPlugin.kt publishes the bar's side insets; both values describe the same edge,
      so the larger one applies, never their sum. */
@@ -1972,8 +1972,22 @@ input[type="range"]::-moz-range-thumb {
   margin-inline: var(--expanded-code-gutter, 0px);
 }
 
-/* The scrims still cover the window; only the panel, viewer media and controls avoid the bars. */
+/* Scrims still cover the window; only content and controls avoid the side insets. */
 @media (orientation: landscape) {
+  /* Pad the dialog's flex layout without insetting its absolute scrim or dismiss layer.
+     Expanded code already reserves the insets in its own margins. */
+  :root[data-platform="android"] [data-modal="true"]:has(> .fluux-glass:not(.expanded-code-panel)) {
+    padding-left: var(--fluux-safe-area-left);
+    padding-right: var(--fluux-safe-area-right);
+  }
+  :root[data-platform="android"] [data-toast-stack] {
+    --toast-available-width: calc(100vw - var(--fluux-safe-area-left) - var(--fluux-safe-area-right) - 2rem);
+    max-width: var(--toast-available-width);
+    inset-inline-end: calc(1rem + var(--fluux-safe-area-right));
+  }
+  :root[data-platform="android"][dir="rtl"] [data-toast-stack] {
+    inset-inline-end: calc(1rem + var(--fluux-safe-area-left));
+  }
   :root[data-platform="android"] .expanded-code-panel {
     margin-left: calc(var(--expanded-code-gutter, 0px) + var(--fluux-safe-area-left));
     margin-right: calc(var(--expanded-code-gutter, 0px) + var(--fluux-safe-area-right));
