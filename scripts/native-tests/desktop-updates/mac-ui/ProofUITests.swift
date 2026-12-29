@@ -32,9 +32,8 @@ final class ProofUITests: XCTestCase {
 
     func testNativeCommands() async throws {
         continueAfterFailure = false
-        guard let configPath = ProcessInfo.processInfo.environment["FLUUX_PROOF_CONFIG"],
-              let config = try JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: configPath))) as? [String: String],
-              let endpoint = config["endpoint"], let token = config["token"], let identifier = config["identifier"],
+        let config = try proofConfiguration(ProcessInfo.processInfo.environment["FLUUX_PROOF_CONFIG_JSON"])
+        guard let endpoint = config["endpoint"], let token = config["token"], let identifier = config["identifier"],
               let bundlePath = config["bundle"], let evidence = config["evidence"] else { throw DriverError.invalidConfiguration }
         let bundle = URL(fileURLWithPath: bundlePath)
         let app = XCUIApplication(bundleIdentifier: identifier)

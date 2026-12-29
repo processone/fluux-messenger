@@ -20,6 +20,12 @@ export async function waitForDriverReadiness(controlled,child) {
   } finally {clearTimeout(timer)}
 }
 
+export function injectMacDriverConfiguration(run,configuration) {
+  const targets=run.TestConfigurations?.flatMap(configuration=>configuration.TestTargets)||Object.values(run).filter(value=>value&&typeof value==='object'&&value.TestBundlePath)
+  if(targets.length!==1)throw new Error('Unexpected native UI test targets')
+  for(const target of targets)target.EnvironmentVariables={...target.EnvironmentVariables,FLUUX_PROOF_CONFIG_JSON:JSON.stringify(configuration)}
+}
+
 export async function hostedRuntime({root,application,evidence,record,rendererPort}) {
   requireHostedDesktop()
   await mkdir(root)
@@ -29,7 +35,7 @@ export async function hostedRuntime({root,application,evidence,record,rendererPo
   const controlled=await createDriverBridge(token,{record})
   let child
   try {
-    await writeFile(configuration,JSON.stringify({endpoint:controlled.endpoint,token,application,bundle:application,identifier:'net.processone.fluux',evidence,captures}),{flag:'wx',mode:0o600})
+    const settings={endpoint:controlled.endpoint,token,application,bundle:application,identifier:'net.processone.fluux',evidence,captures}
     if(process.platform==='darwin') {
       const source=join(root,'source'),derived=join(root,'derived')
       await cp(resolve('scripts/native-tests/desktop-updates/mac-ui'),source,{recursive:true})
@@ -40,13 +46,12 @@ export async function hostedRuntime({root,application,evidence,record,rendererPo
       if(runs.length!==1)throw new Error('Expected exactly one native test-run description')
       const original=join(products,runs[0]),modified=join(products,`configured-${runs[0]}`)
       const run=JSON.parse(execFileSync('/usr/bin/plutil',['-convert','json','-o','-',original],{encoding:'utf8'}))
-      const targets=run.TestConfigurations?.flatMap(configuration=>configuration.TestTargets)||Object.values(run).filter(value=>value&&typeof value==='object'&&value.TestBundlePath)
-      if(targets.length!==1)throw new Error('Unexpected native UI test targets')
-      for(const target of targets)target.EnvironmentVariables={...target.EnvironmentVariables,FLUUX_PROOF_CONFIG:configuration}
+      injectMacDriverConfiguration(run,settings)
       await writeFile(modified,JSON.stringify(run),{mode:0o600})
       execFileSync('/usr/bin/plutil',['-convert','xml1',modified],{stdio:'pipe'})
       child=await privateProcess('xcodebuild',['test-without-building','-xctestrun',modified,'-destination','platform=macOS','-resultBundlePath',join(root,'private.xcresult')],{log:join(root,'driver-private.log')})
     } else {
+      await writeFile(configuration,JSON.stringify(settings),{flag:'wx',mode:0o600})
       child=await privateProcess('powershell.exe',['-NoProfile','-NonInteractive','-File',resolve('scripts/native-tests/desktop-updates/windows-ui.ps1'),'-Configuration',configuration],{log:join(root,'driver-private.log'),env:{...process.env,WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS:`--remote-debugging-address=127.0.0.1 --remote-debugging-port=${rendererPort}`}})
     }
     await waitForDriverReadiness(controlled,child)
