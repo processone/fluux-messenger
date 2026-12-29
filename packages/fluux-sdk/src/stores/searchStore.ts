@@ -1046,6 +1046,20 @@ async function executeSearch(rawQuery: string): Promise<boolean> {
       }
       return false
     }
+    const ignores = ignoreStore.getState()
+    const filtersMutedRooms = filter !== 'conversations' && (scope
+      ? ignores.getIgnoredForRoom(scope).length > 0
+      : Object.values(ignores.ignoredUsers).some(users => users.length > 0))
+    if (filtersMutedRooms) {
+      try {
+        await searchIndex.migrateRoomSearchReferences()
+      } catch (error) {
+        const name = error instanceof DOMException || error instanceof Error ? error.name : 'UnknownError'
+        if (name === 'AbortError') throw error
+        if (isCurrent()) console.warn('[searchStore] Could not backfill room search references:', name)
+      }
+      if (!isCurrent()) return false
+    }
     const quoted = new Map<string, QuotedAuthor>()
     const replies = new Map<string, { id: string; to?: string }>()
     const indexResults = await searchIndex.search(text, {
@@ -1056,8 +1070,7 @@ async function executeSearch(rawQuery: string): Promise<boolean> {
       ...(filter === 'rooms' ? { isRoom: true } : {}),
       ...(input.after !== undefined ? { after: input.after } : {}),
       ...(input.before !== undefined ? { before: input.before } : {}),
-      ...(Object.values(ignoreStore.getState().ignoredUsers).some(users => users.length > 0)
-        ? { hide: (matches: searchIndex.SearchIndexResult[]) => hideIgnoredMatches(matches, quoted, replies) } : {}),
+      ...(filtersMutedRooms ? { hide: (matches: searchIndex.SearchIndexResult[]) => hideIgnoredMatches(matches, quoted, replies) } : {}),
     })
 
     const retracted = await classifyRetractedCandidates(indexResults.map(indexResultToCandidate))
