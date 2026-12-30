@@ -25,6 +25,7 @@ import {
   scrollToBottom,
   activateChat,
 } from './harness/scrollHarness'
+import { holdReadingRow } from './harness/reactionReading'
 
 test.afterEach(assertScrollShadow)
 
@@ -2665,18 +2666,7 @@ test.describe('Incoming reaction under a stationary pointer', () => {
             distance: list.scrollHeight - list.scrollTop - list.clientHeight }
         }) : null
         if (bottomReplay) expect(bottomReplay.distance).toBe(1)
-        if (reading) await wheelAwayFromBottom(page, 150, -400)
-        const targetId = reading ? await page.evaluate(() => {
-          const list = document.querySelector('[data-message-list]')!
-          const bounds = list.getBoundingClientRect()
-          const rows = [...list.querySelectorAll<HTMLElement>('.message-row[data-message-id]')]
-          const row = rows.find(row => {
-            const rect = row.getBoundingClientRect()
-            return rect.top > bounds.top + 50 && rect.bottom < bounds.bottom - 80 && !row.querySelector('[data-reaction-emoji]')
-          })
-          if (!row) throw new Error('No fully visible unreacted reading row')
-          return row.dataset.messageId!
-        }) : lastId
+        const targetId = reading ? await holdReadingRow(page) : lastId
         const row = page.locator(`.message-row[data-message-id="${targetId}"]`)
         const list = page.locator('[data-message-list]')
         if (mode === 'pointer-transfer' || mode === 'focus-transfer') {
@@ -2714,11 +2704,11 @@ test.describe('Incoming reaction under a stationary pointer', () => {
           const bounds = (await list.boundingBox())!
           await page.mouse.move(box.x + 100, Math.min(box.y + box.height - 15, bounds.y + bounds.height - 20))
           await page.mouse.down()
-        } else {
+        } else if (!reading) {
           await row.locator('[data-message-body]').first().hover()
           await page.mouse.down()
         }
-        await expect(list).toHaveAttribute('data-message-interaction', await row.getAttribute('data-message-row-id') as string)
+        if (!reading) await expect(list).toHaveAttribute('data-message-interaction', await row.getAttribute('data-message-row-id') as string)
         if (mode === 'shrink') {
           await page.mouse.up()
           await row.getByRole('button', { name: 'More reactions', exact: true }).click()
