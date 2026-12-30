@@ -27,7 +27,8 @@ interface Harness {
 }
 
 /** A new client holding what the previous one left unacknowledged, as Connection hydrates it. */
-function resumingClient(acked: number, unacknowledged: Element[], session = SESSION): Harness {
+function resumingClient(acked: number, unacknowledged: Element[], session = SESSION,
+  onRoomRetry?: (room: string, id: string) => void): Harness {
   const xmppClient = client({
     service: 'wss://example.invalid/ws',
     domain: 'localhost',
@@ -50,7 +51,7 @@ function resumingClient(acked: number, unacknowledged: Element[], session = SESS
   const sm = xmppClient.streamManagement
   patchSmAckQueue(sm)
   patchSmOutboundCount(xmppClient)
-  patchSmResumeQueue(xmppClient)
+  patchSmResumeQueue(xmppClient, undefined, onRoomRetry)
   sm.id = session
   sm.outbound = acked
   sm.outbound_q.push(...unacknowledged.map(stanza => ({ stanza, stamp: SENT_AT })))
@@ -84,6 +85,16 @@ describe('Resending after a resumption (patchSmResumeQueue)', () => {
 
   afterEach(() => {
     vi.useRealTimers()
+  })
+
+  it('never replays a room envelope prepared for a previous membership', async () => {
+    const encrypted = xml('message', { type: 'groupchat', to: 'team@conference.localhost', id: 'old' },
+      xml('encrypted', { xmlns: 'urn:xmpp:omemo:2' }))
+    const retry = vi.fn()
+    const harness = resumingClient(14, [encrypted, chat('direct', 'still queued')], SESSION, retry)
+    await resumeWith(harness, 14)
+    expect(retry).toHaveBeenCalledWith('team@conference.localhost', 'old')
+    expect(stanzasOn(harness.wire).map(s => s.attrs.id)).toEqual(['direct'])
   })
 
   it('resends the message the server did not receive, with its original time', async () => {

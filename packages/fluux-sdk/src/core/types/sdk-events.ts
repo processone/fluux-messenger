@@ -17,7 +17,7 @@ import type { NotifyLevel } from '../notifyLevel'
 import type { Message, Conversation } from './chat'
 import type { StoredMessage, StoredRoomMessage } from './message-internal'
 import type { Contact, PresenceShow, ProfileDetails } from './roster'
-import type { Room, RoomOccupant, RoomMember, RoomMessage, RoomAffiliation, RoomRole } from './room'
+import type { Room, RoomOccupant, RoomMember, OmemoRoomBlockReason, RoomMessage, RoomAffiliation, RoomRole } from './room'
 import type { RoomJoinReason } from '../errors'
 import type { ServerInfo } from './discovery'
 import type { SavedMessage } from './saved'
@@ -394,6 +394,9 @@ export interface ChatEvents {
 // ============================================================================
 
 export interface RoomEvents {
+  /** Stream resumption requires fresh room membership and encryption before retry. */
+  'room:omemo-retry-required': { roomJid: string; id: string }
+
   /** Room added or updated from bookmarks */
   'room:added': {
     room: Room
@@ -659,6 +662,13 @@ export interface RoomEvents {
     /** The purged archive id the query was anchored on. */
     before: string
   }
+
+  /** Membership resolution only. Device coverage is checked separately. */
+  'room:omemo-recipients': { roomJid: string } & (
+    | { status: 'pending' }
+    | { status: 'ready'; count: number }
+    | { status: 'blocked'; reason: OmemoRoomBlockReason }
+  )
 
   /** Room member affiliations discovered (XEP-0045 admin query) */
   'room:members': {

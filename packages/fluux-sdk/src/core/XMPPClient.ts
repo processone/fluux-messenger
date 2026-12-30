@@ -135,7 +135,7 @@ import { LastActivity } from './modules/LastActivity'
 import { MAM } from './modules/MAM'
 import { Poll } from './modules/Poll'
 import { SasCheck } from './modules/SasCheck'
-import { E2EEManager, InMemoryStorageBackend, type StorageBackend, type XMPPPrimitives, type PEPItem, type PEPPublishOptions } from './e2ee'
+import { E2EEEncryptionRequiredError, E2EEManager, InMemoryStorageBackend, type StorageBackend, type XMPPPrimitives, type PEPItem, type PEPPublishOptions } from './e2ee'
 import { DeferredDecryptEngine } from './e2ee/deferredDecrypt'
 import { SessionLifecycleEngine } from './sessionLifecycle'
 import { dataToElement } from './e2ee/stanzaAdapter'
@@ -793,6 +793,7 @@ export class XMPPClient {
       registerMAMCollector: (queryId: string, collector: (stanza: Element) => void) => this.registerMAMCollector(queryId, collector),
       privacyOptions: this.privacyOptions,
       getE2EEManager: () => this.e2ee,
+      resolveOmemoRecipients: (room: string) => this.rooms.resolveOmemoRecipients(room),
       getOmemoOutboxStorage: () => this.e2eeStorageByPlugin.get('omemo:2'),
       getBurstStorage: () => this.e2eeStorageByPlugin.get('omemo:2') ?? this.e2eeStorageBackend,
       assertPlaintextWithoutE2EE: (peer: string) => {
@@ -876,6 +877,7 @@ export class XMPPClient {
 
     // Set up disconnect handler to transition presence machine
     this.connection.setDisconnectHandler(() => {
+      this.rooms?.invalidateOmemoRecipients()
       void this.roomReadMarkers.invalidateSession()
       this.avatarState.cancel()
       this.presenceActor.send({ type: 'DISCONNECT' })
@@ -890,6 +892,7 @@ export class XMPPClient {
     // another identity.
     this.connection.setSessionEndedHandler(() => {
       mam.clearInterruptedCatchUps()
+      this.rooms?.invalidateOmemoRecipients()
       void this.roomReadMarkers.invalidateSession()
       void this.tearDownE2EEManager()
     })
@@ -900,6 +903,7 @@ export class XMPPClient {
     // refreshed may be out of date. A manager for another account is left
     // alone; ensureE2EEManager replaces it.
     this.connection.setSessionStartedHandler((isResumption) => {
+      this.rooms?.invalidateOmemoRecipients()
       void this.roomReadMarkers.invalidateSession()
       const manager = this.e2ee
       if (!manager || !this.currentJid || manager.getAccountJid() !== getBareJid(this.currentJid)) return
@@ -2271,6 +2275,12 @@ export class XMPPClient {
   protected beginStanzaSend(stanza: Element, beforeWrite?: () => void): Promise<void> {
     const xmpp = this.requireTransport('', { checkSocket: true })
     beforeWrite?.()
+    // Other groupchat writers (corrections, previews, etc.) cannot bypass the room pin.
+    if (stanza.name === 'message' && stanza.attrs.type === 'groupchat' && stanza.attrs.to) {
+      const target = { kind: 'muc' as const, room: getBareJid(stanza.attrs.to), participants: [] }
+      if (this.e2ee?.getPinnedStrategy?.(target) === 'omemo:2' &&
+          (!beforeWrite || !stanza.getChild('encrypted'))) throw new E2EEEncryptionRequiredError(target)
+    }
     try {
       return xmpp.send(stanza)
     } catch (err) {

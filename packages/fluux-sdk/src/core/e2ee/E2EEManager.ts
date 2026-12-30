@@ -1,3 +1,4 @@
+import type { OmemoRoomRecipients, OmemoRoomDevices } from '../types/room'
 import { getDomain } from '../jid'
 import { CapabilityCache, type CapabilityCacheOptions } from './CapabilityCache'
 import { isE2EEPluginError, E2EEPluginError } from './errors'
@@ -394,6 +395,30 @@ export class E2EEManager {
       for (const feature of plugin.descriptor.discoFeatures ?? []) features.add(feature)
     }
     return [...features]
+  }
+
+  /** Resolve device coverage separately from selection of a group encryption strategy. */
+  async resolveOmemoRoomDevices(members: OmemoRoomRecipients): Promise<OmemoRoomDevices> {
+    if (members.status === 'blocked') return members
+    if (members.account !== this.account.jid || !members.isCurrent()) return { status: 'blocked', reason: 'stale' }
+    const target = { kind: 'muc' as const, room: members.roomJid, participants: [...members.jids] }
+    const id = 'omemo:2'
+    const entry = this.registrations.get(id)
+    const plugin = this.getPlugin(id)
+    const pin = this.getPinnedStrategy(target)
+    if (!entry || !plugin?.resolveOmemoRoomDevices || (pin && pin !== id) || this.isForcedPlaintext(target)) {
+      return { status: 'blocked', reason: 'disabled' }
+    }
+    const session = this.capabilitySession
+    const current = () => !this.shutdownPromise && this.capabilitySession === session &&
+      this.isActiveRegistration(entry) && !this.isForcedPlaintext(target) &&
+      this.getPinnedStrategy(target) === pin && members.isCurrent()
+    if (!current()) return { status: 'blocked', reason: 'stale' }
+    const result = await plugin.resolveOmemoRoomDevices({ ...members, isCurrent: current })
+    if (!current()) return { status: 'blocked', reason: 'stale' }
+    if (result.status === 'blocked') return result
+    const isCurrent = () => current() && result.isCurrent()
+    return isCurrent() ? Object.freeze({ ...result, isCurrent }) : { status: 'blocked', reason: 'stale' }
   }
 
   /** Get a specific plugin by id, or `null`. */

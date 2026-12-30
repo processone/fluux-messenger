@@ -2,6 +2,7 @@ import { attachmentElements } from './attachmentElements'
 import { captureOccupantAvatar } from '../../utils/avatarState'
 import { xml, Element, type Client } from '@xmpp/client'
 import { BaseModule, type ModuleDependencies } from './BaseModule'
+import { OmemoRoomResolver } from './OmemoRoomRecipients'
 import { MUCVoice } from './MUCVoice'
 import type { RoomVoiceRequest } from '../types/events'
 import type { MAM } from './MAM'
@@ -42,6 +43,7 @@ import type {
   Room,
   RoomOccupant,
   RoomAffiliation,
+  OmemoRoomDevices,
   RoomRole,
   Hat,
   PresenceShow,
@@ -264,7 +266,8 @@ export const MUC_CLAIMS: readonly StanzaClaim[] = [
     { kind: 'presence', child: { name: 'x', ns: NS_MUC_USER } },
     { kind: 'presence', type: 'error' },
     { kind: 'message', child: { name: 'x', ns: NS_DATA_FORMS } },
-    { kind: 'message', type: 'groupchat', child: { name: 'x', ns: NS_MUC_USER } },
+    // ejabberd sends offline affiliation changes as normal messages without a type.
+    { kind: 'message', child: { name: 'x', ns: NS_MUC_USER } },
     { kind: 'message', type: 'error' },
   ]
 
@@ -285,6 +288,7 @@ function readRoomAvatarHashes(query: Element): readonly string[] | undefined {
 }
 
 export class MUC extends BaseModule {
+  private readonly recipients: OmemoRoomResolver
   private readonly voice: MUCVoice
   /** Track pending room joins for timeout handling */
   private pendingJoins = new Map<string, PendingJoin>()
@@ -318,6 +322,7 @@ export class MUC extends BaseModule {
     super(deps)
     this.mam = mam
     this.voice = new MUCVoice(deps)
+    this.recipients = new OmemoRoomResolver(deps)
   }
 
   /**
@@ -387,10 +392,15 @@ export class MUC extends BaseModule {
   handle(stanza: Element): boolean | void {
     if (stanza.is('message')) {
       const from = stanza.attrs.from
-      if (stanza.attrs.type === 'groupchat' && from && !getResource(from) &&
-          this.deps.stores?.room.getRoom(from)?.joined &&
-          stanza.getChild('x', NS_MUC_USER)?.getChildren('status').some(status => status.attrs.code === '104')) {
-        void this.refreshJoinedRoomFeatures(from)
+      if (from && !getResource(from) && stanza.attrs.type !== 'error') {
+        const user = stanza.getChild('x', NS_MUC_USER)
+        const codes = user?.getChildren('status').map(s => s.attrs.code) ?? []
+        if (user?.getChild('item') || codes.some(code => ['104', '172', '173', '174'].includes(code))) {
+          this.recipients.invalidate(from)
+        }
+        if (stanza.attrs.type === 'groupchat' && codes.includes('104') && this.deps.stores?.room.getRoom(from)?.joined) {
+          void this.refreshJoinedRoomFeatures(from)
+        }
       }
       return this.voice.handle(stanza)
     }
@@ -458,6 +468,16 @@ export class MUC extends BaseModule {
     // Check for status codes
     const statuses = mucUser.getChildren('status').map(s => s.attrs.code)
     const isSelf = statuses.includes('110')
+    if (this.recipients.isTracking(roomJid)) {
+      // Membership follows affiliations, not online presence or temporary roles.
+      const previous = this.deps.stores?.room.getRoom(roomJid)?.occupants.get(nick)
+      const changed = affiliation && (previous?.affiliation !== affiliation ||
+        getBareJid(previous.jid ?? '') !== getBareJid(realJid ?? ''))
+      if (changed || (isSelf && type === 'unavailable' && !statuses.includes('303')) ||
+          statuses.some(code => ['301', '321', '322', '332'].includes(code))) {
+        this.recipients.invalidate(roomJid)
+      }
+    }
     this.voice.handlePresence(roomJid, nick, role, isSelf, type === 'unavailable')
 
     if (type === 'unavailable') {
@@ -604,6 +624,11 @@ export class MUC extends BaseModule {
       // SDK events only - bindings call store methods
       this.deps.emitSDK('room:joined', { roomJid, joined: true })
       this.deps.emitSDK('room:self-occupant', { roomJid, occupant })
+      const target = { kind: 'muc' as const, room: roomJid, participants: [] }
+      const manager = this.deps.getE2EEManager?.()
+      if (manager?.getPinnedStrategy(target) === 'omemo:2' && !manager.isForcedPlaintext(target)) {
+        void this.resolveOmemoRecipients(roomJid)
+      }
 
       logInfo(`Room joined: ${roomJid} (${affiliation}/${role}, ${pendingCount + 1} occupants)`)
 
@@ -860,6 +885,7 @@ export class MUC extends BaseModule {
    * call this cleanup.
    */
   cleanup(): void {
+    this.invalidateOmemoRecipients()
     this.voice.cleanup()
     // Clear all pending join timeouts
     for (const pending of Array.from(this.pendingJoins.values())) {
@@ -1023,6 +1049,7 @@ export class MUC extends BaseModule {
       return
     }
 
+    this.recipients.invalidate(roomJid)
     this.joinedRoomDiscovery.delete(roomJid)
     // Starting the actual join transfers ownership out of any scheduling queue.
     this.queuedJoins.delete(roomJid)
@@ -1166,6 +1193,7 @@ export class MUC extends BaseModule {
     const room = this.deps.stores?.room.getRoom(roomJid)
     if (!room) return
 
+    const finish = this.recipients.beginChange(roomJid)
     this.joinedRoomDiscovery.delete(roomJid)
     // Clear any pending queue claim or join timeout.
     this.queuedJoins.delete(roomJid)
@@ -1176,10 +1204,14 @@ export class MUC extends BaseModule {
       type: 'unavailable',
     })
 
-    await this.deps.sendStanza(presence)
-    logInfo(`Room left: ${roomJid}`)
-    // SDK event only - binding calls store.updateRoom
-    this.deps.emitSDK('room:updated', { roomJid, updates: { joined: false, isJoining: false } })
+    try {
+      await this.deps.sendStanza(presence)
+      logInfo(`Room left: ${roomJid}`)
+      // SDK event only - binding calls store.updateRoom
+      this.deps.emitSDK('room:updated', { roomJid, updates: { joined: false, isJoining: false } })
+    } finally {
+      finish()
+    }
   }
 
   /**
@@ -1826,7 +1858,7 @@ export class MUC extends BaseModule {
       xml('query', { xmlns: NS_MUC_OWNER }, formEl)
     )
 
-    await this.deps.sendIQ(iq)
+    await this.sendMembershipChange(roomJid, iq)
 
     // Update room state from submitted config values
     const updates: Partial<Room> = {}
@@ -2085,7 +2117,7 @@ export class MUC extends BaseModule {
       )
     )
 
-    await this.deps.sendIQ(iq)
+    await this.sendMembershipChange(roomJid, iq)
 
     // Remove bookmark if exists
     try {
@@ -2863,6 +2895,35 @@ export class MUC extends BaseModule {
     }
   }
 
+  /** Resolve the complete account list anew for each encrypted send or retry. */
+  resolveOmemoRecipients(roomJid: string) {
+    return this.recipients.resolve(roomJid, this.captureQuery().isConnectionCurrent)
+  }
+
+  /** Resolve fresh room affiliations and eligible devices without sending a message. */
+  async resolveOmemoDevices(roomJid: string): Promise<OmemoRoomDevices> {
+    const manager = this.deps.getE2EEManager?.()
+    if (!manager) return { status: 'blocked', reason: 'disabled' }
+    const session = this.captureQuery()
+    const members = await this.resolveOmemoRecipients(roomJid)
+    if (!session.isCurrent()) return { status: 'blocked', reason: 'stale' }
+    return manager.resolveOmemoRoomDevices(members)
+  }
+
+  /** Discard membership evidence even when the next stream resumes this session. */
+  invalidateOmemoRecipients(): void {
+    this.recipients.reset()
+  }
+
+  private async sendMembershipChange(roomJid: string, iq: Element): Promise<void> {
+    const finish = this.recipients.beginChange(roomJid)
+    try {
+      await this.deps.sendIQ(iq)
+    } finally {
+      finish()
+    }
+  }
+
   /**
    * Query room member affiliations via XEP-0045 admin queries.
    *
@@ -2983,7 +3044,7 @@ export class MUC extends BaseModule {
         xml('item', { affiliation, jid: userJid }, ...itemChildren)
       )
     )
-    await this.deps.sendIQ(iq)
+    await this.sendMembershipChange(roomJid, iq)
     logInfo(`Affiliation set: ${userJid} → ${affiliation} in ${roomJid}`)
     this.deps.emitSDK('room:affiliation-changed', { roomJid, userJid, affiliation })
   }

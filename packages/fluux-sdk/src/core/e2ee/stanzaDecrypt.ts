@@ -1,3 +1,4 @@
+import { isRoomOmemo, knownRoomText, markRoomAuthor, prepareRoomInput, type RoomInput, type RoomText } from './roomOmemo'
 import { createBadgeMessageKey } from '../../diagnostics/badgeIdentity'
 /**
  * Shared inbound-decrypt step for any message source.
@@ -262,6 +263,51 @@ export interface DecryptInPlaceResult {
   unsupportedEncryption?: { namespace: string; name: string }
 }
 
+type DecryptOptions = RoomInput & {
+  isSelfOutgoing?: boolean
+  presenceHidden?: boolean
+  archiveTimestamp?: Date
+  entityKind?: 'chat' | 'room'
+  onDecryptStart?: () => void
+}
+
+function waitForRoomAuthor(stanza: Element): DecryptInPlaceResult {
+  const encryptedPayloadXml = stanza.toString()
+  stashPayload(stanza, encryptedPayloadXml)
+  stanza.children = stanza.children.filter(c => typeof c !== 'string' && localName(c) !== 'encrypted')
+  stanza.children.push(xml('body', {}, COULD_NOT_DECRYPT_BODY))
+  const contentAvailability = { state: 'waiting' as const }
+  Object.assign(stanza, { [DECRYPTED_MARKER]: true, [CONTENT_AVAILABILITY_STASH]: contentAvailability })
+  return { attempted: false, contentAvailability, encryptedPayloadXml }
+}
+
+export function deferRoomOmemo(stanza: Element, room: string, source: InboundSource, options: RoomInput,
+  manager?: E2EEManager | null) {
+  // A host with no OMEMO support retains the ordinary unsupported-method hint.
+  if (manager && isUnsupportedNamespace(manager, OMEMO2_NAMESPACE)) {
+    recordUnclaimedEME(stanza, manager, { peer: room, source, entityKind: 'room' })
+    return
+  }
+  prepareRoomInput(stanza, room, source, options)
+  return waitForRoomAuthor(stanza)
+}
+
+// A live copy and a MAM page can overlap before either has reached the store.
+interface RoomRead {
+  result: DecryptInPlaceResult
+  text?: RoomText
+}
+const opening = new WeakMap<E2EEManager, Map<string, Promise<RoomRead>>>()
+
+function restoreRoomText(stanza: Element, text: RoomText): DecryptInPlaceResult {
+  stanza.children = stanza.children.filter(c => typeof c !== 'string' && localName(c) !== 'encrypted')
+  stanza.children.push(xml('body', {}, text.body))
+  restoreArchiveSignalContext(stanza, text.securityContext, text.authoredAt)
+  const contentAvailability = { state: 'ready' as const }
+  Object.assign(stanza, { [CONTENT_AVAILABILITY_STASH]: contentAvailability })
+  return { attempted: true, securityContext: text.securityContext, contentAvailability, authoredAt: text.authoredAt }
+}
+
 /**
  * Mutates `stanza` so that, if an E2EE plugin claims one of its children,
  * the stanza is decrypted in place and tagged with a security context.
@@ -289,10 +335,43 @@ export async function decryptStanzaInPlace(
   manager: E2EEManager,
   senderPeer: string,
   source: InboundSource = 'live',
-  options?: { isSelfOutgoing?: boolean; historicalDelivery?: boolean; presenceHidden?: boolean; archiveTimestamp?: Date; entityKind?: 'chat' | 'room'; onDecryptStart?: () => void },
+  options: DecryptOptions = {},
 ): Promise<DecryptInPlaceResult> {
-  // Observe the existing claim/decrypt path without calling plugins again or
-  // adding another asynchronous layer around their result.
+  if (!isRoomOmemo(stanza) || (!stanzaHasE2EEClaim(stanza, manager) && isUnsupportedNamespace(manager, OMEMO2_NAMESPACE))) {
+    return decryptContent(stanza, manager, senderPeer, source, options)
+  }
+  const { sender, id, origin } = prepareRoomInput(stanza, senderPeer, source, options)
+  if (!sender) return waitForRoomAuthor(stanza)
+  markRoomAuthor(stanza, sender === manager.getAccountJid())
+  const pending = opening.get(manager) ?? new Map<string, Promise<RoomRead>>()
+  opening.set(manager, pending)
+  const key = JSON.stringify([senderPeer, id, sender])
+  const existing = id && pending.get(key)
+  if (existing) {
+    const { text } = await existing
+    return text ? restoreRoomText(stanza, text) : waitForRoomAuthor(stanza)
+  }
+  const run = async (): Promise<RoomRead> => {
+    const known = await knownRoomText(manager, stanza, senderPeer, sender, id, origin, options.roomStore)
+    if (known) return { text: known, result: restoreRoomText(stanza, known) }
+    if (!stanzaHasE2EEClaim(stanza, manager)) return { result: waitForRoomAuthor(stanza) }
+    const result = await decryptContent(stanza, manager, senderPeer, source, {
+      ...options, entityKind: 'room', presenceHidden: true, isSelfOutgoing: false, roomSender: sender,
+    })
+    const body = stanza.getChildText('body')
+    const text = body && result.contentAvailability?.state === 'ready' && result.securityContext?.authenticatedDevice
+      ? { body, securityContext: result.securityContext, authoredAt: result.authoredAt } : undefined
+    return { result, text }
+  }
+  const task = run()
+  if (id) pending.set(key, task)
+  try { return (await task).result } finally {
+    if (pending.get(key) === task) pending.delete(key)
+  }
+}
+
+async function decryptContent(stanza: Element, manager: E2EEManager, senderPeer: string, source: InboundSource,
+  options: DecryptOptions & { roomSender?: string }): Promise<DecryptInPlaceResult> {
   const accountScope = getStorageScopeJid() ?? ''
   const entityKind = options?.entityKind ?? (stanza.attrs.type === 'groupchat' ? 'room' : 'chat')
   const report = (phase: BadgeDecisionDiagnostic['phase'], status: BadgeDecisionDiagnostic['status']) => {
@@ -392,6 +471,7 @@ export async function decryptStanzaInPlace(
       messageId || isSelfOutgoing || historicalDelivery || presenceHidden || fromArchive || fromRetry
         ? {
             ...(messageId && { messageId }),
+            ...(options.roomSender && { roomSender: options.roomSender }),
             ...(isSelfOutgoing && { isSelfOutgoing: true as const }),
             ...(historicalDelivery && { historicalDelivery: true as const }),
             ...(presenceHidden && { presenceHidden: true as const }),
@@ -402,7 +482,8 @@ export async function decryptStanzaInPlace(
             ...(fromRetry && { fromRetry: true as const }),
           }
         : undefined
-    const target = { kind: 'direct' as const, peer: senderPeer }
+    const target = options.roomSender ? { kind: 'muc' as const, room: senderPeer, participants: [] }
+      : { kind: 'direct' as const, peer: senderPeer }
     const selected = envelopes.length > 1 && claim.plugin.selectInboundEnvelope
       ? await claim.plugin.selectInboundEnvelope(envelopes) : claim.payload.stanzaElement
     const wireElement = encryptedChildren[envelopes.indexOf(selected)] ?? dataToElement(selected)

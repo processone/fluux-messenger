@@ -10,6 +10,7 @@
  * (Rust via Tauri commands, WASM).
  */
 
+import type { OmemoRoomRecipients, OmemoRoomDevices } from '../types/room'
 import type { XMLElementData } from '../types/stanza'
 import type { DecryptFailureReason } from '../types/message-base'
 export type { DecryptFailureReason } from '../types/message-base'
@@ -254,6 +255,9 @@ export interface DecryptResult {
  * Plugins that don't need any of these fields can ignore the parameter.
  */
 export interface InboundDecryptContext {
+  /** Real bare JID established by live MUC presence or by the room archive. */
+  roomSender?: BareJID
+
   /**
    * Stanza-level message id (`<message id="...">`). Plugins that buffer
    * decrypts for later re-verification key their entries on this so the
@@ -701,6 +705,17 @@ export interface AttachmentPeerProbe {
  * fallback for each hook. Required hooks can still report capability absence.
  */
 export interface E2EEPlugin {
+  /** Optional discovery only. This does not advertise group message support. */
+  resolveOmemoRoomDevices?(members: Extract<OmemoRoomRecipients, { status: 'ready' }>): Promise<OmemoRoomDevices>
+
+  /** Prepare one room stanza. Commit first use only after the transport accepts it. */
+  prepareOmemoRoomText?(members: Extract<OmemoRoomRecipients, { status: 'ready' }>, body: string): Promise<{
+    payload: EncryptedPayload
+    localDevice?: SecurityContext['authenticatedDevice']
+    isCurrent(): boolean
+    onWritten(): void
+  }>
+
   readonly descriptor: E2EEProtocolDescriptor
 
   /**

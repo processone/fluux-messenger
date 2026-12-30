@@ -433,3 +433,48 @@ export interface RoomFeatures {
   /** Display name from the conference identity, if advertised */
   name?: string
 }
+
+/** A failed membership check never carries partial recipient data. */
+export type OmemoRoomBlockReason =
+  | 'not-joined' | 'ineligible' | 'forbidden' | 'unavailable'
+  | 'invalid-response' | 'incomplete' | 'not-affiliated' | 'stale'
+
+/** Account-level recipients, including our own account for sibling devices. */
+export type OmemoRoomRecipients =
+  | { readonly status: 'blocked'; readonly reason: OmemoRoomBlockReason }
+  | {
+      readonly status: 'ready'
+      readonly roomJid: string
+      readonly account: string
+      readonly jids: readonly string[]
+      /** Recheck after asynchronous work and immediately before the stream write. */
+      readonly isCurrent: () => boolean
+    }
+
+/** One allowed destination. Discovery alone does not record first use as trust. */
+export interface OmemoRoomDevice {
+  readonly jid: string
+  readonly deviceId: number
+  readonly version: 'omemo2' | 'legacy'
+  readonly trust: 'first-use' | 'tofu' | 'verified'
+}
+
+export interface OmemoRoomDeviceIssue {
+  readonly jid: string
+  readonly deviceId?: number
+  readonly code: 'list-unavailable' | 'no-devices' | 'all-refused' | 'trust-required'
+    | 'downgrade' | 'unreachable' | 'device-limit' | 'legacy-id-collision'
+}
+
+/** A discovery result, never permission to bypass the final trust check at encryption. */
+export type OmemoRoomDevices =
+  | { readonly status: 'blocked'; readonly reason: OmemoRoomBlockReason | 'disabled' | 'no-identity' | 'no-recipients' }
+  | { readonly status: 'blocked'; readonly reason: 'coverage'; readonly issues: readonly OmemoRoomDeviceIssue[] }
+  | {
+      readonly status: 'ready'
+      readonly roomJid: string
+      readonly account: string
+      readonly devices: readonly OmemoRoomDevice[]
+      readonly excluded: readonly Pick<OmemoRoomDevice, 'jid' | 'deviceId'>[]
+      readonly isCurrent: () => boolean
+    }

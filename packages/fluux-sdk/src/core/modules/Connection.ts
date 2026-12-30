@@ -2211,6 +2211,7 @@ export class Connection extends BaseModule {
         checkpointInboundAck: (id, h) => {
           if (xmppClient === this.xmpp) this.smPersistence.checkpointInboundAck(jid, id, h)
         },
+        onRoomRetry: (roomJid, id) => this.deps.emitSDK('room:omemo-retry-required', { roomJid, id }),
         onResumedQueue: (session, h) => this.smPersistence.settleResumed(session, h),
         onFeatures: (features) => {
           if (xmppClient === this.xmpp) this.csi.observeFeatures(features)
