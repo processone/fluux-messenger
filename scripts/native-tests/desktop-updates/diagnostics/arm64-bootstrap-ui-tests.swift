@@ -1,8 +1,8 @@
 import XCTest
 import AppKit
 
-// Replays only the bootstrap of the original ProofUITests.testNativeCommands: configuration load,
-// bundle-identifier proxy construction and the first authenticated exchange, then the host's finish.
+// Replays the historical file-based bootstrap: configuration load, bundle-identifier proxy
+// construction and the first authenticated exchange, then the host's finish.
 // At each step boundary it appends a fixed stage code and epoch milliseconds to a host-created file
 // beside the configuration, so a crash or XCTest exception inside a step still shows which step it
 // entered. arm64-bootstrap.mjs retains only fixed fields from stages and failure messages.

@@ -25,6 +25,7 @@ targets:
     platform: macOS
     sources:
       - ProofUITests.swift
+      - ProofConfiguration.swift
     dependencies:
       - target: ProofDriver
     settings:

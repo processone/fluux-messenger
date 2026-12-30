@@ -22,8 +22,19 @@ export async function privateProcess(program,args,{input,log,cwd,env=process.env
   return {
     pid:child.pid,
     exited,
-    async wait(){
-      const result=await exited;await output.close()
+    async wait({timeoutMs,stopGroup}={}){
+      let timer
+      const result=timeoutMs===undefined?await exited:await Promise.race([exited,new Promise(resolve=>{timer=setTimeout(()=>resolve(null),timeoutMs)})])
+      clearTimeout(timer)
+      if(result===null) {
+        let stopError
+        if(stopGroup&&child.pid)try{await stopGroup(child.pid)}catch(error){stopError=error}
+        try{await this.close()}catch(error){stopError=stopError?new AggregateError([stopError,error],'Owned process termination failed'):error}
+        const error=new Error('The owned proof process exceeded its deadline',{cause:stopError})
+        Object.assign(error,{proofProcess:true,code:'PROOF_TIMEOUT',errorCode:'PROOF_TIMEOUT',restorationIncomplete:!!stopError})
+        throw error
+      }
+      await output.close()
       if(result.code!==0||inputFailed&&input!==undefined) {
         const error=new Error('An owned proof process or private input delivery failed; inspect its private log')
         Object.assign(error,{proofProcess:true,exitCode:result.code,signal:result.signal,spawnFailed:result.spawnFailed===true,errorCode:result.errorCode,inputFailed})
@@ -34,20 +45,30 @@ export async function privateProcess(program,args,{input,log,cwd,env=process.env
     async close(){
       if(closed)return
       closed=true
-      if(child.exitCode===null&&child.signalCode===null&&child.pid) {
-        if(process.platform==='darwin') {
-          try{process.kill(-child.pid,'SIGTERM')}catch(error){if(error.code!=='ESRCH')throw error}
-        } else child.kill()
-        let timer
-        const stopped=await Promise.race([exited.then(()=>true),new Promise(resolve=>{timer=setTimeout(()=>resolve(false),10_000)})])
-        clearTimeout(timer)
-        if(!stopped) {
-          if(process.platform==='darwin') {try{process.kill(-child.pid,'SIGKILL')}catch(error){if(error.code!=='ESRCH')throw error}}
-          else child.kill('SIGKILL')
-          await exited
+      try {
+        if(child.exitCode===null&&child.signalCode===null&&child.pid) {
+          if(process.platform==='darwin') {
+            try{process.kill(-child.pid,'SIGTERM')}catch(error){if(error.code!=='ESRCH')throw error}
+          } else child.kill()
+          let timer
+          const stopped=await Promise.race([exited.then(()=>true),new Promise(resolve=>{timer=setTimeout(()=>resolve(false),10_000)})])
+          clearTimeout(timer)
+          if(process.platform==='darwin') {
+            try{process.kill(-child.pid,'SIGKILL')}catch(error){if(error.code!=='ESRCH')throw error}
+          } else if(!stopped) child.kill('SIGKILL')
+          if(!stopped) {
+            let forceTimer
+            const forced=await Promise.race([exited.then(()=>true),new Promise(resolve=>{forceTimer=setTimeout(()=>resolve(false),5_000)})])
+            clearTimeout(forceTimer)
+            if(!forced) {
+              throw new Error('Owned proof process termination could not be confirmed')
+            }
+          }
         }
+      } finally {
+        if(child.exitCode===null&&child.signalCode===null)child.unref()
+        await output.close()
       }
-      await output.close()
     },
   }
 }
@@ -55,5 +76,5 @@ export async function privateProcess(program,args,{input,log,cwd,env=process.env
 export async function hostedCommand(program,args,options) {
   requireHostedDesktop()
   const child=await privateProcess(program,args,options)
-  try{return await child.wait()}finally{await child.close()}
+  try{return await child.wait({timeoutMs:options?.timeoutMs,stopGroup:options?.stopGroup})}finally{await child.close()}
 }
