@@ -1447,11 +1447,11 @@ it('keeps one list episode across sequential preview targets (FLM-168)', async (
 
 describe('session repair for an archived message', () => {
   it.each([
-    { sender: 'a contact who may see our presence', from: 'bob@example.com/r', subscription: 'both', repaired: 1 },
-    { sender: 'a contact who may not', from: 'bob@example.com/r', subscription: 'to', repaired: 0 },
-    { sender: 'a stranger', from: 'bob@example.com/r', subscription: undefined, repaired: 0 },
-    { sender: 'our other device, to a stranger', from: 'me@example.com/phone', subscription: undefined, repaired: 1 },
-  ])('sends one only to a sender allowed to see our presence: $sender', async ({ from, subscription, repaired }) => {
+    { sender: 'a contact who may see our presence', from: 'bob@example.com/r', subscription: 'both' },
+    { sender: 'a contact who may not', from: 'bob@example.com/r', subscription: 'to' },
+    { sender: 'a stranger', from: 'bob@example.com/r', subscription: undefined },
+    { sender: 'our other device, to a stranger', from: 'me@example.com/phone', subscription: undefined },
+  ])('never sends a repair from the archive: $sender', async ({ from, subscription }) => {
     const manager = await makeManagerWithDummyPlugin('me@example.com')
     const decrypt = vi.spyOn(manager, 'decryptArchive').mockResolvedValue({
       status: 'broken-session', senderDevice: { jid: from.split('/')[0], deviceId: '1' },
@@ -1467,6 +1467,6 @@ describe('session repair for an archived message', () => {
         xml('body', {}, 'hint'), xml('plain', { xmlns: 'urn:fluux:e2ee-dummy:0' }, 'aGVsbG8=')),
     }))
     expect(decrypt).toHaveBeenCalledTimes(1)
-    expect(repair).toHaveBeenCalledTimes(repaired)
+    expect(repair).not.toHaveBeenCalled()
   })
 })

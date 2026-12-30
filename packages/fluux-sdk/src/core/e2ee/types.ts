@@ -202,7 +202,7 @@ export interface SecurityContext {
  *                       synthesize a placeholder body.
  * - `broken-session`  — the session is desynchronized (e.g. a ratchet step was
  *                       missed); decrypt cannot succeed until the session is
- *                       repaired. The host triggers {@link E2EEPlugin.repairSession}
+ *                       repaired. The host offers repair for explicit user confirmation
  *                       and surfaces a could-not-decrypt placeholder rather than
  *                       stashing for a plain retry (a retry alone won't fix it).
  * - `not-addressed`   — an OMEMO 2 content envelope omitted this device. No
@@ -621,6 +621,9 @@ export interface Logger {
 }
 
 export interface PluginContext {
+  /** A detected failure may only be repaired after the user confirms the specific device. */
+  sessionRepairPending?(device: DeviceIdentifier): boolean
+  sessionRestored?(device: DeviceIdentifier): void
   storage: PluginStorage
   xmpp: XMPPPrimitives
   logger: Logger
@@ -821,14 +824,15 @@ export interface E2EEPlugin {
    *
    * Ratcheting protocols can lose session sync (a dropped message, a device
    * reset, key material that no longer lines up). When {@link E2EEPlugin.decrypt}
-   * reports {@link DecryptStatus} `broken-session`, the host calls this to let
+   * reports {@link DecryptStatus} `broken-session`, only user confirmation lets
    * the plugin re-handshake — typically by discarding the broken session and
    * sending an empty/key-transport message to re-establish the ratchet. The
    * call should be idempotent and safe to invoke repeatedly. When the failing
    * device is known, leave other devices' sessions alone. Stateless
    * protocols (OpenPGP) have no session to repair and omit this.
    */
-  repairSession?(handle: ConversationHandle, peer: BareJID, brokenDevice?: DeviceIdentifier): Promise<void>
+  repairSession?(handle: ConversationHandle, peer: BareJID, brokenDevice?: DeviceIdentifier,
+    consent?: { userConfirmed: true; isCurrent?: () => boolean }): Promise<void | boolean>
 
   /**
    * Optional: apply admin-tunable, plugin-internal settings.

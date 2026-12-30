@@ -272,6 +272,8 @@
             },
             "trustButton": "Ai încredere în această cheie",
             "resetSession": "Resetează sesiunea",
+            "confirmRepair": "Repară sesiunea",
+            "repairPrompt": "Faci schimb de chei direct cu acest dispozitiv pentru a începe o sesiune nouă? Mesajele ilizibile vor rămâne ilizibile.",
             "resetSessionDone": "A început o sesiune nouă. Mesajele care nu au putut fi deschise rămân ilizibile.",
             "resetSessionFailed": "Sesiunea nu a putut fi resetată. Verifică conexiunea și încearcă din nou.",
             "acceptDowngradeButton": "Permite versiunea mai veche de OMEMO",

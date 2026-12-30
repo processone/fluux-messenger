@@ -272,6 +272,8 @@
             },
             "trustButton": "Důvěřovat tomuto klíči",
             "resetSession": "Obnovit relaci",
+            "confirmRepair": "Opravit relaci",
+            "repairPrompt": "Vyměnit si klíče přímo s tímto zařízením a zahájit novou relaci? Nečitelné zprávy zůstanou nečitelné.",
             "resetSessionDone": "Byla zahájena nová relace. Zprávy, které dříve nešlo otevřít, zůstanou nečitelné.",
             "resetSessionFailed": "Relaci se nepodařilo obnovit. Zkontrolujte připojení a zkuste to znovu.",
             "acceptDowngradeButton": "Povolit starší verzi OMEMO",

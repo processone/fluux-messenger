@@ -270,6 +270,8 @@
             },
             "trustButton": "Deze sleutel vertrouwen",
             "resetSession": "Sessie opnieuw instellen",
+            "confirmRepair": "Sessie herstellen",
+            "repairPrompt": "Rechtstreeks sleutels uitwisselen met dit apparaat om een nieuwe sessie te starten? Onleesbare berichten blijven onleesbaar.",
             "resetSessionDone": "Nieuwe sessie gestart. Berichten die eerder niet konden worden geopend, blijven onleesbaar.",
             "resetSessionFailed": "Kon de sessie niet opnieuw instellen. Controleer uw verbinding en probeer het opnieuw.",
             "acceptDowngradeButton": "Oudere OMEMO-versie toestaan",

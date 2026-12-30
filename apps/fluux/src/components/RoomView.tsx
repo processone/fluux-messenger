@@ -1,3 +1,4 @@
+import { SessionRepairNotice } from './SessionRepairNotice'
 import { RoomOmemoControl } from './RoomOmemoControl'
 import { requiresRoomOmemo, useRoomOmemoPolicy } from '@/e2ee/roomOmemoPolicy'
 import { iosHaptic } from '@/platform/ios/haptics'
@@ -462,6 +463,9 @@ export function RoomView({ onBack, mainContentRef, composerRef, showOccupants = 
         }
         aboveList={
           <>
+          {membershipPhase === 'joined' && activeRoom.omemoEligible && account && (
+            <SessionRepairNotice account={account} conversation={activeRoom.jid} />
+          )}
           {bulkModerationRoomJid === activeRoom.jid && (
             <RoomBulkModerationModal
               key={`bulk-moderation:${activeRoom.jid}`}

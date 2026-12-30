@@ -270,6 +270,8 @@
             },
             "trustButton": "Lita på den här nyckeln",
             "resetSession": "Återställ sessionen",
+            "confirmRepair": "Reparera session",
+            "repairPrompt": "Vill du utbyta nycklar direkt med den här enheten för att starta en ny session? Oläsliga meddelanden förblir oläsliga.",
             "resetSessionDone": "En ny session har startats. Meddelanden som inte gick att öppna tidigare förblir oläsliga.",
             "resetSessionFailed": "Det gick inte att återställa sessionen. Kontrollera anslutningen och försök igen.",
             "acceptDowngradeButton": "Tillåt den äldre OMEMO-versionen",

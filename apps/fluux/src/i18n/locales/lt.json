@@ -270,6 +270,8 @@
             },
             "trustButton": "Pasitikėti šiuo raktu",
             "resetSession": "Atkurti seansą",
+            "confirmRepair": "Taisyti seansą",
+            "repairPrompt": "Ar tiesiogiai apsikeisti raktais su šiuo įrenginiu ir pradėti naują seansą? Neperskaitomos žinutės liks neperskaitomos.",
             "resetSessionDone": "Pradėtas naujas seansas. Žinutės, kurių anksčiau nepavyko atverti, liks neperskaitomos.",
             "resetSessionFailed": "Nepavyko atkurti seanso. Patikrinkite ryšį ir bandykite dar kartą.",
             "acceptDowngradeButton": "Leisti senesnę OMEMO versiją",

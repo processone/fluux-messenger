@@ -3,6 +3,7 @@ import { getDomain } from '../jid'
 import { CapabilityCache, type CapabilityCacheOptions } from './CapabilityCache'
 import { isE2EEPluginError, E2EEPluginError } from './errors'
 import { createPluginStorage, type StorageBackend } from './PluginStorage'
+import { SessionRepairs } from './SessionRepairs'
 import { SasExchange, SasExchangeError, type SasSession } from './SasExchange'
 import { buildSasStanza, parseSasStanza } from './sasWire'
 import type {
@@ -137,6 +138,9 @@ interface PluginRegistration {
  * happens here.
  */
 export class E2EEManager {
+  readonly sessionRepairs = new SessionRepairs((device, isCurrent) =>
+    this.repairSession({ kind: 'direct', peer: device.jid }, device, 'omemo:2', { userConfirmed: true, isCurrent }))
+
   private readonly plugins = new Map<string, E2EEPlugin>()
   private readonly registrations = new Map<string, PluginRegistration>()
   private activeRegistrationsRevision = 0
@@ -276,6 +280,10 @@ export class E2EEManager {
       xmpp: this.xmpp,
       logger: this.logger,
       account: this.account,
+      sessionRepairPending: device => this.sessionRepairs.pending(device),
+      sessionRestored: device => {
+        if (!entry.teardown && id === 'omemo:2') this.sessionRepairs.resolved(device)
+      },
       reportSecurityContextUpdate: (update) => {
         if (!entry.teardown) this.dispatchSecurityContextUpdate(update)
       },
@@ -355,6 +363,7 @@ export class E2EEManager {
   private teardownRegistration(id: string, entry: PluginRegistration): Promise<void> {
     if (entry.teardown) return entry.teardown
     const wasActive = this.plugins.delete(id)
+    if (id === 'omemo:2') this.sessionRepairs.clear()
     if (wasActive) this.activeRegistrationsRevision++
     entry.capabilities.clear()
     entry.teardown = entry.initialized.catch(() => {
@@ -829,6 +838,7 @@ export class E2EEManager {
    */
   notifyReconnected(info: E2EEReconnectInfo): void {
     if (!info.resumed) {
+      this.sessionRepairs.clear()
       this.capabilitySession++
       for (const { capabilities } of this.registrations.values()) capabilities.clear()
       this.dispatchAttachmentEligibilityInvalidated(null)
@@ -1049,20 +1059,23 @@ export class E2EEManager {
   }
 
   /**
-   * Rebuild a desynchronized session with the conversation peer. Called by the
-   * host when a decrypt reports {@link DecryptStatus} `broken-session`. Route
+   * Rebuild a desynchronized session only after user confirmation. Route
    * the reported device to the plugin that claimed the stanza; without a
    * protocol ID, use normal conversation selection. Stateless plugins have
    * nothing to repair.
    */
-  async repairSession(target: ConversationTarget, brokenDevice?: DeviceIdentifier, protocolId?: string): Promise<boolean> {
+  async repairSession(target: ConversationTarget, brokenDevice?: DeviceIdentifier, protocolId?: string,
+    consent?: { userConfirmed: true; isCurrent?: () => boolean }): Promise<boolean> {
     const plugin = protocolId ? this.plugins.get(protocolId) : await this.selectStrategy(target)
     if (!plugin?.repairSession) return false
+    if (plugin.descriptor.id === 'omemo:2' && (!consent?.userConfirmed || target.kind !== 'direct')) return false
     const peer = target.kind === 'direct' ? target.peer : target.room
     const handle = await plugin.openConversation(target)
     try {
-      await plugin.repairSession(handle, peer, brokenDevice)
-      return true
+      if (consent?.isCurrent && !consent.isCurrent()) return false
+      const sent = consent ? await plugin.repairSession(handle, peer, brokenDevice, consent)
+        : await plugin.repairSession(handle, peer, brokenDevice)
+      return sent !== false
     } catch (err) {
       this.logger.warn(`repairSession failed for ${targetLabel(target)} via ${plugin.descriptor.id}`, err)
       return false

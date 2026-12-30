@@ -1,3 +1,4 @@
+import { SessionRepairNotice } from './SessionRepairNotice'
 import { iosHaptic } from '@/platform/ios/haptics'
 import type { ChatMessageTarget, GapInterval, PeerIdentity } from '@fluux/sdk'
 import type { XMPPClient } from '@fluux/sdk/core'
@@ -308,6 +309,9 @@ export function ChatView({ onBack, onSwitchToMessages, onSearchInConversation, o
       }
       aboveList={
         <>
+          {myBareJid && activeConversation.type === 'chat' && (
+            <SessionRepairNotice account={myBareJid} conversation={activeConversation.id} />
+          )}
           {myBareJid && activeConversation.type === 'chat' && encryptionState.kind === 'encrypted' && !encryptionState.listError && (
             <EncryptionProtocolNotice account={myBareJid} peer={activeConversation.id} protocol={encryptionState.protocolId} />
           )}

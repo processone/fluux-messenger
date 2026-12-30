@@ -271,6 +271,8 @@
             },
             "trustButton": "Faire confiance à cette clé",
             "resetSession": "Réinitialiser la session",
+            "confirmRepair": "Réparer la session",
+            "repairPrompt": "Envoyer un échange de clés directement à cet appareil pour démarrer une nouvelle session ? Les messages déjà illisibles le resteront.",
             "resetSessionDone": "Nouvelle session démarrée. Les messages qui n’ont pas pu être ouverts restent illisibles.",
             "resetSessionFailed": "Impossible de réinitialiser la session. Vérifiez votre connexion et réessayez.",
             "acceptDowngradeButton": "Autoriser l’ancienne version d’OMEMO",

@@ -339,7 +339,7 @@ function IdentityRow({
           ))}
         </div>
       )}
-      {identity.canResetSession && <ResetSessionButton onReset={() => onResetSession(protocolId, identity)} />}
+      {identity.canResetSession && <ResetSessionButton detail={`#${identity.id}`} onReset={() => onResetSession(protocolId, identity)} />}
     </div>
   )
 }

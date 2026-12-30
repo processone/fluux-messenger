@@ -270,6 +270,8 @@
             },
             "trustButton": "Megbízás ebben a kulcsban",
             "resetSession": "Munkamenet visszaállítása",
+            "confirmRepair": "Munkamenet javítása",
+            "repairPrompt": "Közvetlenül kulcsot cserél ezzel az eszközzel egy új munkamenet indításához? Az olvashatatlan üzenetek továbbra is olvashatatlanok maradnak.",
             "resetSessionDone": "Új munkamenet indult. A korábban megnyithatatlan üzenetek olvashatatlanok maradnak.",
             "resetSessionFailed": "Nem sikerült visszaállítani a munkamenetet. Ellenőrizze a kapcsolatot, és próbálja újra.",
             "acceptDowngradeButton": "Az OMEMO régebbi verziójának engedélyezése",

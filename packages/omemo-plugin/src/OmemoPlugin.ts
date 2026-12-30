@@ -735,11 +735,15 @@ export class OmemoPlugin implements E2EEPlugin {
 
   private async recipients(acc: OmemoAccount, owner: string, current: CurrentDevices, version: OmemoProtocol): Promise<number[]> {
     const reached: number[] = []
-    for await (const { id, fp, bundle } of this.recipientCandidates(acc, owner, current, version)) {
+    for await (const { id, bundle } of this.recipientCandidates(acc, owner, current, version)) {
       if (!bundle) {
-        await this.replaceFailingSession(acc, owner, id, fp, current, version)
         reached.push(id)
         continue
+      }
+      // A normal send must not consume a pending repair decision or silently
+      // omit the affected device. New contacts still establish sessions normally.
+      if (this.ctx.sessionRepairPending?.({ jid: owner, deviceId: String(id), version })) {
+        throw new E2EEPluginError('transient', 'omemo-repair-pending', 'OMEMO: confirm session repair before sending')
       }
       try {
         // A newly accepted identity gets its own ratchet slot, without replacing the old key's slot.
@@ -750,21 +754,6 @@ export class OmemoPlugin implements E2EEPlugin {
       }
     }
     return reached
-  }
-
-  /** A session due for repair that was not replaced yet starts over with the message being sent. */
-  private async replaceFailingSession(acc: OmemoAccount, owner: string, id: number, fp: string, current: CurrentDevices, version: OmemoProtocol): Promise<void> {
-    const session = sessionName(version, owner, id)
-    try {
-      if (!await this.failures.isDue(session)) return
-      const bundle = await current.lookup(version, id)
-      if (!bundle || keyFingerprint(bundle.ik) !== fp) return
-      current.checkCurrent()
-      await acc.processBundle(owner, id, bundle, { protocol: version, replace: true })
-      await this.failures.replaced(session)
-    } catch (err) {
-      this.ctx.logger.debug('OMEMO: could not replace a failing session', err)
-    }
   }
 
   private noRecipients(state: OwnerTrust): E2EEPluginError {
@@ -1419,7 +1408,10 @@ export class OmemoPlugin implements E2EEPlugin {
       }
       throw this.malformed(err.message)
     }
-    if (live) await this.failures.opened(session)
+    if (live) {
+      await this.failures.opened(session)
+      this.ctx.sessionRestored?.({ jid: senderJid, deviceId: String(msg.sid), version })
+    }
     // The message can no longer be opened again, so handing it over must not wait for the server.
     if (!archive) void this.republishBundleIfDirty(acc)
     if (replyDue && !room && !context?.presenceHidden) void this.sendEmptyReply(acc, senderJid, msg.sid, keyFingerprint(senderIdentityKey), version)
@@ -1490,11 +1482,12 @@ export class OmemoPlugin implements E2EEPlugin {
     }
   }
 
-  async repairSession(_handle: ConversationHandle, peer: BareJID, broken?: DeviceIdentifier): Promise<void> {
-    if (!broken) return
+  async repairSession(handle: ConversationHandle, peer: BareJID, broken?: DeviceIdentifier,
+    consent?: { userConfirmed: true; isCurrent?: () => boolean }): Promise<boolean> {
+    if (consent?.userConfirmed !== true || !broken || consent.isCurrent?.() === false) return false
     const owner = canonicalOwner(broken.jid)
-    if (owner !== canonicalOwner(peer) && owner !== canonicalOwner(this.ctx.account.jid)) return
-    await this.startSession(owner, Number(broken.deviceId), broken.version)
+    if (owner !== canonicalOwner(peer) || owner !== this.peerOf(handle)) return false
+    return this.startSession(owner, Number(broken.deviceId), broken.version, false, consent.isCurrent)
   }
 
   async resetSession(peer: BareJID, id: string): Promise<void> {
@@ -1509,22 +1502,27 @@ export class OmemoPlugin implements E2EEPlugin {
    * Send a device a key exchange. It gets one if it has no session with us, or if the session it
    * has is due for repair or `force` is set. Resolves whether one was sent.
    */
-  private async startSession(owner: string, id: number, expected?: string, force = false): Promise<boolean> {
+  private async startSession(owner: string, id: number, expected?: string, force = false, isCurrent?: () => boolean): Promise<boolean> {
     const acc = await this.ensureAccount()
     const current = await this.refresh(owner)
-    const version = current.state.devices[id]?.version ?? 'omemo2'
-    if (expected && expected !== version) return false
+    const preferred = current.state.devices[id]?.version ?? 'omemo2'
+    // A room may use legacy OMEMO with a dual device. Verify that exact
+    // profile is still listed and bound to the same trusted identity.
+    const version = expected ?? preferred
+    if (version !== 'omemo2' && version !== 'legacy') return false
+    if (version !== preferred && (force || version !== 'legacy' || !current.state.lists?.legacy?.includes(id))) return false
     const fp = current.ready.get(id)
     if (!fp || !candidateDevices(current.state.ids, DEVICE_CAP, current.ownDevice).includes(id)) return false
     const bundle = await current.lookup(version, id)
-    if (!bundle || !canSend(await this.trust.read(owner), id, fp)) return false
+    if (!bundle || keyFingerprint(bundle.ik) !== fp || !canSend(await this.trust.read(owner), id, fp)) return false
+    if (isCurrent?.() === false) return false
     current.checkCurrent()
     const lists = new Map([[owner, current]])
     const session = sessionName(version, owner, id)
     let sent = false
     await acc.repairSession(owner, id, bundle, async (msg, replaced) => {
       await this.filterWrappedKeys(msg, lists)
-      if (!msg.keys.length) return false
+      if (!msg.keys.length || isCurrent?.() === false) return false
       current.checkCurrent()
       await this.ctx.xmpp.sendStanza(this.wrapEmptyMessage(owner, version, msg))
       sent = true
@@ -1536,6 +1534,7 @@ export class OmemoPlugin implements E2EEPlugin {
       else await this.failures.replaced(session)
       return true
     }, { protocol: version, replace: async () => force || this.failures.isDue(session) })
+    if (sent) this.ctx.sessionRestored?.({ jid: owner, deviceId: String(id), version })
     return sent
   }
 

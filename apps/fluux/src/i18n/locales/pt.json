@@ -273,6 +273,8 @@
             },
             "trustButton": "Confiar nesta chave",
             "resetSession": "Repor sessão",
+            "confirmRepair": "Reparar sessão",
+            "repairPrompt": "Trocar chaves diretamente com este dispositivo para iniciar uma nova sessão? As mensagens ilegíveis continuarão ilegíveis.",
             "resetSessionDone": "Nova sessão iniciada. As mensagens que não foi possível abrir continuam ilegíveis.",
             "resetSessionFailed": "Não foi possível repor a sessão. Verifique a sua ligação e tente novamente.",
             "acceptDowngradeButton": "Permitir a versão anterior do OMEMO",

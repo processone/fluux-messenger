@@ -267,6 +267,7 @@ type DecryptOptions = RoomInput & {
   isSelfOutgoing?: boolean
   presenceHidden?: boolean
   canRepairRoomSession?: (author: string) => boolean
+  canRepairDirectSession?: () => boolean
   archiveTimestamp?: Date
   entityKind?: 'chat' | 'room'
   onDecryptStart?: () => void
@@ -451,11 +452,8 @@ async function decryptContent(stanza: Element, manager: E2EEManager, senderPeer:
   let failureCode: string | undefined
   let prerequisiteWaiting = false
   let terminalFailure: 'malformed' | 'not-addressed' | undefined
-  // Set when a ratcheting plugin reports `broken-session`: the session is
-  // desynced and a plain retry cannot help. We trigger E2EEManager.repairSession
-  // and, like a terminal failure, do NOT stash for deferred retry.
+  // A retry cannot reopen this message. Only a user decision may start repair.
   let sessionNeedsRepair = false
-  let repairRequested = false
   // Set when the plugin consumed a control message (key transport, replay): it carries no
   // content, so there is nothing to verify later and nothing to stash or archive.
   let consumedControl = false
@@ -513,24 +511,21 @@ async function decryptContent(stanza: Element, manager: E2EEManager, senderPeer:
           ))
         }
       } else if (status === 'broken-session') {
-        // Ratchet desync — the message cannot be opened until the session is
-        // rebuilt. Trigger repair (fire-and-forget; a plain retry can't fix a
-        // desync) and fall through to the failure path below for the
-        // placeholder + untrusted security context. Not stashed for retry.
         sessionNeedsRepair = true
         failureReason = result.securityContext?.notes?.[0] ?? 'broken session'
-        // Never address a repair to the room. Only its live occupant may receive
-        // a direct exchange, subject to the same presence rules as a direct chat.
+        // XEP-0384 §8: detection must never emit a key exchange. Bind the
+        // suggestion to the resolved live author, never to the room address.
+        const device = result.senderDevice
         const author = options.roomSender
-        const protocol = claim.plugin.descriptor.id
-        if (author && source === 'live' && !historicalDelivery && protocol === 'omemo:2' &&
-          result.senderDevice?.version === 'omemo2' && result.senderDevice.jid === author &&
-          options.roomStore?.getRoom(senderPeer)?.omemoEligible && options.canRepairRoomSession?.(author)) {
-          repairRequested = true
-          void manager.repairSession({ kind: 'direct', peer: author }, result.senderDevice, protocol).catch(() => {})
-        } else if (target.kind === 'direct' && !presenceHidden) {
-          repairRequested = true
-          void manager.repairSession(target, result.senderDevice, protocol).catch(() => {})
+        const expected = author ?? (isSelfOutgoing ? manager.getAccountJid() : senderPeer)
+        const { roomStore, canRepairRoomSession, canRepairDirectSession } = options
+        if (source === 'live' && !historicalDelivery && claim.plugin.descriptor.id === 'omemo:2' &&
+          device?.jid === expected && (device.version === 'legacy' || device.version === 'omemo2') &&
+          /^[1-9]\d{0,9}$/.test(device.deviceId) && Number(device.deviceId) <= 0xffffffff) {
+          const current = author
+            ? () => !!roomStore?.getRoom(senderPeer)?.omemoEligible && !!canRepairRoomSession?.(author)
+            : () => entityKind === 'chat' && !presenceHidden && (canRepairDirectSession?.() ?? true)
+          if (current()) manager.sessionRepairs.offer(senderPeer, device, current)
         }
       } else {
         // `ok` and `unverifiable` carry plaintext; `control-message` carries
@@ -597,7 +592,7 @@ async function decryptContent(stanza: Element, manager: E2EEManager, senderPeer:
               : terminalFailure
                 ? `permanent: ${terminalFailure} — not retried`
                 : sessionNeedsRepair
-                  ? `broken session — ${repairRequested ? 'repair triggered' : 'repair suppressed'}, not retried`
+                  ? 'broken session — not retried'
                   : 'retryable'
         }): [${failureCode ?? 'no-code'}] ${failureReason}`,
       )

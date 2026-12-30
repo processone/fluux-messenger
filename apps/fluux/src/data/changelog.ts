@@ -26,7 +26,7 @@ export const changelog: ChangelogEntry[] = [
     }, {
       type: 'fixed',
       items: [
-        'After losing a local OMEMO 2 session, Fluux can automatically restore encryption for new private room messages from contacts who can see your presence.',
+        'In chats and private rooms, Fluux detects broken OMEMO and OMEMO 2 sessions and asks before starting a new session with the affected device. Earlier unreadable messages stay unreadable.',
       ],
     }],
   },
@@ -37,7 +37,7 @@ export const changelog: ChangelogEntry[] = [
       type: 'added',
       items: [
         'While Fluux is closed, a push for a room set to Off shows nothing on iPhone and is shown silently in the browser, without adding to the badge. Android still alerts for those rooms.',
-        'Try experimental OMEMO 2 and legacy OMEMO in one-to-one chats on supported desktops. It is off by default. To turn it on, go to Settings → Encryption → OMEMO. You can send encrypted files to eligible devices, including legacy-only devices and a mix of OMEMO 2 and legacy devices. If a contact device needs legacy OMEMO, Fluux sends the file first and any caption as a separate encrypted message. If a device that supports OMEMO 2 is later offered only the older version, Fluux sends it nothing until you allow that. If the messages of a device stop opening, Fluux starts a new session with it; you can also do that yourself with Reset session next to the device.',
+        'Try experimental OMEMO 2 and legacy OMEMO in one-to-one chats on supported desktops. It is off by default. To turn it on, go to Settings → Encryption → OMEMO. You can send encrypted files to eligible devices, including legacy-only devices and a mix of OMEMO 2 and legacy devices. If a contact device needs legacy OMEMO, Fluux sends the file first and any caption as a separate encrypted message. If a device that supports OMEMO 2 is later offered only the older version, Fluux sends it nothing until you allow that. If the messages of a device stop opening, use Reset session next to the device and confirm to start a new session.',
       ],
     }, {
       type: 'changed',

@@ -272,6 +272,8 @@
             },
             "trustButton": "Afda din iċ-ċavetta",
             "resetSession": "Irrisettja s-sessjoni",
+            "confirmRepair": "Sewwi s-sessjoni",
+            "repairPrompt": "Trid tiskambja ċ-ċwievet direttament ma’ dan l-apparat biex tibda sessjoni ġdida? Il-messaġġi li ma setgħux jinqraw se jibqgħu hekk.",
             "resetSessionDone": "Inbdiet sessjoni ġdida. Il-messaġġi li ma setgħux jinfetħu qabel jibqgħu ma jistgħux jinqraw.",
             "resetSessionFailed": "Is-sessjoni ma setgħetx tiġi rrisettjata. Iċċekkja l-konnessjoni tiegħek u erġa’ pprova.",
             "acceptDowngradeButton": "Ħalli l-verżjoni l-qadima ta’ OMEMO",

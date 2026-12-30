@@ -30,14 +30,14 @@ async function write(from: Peer, to: Peer, text: string): Promise<XMLElementData
   return (await from.p.encrypt(handle, body)).stanzaElement
 }
 
-/** The text a stanza carries, or its status, or the code it failed with. A broken session is repaired as the host does. */
+/** The text a stanza carries, or its status, or the code it failed with. The test operator approves repairs unless presence is hidden. */
 async function receive(at: Peer, from: Peer, stanzaElement: XMLElementData, context: InboundDecryptContext & { archive?: true } = {}) {
   const handle = await at.p.openConversation({ kind: 'direct', peer: from.jid })
   const payload = { protocolId: 'omemo:2', stanzaElement }
   try {
     const result = await (context.archive ? at.p.decryptArchive(handle, payload, context) : at.p.decrypt(handle, payload, context))
     if (result.status === 'broken-session' && !context.presenceHidden) {
-      await at.p.repairSession(handle, from.jid, result.senderDevice).catch(() => {})
+      await at.p.repairSession(handle, from.jid, result.senderDevice, { userConfirmed: true }).catch(() => {})
     }
     return result.plaintext ? parsePayloadEnvelope(new TextDecoder().decode(result.plaintext))![0].text() : result.status
   } catch (err) {
@@ -186,12 +186,22 @@ describe.each<OmemoProtocol>(['omemo2', 'legacy'])('a session that no longer mat
     expect(openings(alice)).toHaveLength(0)
   })
 
-  it('starts over with our next message when the sender may not see that we are online', async () => {
+  it('does not start a missing session on send while confirmation is pending', async () => {
+    const { alice, bob } = await connected(version)
+    const { storage } = bob.c.ctx
+    for (const key of await storage.list('session/')) await storage.delete(key)
+    bob.c.ctx.sessionRepairPending = device => device.jid === ALICE && device.version === version
+    await expect(write(bob, alice, 'wait')).rejects.toMatchObject({ code: 'omemo-repair-pending' })
+    expect(await storage.list('session/')).toHaveLength(0)
+  })
+
+  it('does not replace a failed session implicitly on the next send', async () => {
     const { alice, bob } = await diverged(version)
     expect((await failThree(alice, bob, { presenceHidden: true })).at(-1)).toBe('broken-session')
     expect(alice.sent).toHaveLength(0)
-    expect(await receive(bob, alice, await write(alice, bob, 'hello again'))).toBe('hello again')
-    expect(await receive(alice, bob, await write(bob, alice, 'readable'))).toBe('readable')
+    const message = await write(alice, bob, 'hello again')
+    expect(JSON.stringify(message)).not.toMatch(/"(kex|prekey)":"true"/)
+    expect(openings(alice)).toHaveLength(0)
   })
 
   it('sends the same key exchange again when the first could not be handed over', async () => {

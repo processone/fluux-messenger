@@ -270,6 +270,8 @@
             },
             "trustButton": "Vjeruj ovom ključu",
             "resetSession": "Ponovno postavi sesiju",
+            "confirmRepair": "Popravi sesiju",
+            "repairPrompt": "Izravno razmijeniti ključeve s ovim uređajem za novu sesiju? Nečitljive poruke ostat će nečitljive.",
             "resetSessionDone": "Pokrenuta je nova sesija. Poruke koje se prije nisu mogle otvoriti ostaju nečitljive.",
             "resetSessionFailed": "Nije moguće ponovno postaviti sesiju. Provjerite vezu i pokušajte ponovno.",
             "acceptDowngradeButton": "Dopusti stariju verziju OMEMO-a",

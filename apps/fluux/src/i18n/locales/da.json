@@ -270,6 +270,8 @@
             },
             "trustButton": "Stol på denne nøgle",
             "resetSession": "Nulstil session",
+            "confirmRepair": "Reparer session",
+            "repairPrompt": "Vil du udveksle nøgler direkte med denne enhed for at starte en ny session? Ulæselige beskeder vil stadig være ulæselige.",
             "resetSessionDone": "En ny session er startet. Beskeder, der ikke kunne åbnes før, forbliver ulæselige.",
             "resetSessionFailed": "Kunne ikke nulstille sessionen. Kontrollér forbindelsen, og prøv igen.",
             "acceptDowngradeButton": "Tillad den ældre OMEMO-version",
