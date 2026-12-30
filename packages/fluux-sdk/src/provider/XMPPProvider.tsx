@@ -1,6 +1,6 @@
 import { createContext, useContext, useRef, useEffect, useMemo, type ReactNode } from 'react'
 import { XMPPClient } from '../core/XMPPClient'
-import type { XMPPClientConfig } from '../core/clientConfig'
+import { deferStoreBindings, type XMPPClientConfig } from '../core/clientConfig'
 import type { StorageAdapter } from '../core/types/storage'
 import type { ProxyAdapter } from '../core/types/proxy'
 import { sessionStorageAdapter } from '../utils/sessionStorageAdapter'
@@ -185,16 +185,18 @@ export function XMPPProvider({
     if (client) {
       clientRef.current = client
     } else {
-      const config: XMPPClientConfig = { debug, storageAdapter, proxyAdapter, getMinimumConnectionLevel, getMinimumConnectionRevision, streamManagementMaxSeconds, shouldAutoReconnect, e2eePlugins, configureE2EE, prepareAccountEncryption, assertPlaintextWithoutE2EE }
+      const config = {
+        [deferStoreBindings]: true,
+        debug, storageAdapter, proxyAdapter, getMinimumConnectionLevel, getMinimumConnectionRevision,
+        streamManagementMaxSeconds, shouldAutoReconnect, e2eePlugins, configureE2EE,
+        prepareAccountEncryption, assertPlaintextWithoutE2EE,
+      }
       clientRef.current = new XMPPClient(config)
     }
   }
 
-  // Manage store bindings lifecycle in useEffect for React StrictMode support.
-  // StrictMode runs effects, then cleanup, then effects again. By setting up
-  // bindings here (not just in the constructor), the cycle works correctly:
-  // setup bindings → cleanup (destroy bindings) → setup bindings again.
-  // The constructor also calls setupBindings() for non-React usage.
+  // Only a committed provider owns subscriptions. Suspense can discard an
+  // initial render, and StrictMode can run setup again after cleanup.
   useEffect(() => {
     const client = clientRef.current
     if (!client) return
