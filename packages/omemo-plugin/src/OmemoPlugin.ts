@@ -1438,6 +1438,12 @@ export class OmemoPlugin implements E2EEPlugin {
     // Present affixes must match who sent this and which conversation it belongs to,
     // so an authenticated message cannot be redirected into another conversation.
     const bare = (jid: string): string => jid.split('/')[0].toLowerCase()
+    // Iris encrypts XEP-0359 origin-id alongside the body. Discard that
+    // sender-provided ID. Only the room can assign the archive stanza ID.
+    if (room && env.content.length === 2) {
+      env.content = env.content.filter(child =>
+        !(child.is('origin-id', 'urn:xmpp:sid:0') && child.attrs.id && child.children.length === 0))
+    }
     if (room && (env.to !== room || env.content.length !== 1 || !env.content[0].is('body', 'jabber:client') ||
         env.content[0].children.some(child => typeof child !== 'string'))) {
       throw this.malformed('Expected an SCE text addressed to this room')
