@@ -30,6 +30,17 @@ interface Props {
   onShowProfile?: (jid: string) => void
 }
 
+const retryDelays = [5_000, 15_000, 45_000]
+
+function canRetryDiscovery(result: OmemoRoomDevices): boolean {
+  if (result.status !== 'blocked') return false
+  if (result.reason === 'coverage') {
+    return result.issues.length > 0 && result.issues.every(({ code }) =>
+      code === 'no-devices' || code === 'list-unavailable' || code === 'unreachable')
+  }
+  return result.reason === 'unavailable' || result.reason === 'stale'
+}
+
 export function RoomOmemoControl({ account, room, policy, connected, revision, onReady, onShowProfile }: Props) {
   const { t } = useTranslation()
   const { client } = useXMPPContext()
@@ -57,11 +68,23 @@ export function RoomOmemoControl({ account, room, policy, connected, revision, o
     let cancelled = false
     let off: (() => void) | undefined
     let stop: (() => void) | undefined
+    let timer: ReturnType<typeof setTimeout> | undefined
+    let retries = 0
     const refresh = () => retry(n => n + 1)
+    function reportResult(result: OmemoRoomDevices, members: readonly string[] = []) {
+      if (cancelled) return
+      setReport({ request, result, members })
+      // Only retry discovery for an already protected room. Keep sending paused
+      // until the full membership and device checks succeed again.
+      if (request.policy !== 'off' && canRetryDiscovery(result) && retries < retryDelays.length) {
+        timer = setTimeout(check, retryDelays[retries])
+        retries += 1
+      }
+    }
     async function discover() {
       const manager = client.e2ee
       if (!manager || manager.getAccountJid() !== account) {
-        setReport({ request, result: { status: 'blocked', reason: 'disabled' }, members: [] })
+        reportResult({ status: 'blocked', reason: 'disabled' })
         return
       }
       const members = await client.rooms.resolveOmemoRecipients(room)
@@ -70,11 +93,10 @@ export function RoomOmemoControl({ account, room, policy, connected, revision, o
       if (cancelled) return
       if (manager !== client.e2ee || (members.status === 'ready' && !members.isCurrent()) ||
           (snapshot.status === 'ready' && (snapshot.account !== account || snapshot.roomJid !== room || !snapshot.isCurrent()))) {
-        setReport({ request, result: { status: 'blocked', reason: 'stale' }, members: [] })
+        reportResult({ status: 'blocked', reason: 'stale' })
         return
       }
       const jids = members.status === 'ready' ? members.jids : []
-      setReport({ request, result: snapshot, members: jids })
       // Subscribe after discovery so its own updates cannot trigger a loop.
       off = client.subscribe('room:omemo-recipients', event => {
         if (event.roomJid === room && event.status === 'blocked' && event.reason === 'stale') refresh()
@@ -82,11 +104,18 @@ export function RoomOmemoControl({ account, room, policy, connected, revision, o
       stop = manager.onConversationSecurityChanged(peer => {
         if (!peer || jids.includes(peer)) refresh()
       })
+      reportResult(snapshot, jids)
     }
-    void discover().catch(() => {
-      if (!cancelled) setReport({ request, result: { status: 'blocked', reason: 'unavailable' }, members: [] })
-    })
-    return () => { cancelled = true; off?.(); stop?.() }
+    function check() {
+      if (cancelled) return
+      off?.()
+      stop?.()
+      off = undefined
+      stop = undefined
+      void discover().catch(() => reportResult({ status: 'blocked', reason: 'unavailable' }))
+    }
+    check()
+    return () => { cancelled = true; clearTimeout(timer); off?.(); stop?.() }
   }, [request])
 
   const coverage = result?.status === 'ready' ? result : undefined

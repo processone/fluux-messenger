@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { requiresRoomOmemo, roomProtocol, useRoomOmemoPolicy } from '@/e2ee/roomOmemoPolicy'
 import { RoomOmemoControl } from './RoomOmemoControl'
@@ -22,8 +22,43 @@ function Control() {
 }
 afterEach(() => {
   cleanup()
+  vi.useRealTimers()
   localStorage.clear()
   vi.clearAllMocks()
+})
+
+const paused = { status: 'blocked', reason: 'coverage', issues: [{ jid: 'alice@example.org', code: 'no-devices' }] }
+
+it.each(['legacy', 'omemo2'] as const)('resumes %s after devices return without a notification', async policy => {
+  vi.useFakeTimers()
+  resolve.mockResolvedValueOnce(paused).mockResolvedValue({
+    status: 'ready', account, roomJid: room, isCurrent: () => true,
+    devices: [{ jid: 'alice@example.org', deviceId: 7, trust: 'tofu', version: policy }], excluded: [],
+  })
+  await act(async () => {
+    render(<RoomOmemoControl account={account} room={room} policy={policy} connected revision={0} onReady={ready} />)
+  })
+  expect(ready).toHaveBeenLastCalledWith(false)
+  await act(() => vi.advanceTimersByTimeAsync(5000))
+  expect(ready).toHaveBeenLastCalledWith(true)
+  await act(() => vi.advanceTimersByTimeAsync(120_000))
+  expect(resolve).toHaveBeenCalledTimes(2)
+})
+
+it('bounds retries and leaves trust decisions to the user', async () => {
+  vi.useFakeTimers()
+  resolve.mockResolvedValue(paused)
+  const control = (connected: boolean) => <RoomOmemoControl account={account} room={room}
+    policy="required" connected={connected} revision={0} onReady={ready} />
+  const view = render(control(true))
+  await act(() => vi.advanceTimersByTimeAsync(120_000))
+  expect(resolve).toHaveBeenCalledTimes(4)
+  view.rerender(control(false))
+  resolve.mockResolvedValue({ ...paused, issues: [{ jid: 'alice@example.org', code: 'trust-required' }] })
+  view.rerender(control(true))
+  await act(() => vi.advanceTimersByTimeAsync(120_000))
+  expect(resolve).toHaveBeenCalledTimes(5)
+  expect(ready).not.toHaveBeenCalledWith(true)
 })
 
 it('shows coverage separately from verification and requires confirmation to return to plaintext', async () => {
