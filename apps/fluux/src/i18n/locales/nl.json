@@ -179,6 +179,9 @@
         "messageRequestsHeading": "Berichtverzoeken"
     },
     "contacts": {
+        "groupByRoster": "Group by roster groups",
+        "ungrouped": "Ungrouped",
+        "groupOnlineCount": "{{online}} online",
         "noContacts": "Nog geen contacten",
         "online": "Online",
         "offline": "Offline",

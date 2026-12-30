@@ -179,6 +179,9 @@
         "messageRequestsHeading": "Заявки за съобщения"
     },
     "contacts": {
+        "groupByRoster": "Group by roster groups",
+        "ungrouped": "Ungrouped",
+        "groupOnlineCount": "{{online}} online",
         "noContacts": "Все още няма контакти",
         "online": "На линия",
         "offline": "Извън линия",

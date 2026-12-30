@@ -180,6 +180,9 @@
         "messageRequestCapNotice": "Affichage des {{limit}} messages les plus récents. Les autres passent dans la discussion quand vous acceptez."
     },
     "contacts": {
+        "groupByRoster": "Group by roster groups",
+        "ungrouped": "Ungrouped",
+        "groupOnlineCount": "{{online}} online",
         "noContacts": "Aucun contact",
         "online": "En ligne",
         "offline": "Hors ligne",

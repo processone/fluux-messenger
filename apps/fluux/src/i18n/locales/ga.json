@@ -179,6 +179,9 @@
         "messageRequestsHeading": "Iarratais teachtaireachtaí"
     },
     "contacts": {
+        "groupByRoster": "Group by roster groups",
+        "ungrouped": "Ungrouped",
+        "groupOnlineCount": "{{online}} online",
         "noContacts": "Níl aon teagmhálacha fós",
         "online": "Ar líne",
         "offline": "As líne",

@@ -179,6 +179,9 @@
         "messageRequestsHeading": "Pranešimų užklausos"
     },
     "contacts": {
+        "groupByRoster": "Group by roster groups",
+        "ungrouped": "Ungrouped",
+        "groupOnlineCount": "{{online}} online",
         "noContacts": "Kol kas nėra kontaktų",
         "online": "Prisijungęs",
         "offline": "Atsijungęs",

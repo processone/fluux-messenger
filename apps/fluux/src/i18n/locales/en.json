@@ -179,6 +179,9 @@
         "messageRequestCapNotice": "Showing the newest {{limit}} messages. The rest move to the chat when you accept."
     },
     "contacts": {
+        "groupByRoster": "Group by roster groups",
+        "ungrouped": "Ungrouped",
+        "groupOnlineCount": "{{online}} online",
         "noContacts": "No contacts yet",
         "requestsHeading": "Requests",
         "online": "Online",

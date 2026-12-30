@@ -180,6 +180,9 @@
         "messageRequestsHeading": "Ziņojumu pieprasījumi"
     },
     "contacts": {
+        "groupByRoster": "Group by roster groups",
+        "ungrouped": "Ungrouped",
+        "groupOnlineCount": "{{online}} online",
         "noContacts": "Vēl nav kontaktu",
         "online": "Tiešsaistē",
         "offline": "Bezsaistē",

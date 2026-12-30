@@ -182,6 +182,9 @@
         "messageRequestsHeading": "Nachrichtenanfragen"
     },
     "contacts": {
+        "groupByRoster": "Group by roster groups",
+        "ungrouped": "Ungrouped",
+        "groupOnlineCount": "{{online}} online",
         "noContacts": "Noch keine Kontakte",
         "online": "Online",
         "offline": "Offline",

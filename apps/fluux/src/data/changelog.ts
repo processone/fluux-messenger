@@ -22,6 +22,7 @@ export const changelog: ChangelogEntry[] = [
         'Verify an OpenPGP key with a live short-code check while both contacts have Fluux open. If the check cannot run, compare full fingerprints instead. Existing verifications stay in place; consider re-checking important contacts verified with an earlier short code.',
         'On Android and iPhone, turn on OMEMO in Settings → Encryption → OMEMO to send and read encrypted messages in one-to-one chats. Your keys stay protected by the phone, and your device keeps its identity when you reopen Fluux. When OMEMO is off, Fluux shows an unreadable-message notice and asks before you reply without encryption in that chat.',
         'To join a room on your own server, type just its name in Join Room. The room address field shows the server’s room service it will use; type a full room address to join a room elsewhere.',
+        'Group contacts by their XMPP roster groups. A switch above the contact list turns grouping on or off. Groups can be collapsed, show member and online counts, and contacts without a group appear under Ungrouped. A contact in several groups appears in each, and search matches both contacts and group names.',
       ],
     }, {
       type: 'fixed',

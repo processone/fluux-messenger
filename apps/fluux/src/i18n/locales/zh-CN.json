@@ -179,6 +179,9 @@
         "messageRequestsHeading": "消息请求"
     },
     "contacts": {
+        "groupByRoster": "Group by roster groups",
+        "ungrouped": "Ungrouped",
+        "groupOnlineCount": "{{online}} online",
         "noContacts": "暂无联系人",
         "online": "在线",
         "offline": "离线",

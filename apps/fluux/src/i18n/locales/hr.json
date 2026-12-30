@@ -179,6 +179,9 @@
         "messageRequestsHeading": "Zahtjevi za poruke"
     },
     "contacts": {
+        "groupByRoster": "Group by roster groups",
+        "ungrouped": "Ungrouped",
+        "groupOnlineCount": "{{online}} online",
         "noContacts": "Još nema kontakata",
         "online": "Na mreži",
         "offline": "Izvan mreže",

@@ -180,6 +180,9 @@
         "messageRequestsHeading": "Αιτήματα μηνυμάτων"
     },
     "contacts": {
+        "groupByRoster": "Group by roster groups",
+        "ungrouped": "Ungrouped",
+        "groupOnlineCount": "{{online}} online",
         "noContacts": "Δεν υπάρχουν επαφές ακόμα",
         "online": "Συνδεδεμένοι",
         "offline": "Εκτός σύνδεσης",

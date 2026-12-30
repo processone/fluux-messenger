@@ -181,6 +181,9 @@
         "messageRequestsHeading": "Talbiet ta' messaġġi"
     },
     "contacts": {
+        "groupByRoster": "Group by roster groups",
+        "ungrouped": "Ungrouped",
+        "groupOnlineCount": "{{online}} online",
         "noContacts": "Għad m'hemmx kuntatti",
         "online": "Onlajn",
         "offline": "Offlajn",

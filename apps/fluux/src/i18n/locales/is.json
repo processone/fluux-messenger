@@ -179,6 +179,9 @@
         "messageRequestsHeading": "Skilaboðabeiðnir"
     },
     "contacts": {
+        "groupByRoster": "Group by roster groups",
+        "ungrouped": "Ungrouped",
+        "groupOnlineCount": "{{online}} online",
         "noContacts": "Engir tengiliðir enn",
         "online": "Á netinu",
         "offline": "Ónettengt",

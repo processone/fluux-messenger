@@ -179,6 +179,9 @@
         "messageRequestsHeading": "Üzenetkérések"
     },
     "contacts": {
+        "groupByRoster": "Group by roster groups",
+        "ungrouped": "Ungrouped",
+        "groupOnlineCount": "{{online}} online",
         "noContacts": "Még nincsenek névjegyek",
         "online": "Elérhető",
         "offline": "Offline",

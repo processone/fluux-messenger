@@ -181,6 +181,9 @@
         "messageRequestsHeading": "Sõnumitaotlused"
     },
     "contacts": {
+        "groupByRoster": "Group by roster groups",
+        "ungrouped": "Ungrouped",
+        "groupOnlineCount": "{{online}} online",
         "noContacts": "Kontakte veel pole",
         "online": "Võrgus",
         "offline": "Võrgust väljas",
