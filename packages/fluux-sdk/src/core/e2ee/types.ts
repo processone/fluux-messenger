@@ -706,7 +706,7 @@ export interface AttachmentPeerProbe {
  */
 export interface E2EEPlugin {
   /** Optional discovery only. This does not advertise group message support. */
-  resolveOmemoRoomDevices?(members: Extract<OmemoRoomRecipients, { status: 'ready' }>): Promise<OmemoRoomDevices>
+  resolveOmemoRoomDevices?(members: Extract<OmemoRoomRecipients, { status: 'ready' }>, preview?: 'legacy' | 'omemo2'): Promise<OmemoRoomDevices>
 
   /** Prepare one room stanza. Commit first use only after the transport accepts it. */
   prepareOmemoRoomText?(members: Extract<OmemoRoomRecipients, { status: 'ready' }>, body: string): Promise<{

@@ -284,6 +284,9 @@
     "rooms": {
         "omemoInfo": "Solo testo. Il server vede i membri e gli orari di invio.",
         "omemoDisable": "Disattivare OMEMO per questa stanza su questo dispositivo? I prossimi messaggi saranno inviati in chiaro.",
+        "omemoProtocol": "Protocollo di invio su questo dispositivo",
+        "omemoAuto": "Automatico",
+        "omemoMismatch": "Questo dispositivo non supporta la versione selezionata.",
         "omemoMixed": "Invio sospeso perché i dispositivi richiedono versioni diverse di OMEMO.",
         "omemoIncomplete": "Impossibile confermare che tutti i membri possano ricevere messaggi cifrati.",
         "moderationSpam": "Spam: nascondi dalla conversazione",

@@ -281,6 +281,9 @@
     "rooms": {
         "omemoInfo": "Alleen tekst. De server ziet leden en verzendtijden.",
         "omemoDisable": "OMEMO op dit apparaat uitschakelen voor deze ruimte? Volgende berichten worden onversleuteld verzonden.",
+        "omemoProtocol": "Verzendprotocol op dit apparaat",
+        "omemoAuto": "Automatisch",
+        "omemoMismatch": "Dit apparaat ondersteunt de gekozen versie niet.",
         "omemoMixed": "Verzenden gepauzeerd omdat de apparaten verschillende OMEMO-versies vereisen.",
         "omemoIncomplete": "Ontvangst van versleutelde berichten kon niet voor alle leden worden bevestigd.",
         "moderationSpam": "Spam: verbergen in gesprek",

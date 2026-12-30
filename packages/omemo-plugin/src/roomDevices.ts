@@ -28,8 +28,11 @@ export async function boundedMap<T, R>(items: readonly T[], limit: number, read:
 
 /** A refusal follows the fingerprint. A key awaiting a decision cannot silently disappear. */
 export function ownerCoverage(jid: string, state: OwnerTrust, ownDevice: number | undefined,
-  reachable: ReadonlySet<number>, limit: number): Coverage {
+  reachable: ReadonlySet<number>, limit: number, protocol?: OmemoRoomDevice['version']): Coverage {
   const result: Coverage = { devices: [], excluded: [], issues: [] }
+  if (protocol && ownDevice !== undefined && !state.lists?.[protocol]?.includes(ownDevice)) {
+    result.issues.push({ jid, deviceId: ownDevice, code: 'protocol-mismatch' })
+  }
   const ids = state.ids.filter(id => id !== ownDevice)
   if (ids.length > limit) {
     result.issues.push({ jid, code: 'device-limit' })
@@ -44,10 +47,12 @@ export function ownerCoverage(jid: string, state: OwnerTrust, ownDevice: number 
       result.issues.push({ jid, deviceId, code: 'trust-required' })
     } else if (isHeldByDowngrade(state, deviceId)) {
       result.issues.push({ jid, deviceId, code: 'downgrade' })
+    } else if (protocol && !state.lists?.[protocol]?.includes(deviceId)) {
+      result.issues.push({ jid, deviceId, code: 'protocol-mismatch' })
     } else if (!reachable.has(deviceId)) {
       result.issues.push({ jid, deviceId, code: 'unreachable' })
     } else {
-      result.devices.push({ jid, deviceId, version: device.version ?? 'omemo2', trust: decision || 'first-use' })
+      result.devices.push({ jid, deviceId, version: protocol ?? device.version ?? 'omemo2', trust: decision || 'first-use' })
     }
   }
   if (ownDevice === undefined && !result.devices.length && !result.issues.length) {

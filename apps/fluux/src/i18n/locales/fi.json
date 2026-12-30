@@ -281,6 +281,9 @@
     "rooms": {
         "omemoInfo": "Vain tekstiä. Palvelin näkee jäsenet ja lähetysajat.",
         "omemoDisable": "Poistetaanko OMEMO käytöstä tässä huoneessa tällä laitteella? Uudet viestit lähetetään salaamattomina.",
+        "omemoProtocol": "Tämän laitteen lähetysprotokolla",
+        "omemoAuto": "Automaattinen",
+        "omemoMismatch": "Tämä laite ei tue valittua versiota.",
         "omemoMixed": "Lähetys keskeytettiin, koska laitteet vaativat eri OMEMO-versioita.",
         "omemoIncomplete": "Kaikkien jäsenten kykyä vastaanottaa salattuja viestejä ei voitu vahvistaa.",
         "moderationSpam": "Roskaposti: piilota keskustelusta",

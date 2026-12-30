@@ -282,6 +282,9 @@
     "rooms": {
         "omemoInfo": "Tikai teksts. Serveris redz dalībniekus un nosūtīšanas laiku.",
         "omemoDisable": "Izslēgt OMEMO šai istabai šajā ierīcē? Turpmāk ziņas tiks sūtītas nešifrētas.",
+        "omemoProtocol": "Sūtīšanas protokols šajā ierīcē",
+        "omemoAuto": "Automātiski",
+        "omemoMismatch": "Šī ierīce neatbalsta izvēlēto versiju.",
         "omemoMixed": "Sūtīšana apturēta, jo ierīcēm vajadzīgas dažādas OMEMO versijas.",
         "omemoIncomplete": "Nevarēja apstiprināt, ka visi dalībnieki var saņemt šifrētas ziņas.",
         "moderationSpam": "Surogātpasts: paslēpt sarunā",

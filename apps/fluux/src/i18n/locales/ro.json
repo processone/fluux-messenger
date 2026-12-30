@@ -283,6 +283,9 @@
     "rooms": {
         "omemoInfo": "Doar text. Serverul vede membrii și orele de trimitere.",
         "omemoDisable": "Dezactivezi OMEMO pentru această cameră pe acest dispozitiv? Următoarele mesaje vor fi trimise necriptat.",
+        "omemoProtocol": "Protocol de trimitere pe acest dispozitiv",
+        "omemoAuto": "Automat",
+        "omemoMismatch": "Acest dispozitiv nu acceptă versiunea selectată.",
         "omemoMixed": "Trimiterea este suspendată deoarece dispozitivele necesită versiuni diferite de OMEMO.",
         "omemoIncomplete": "Nu s-a putut confirma că toți membrii pot primi mesaje criptate.",
         "moderationSpam": "Spam: ascunde din conversație",

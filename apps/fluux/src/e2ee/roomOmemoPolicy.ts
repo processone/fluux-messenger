@@ -8,11 +8,13 @@ const storage = () => window.location.pathname.endsWith('/demo.html') ? sessionS
 const key = (account: string, room: string) => ROOM_OMEMO_PREFIX + JSON.stringify([account, room])
 const changed = 'fluux:room-omemo-changed'
 
-function read(account: string, room: string) {
+export type RoomProtocol = 'omemo2' | 'legacy'
+function read(account: string, room: string): RoomProtocol | 'off' | 'required' | 'unknown' {
   try {
     const store = storage()
     if (nativeStorageReadFailed(store)) return 'unknown'
     const value = store.getItem(key(account, room))
+    if (value === 'legacy' || value === 'omemo2') return value
     return value === null ? 'off' : value === 'required' ? 'required' : 'unknown'
   } catch {
     return 'unknown'
@@ -24,9 +26,15 @@ export function requiresRoomOmemo(account: string, room: string): boolean {
   return read(account, room) !== 'off'
 }
 
-export function setRoomOmemo(account: string, room: string, required: boolean) {
+export function roomProtocol(account: string, room: string) {
+  const value = read(account, room)
+  if (value === 'unknown') return 'blocked'
+  return value === 'legacy' || value === 'omemo2' ? value : undefined
+}
+
+export function setRoomOmemo(account: string, room: string, required: boolean, protocol?: RoomProtocol) {
   if (!account || !room) throw new Error('Missing room or account')
-  if (required) storage().setItem(key(account, room), 'required')
+  if (required) storage().setItem(key(account, room), protocol ?? 'required')
   else storage().removeItem(key(account, room))
   window.dispatchEvent(new Event(changed))
 }

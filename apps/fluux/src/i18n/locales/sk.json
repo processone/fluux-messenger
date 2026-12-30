@@ -282,6 +282,9 @@
     "rooms": {
         "omemoInfo": "Iba text. Server vidí členov a časy odoslania.",
         "omemoDisable": "Vypnúť OMEMO pre túto miestnosť na tomto zariadení? Ďalšie správy sa odošlú nešifrované.",
+        "omemoProtocol": "Protokol odosielania na tomto zariadení",
+        "omemoAuto": "Automaticky",
+        "omemoMismatch": "Toto zariadenie nepodporuje vybranú verziu.",
         "omemoMixed": "Odosielanie je pozastavené, pretože zariadenia vyžadujú rôzne verzie OMEMO.",
         "omemoIncomplete": "Nedá sa potvrdiť, že všetci členovia môžu prijímať šifrované správy.",
         "moderationSpam": "Spam: skryť z konverzácie",

@@ -14,11 +14,11 @@ const members = (...others: string[]) => ({
   status: 'ready' as const, roomJid, account: own, jids: [own, ...others], isCurrent: () => true,
 })
 
-async function device(jid: string, network?: MockNetwork, legacyOnly = false) {
+async function device(jid: string, network?: MockNetwork, legacyOnly = false, options: ConstructorParameters<typeof OmemoPlugin>[0] = {}) {
   const { ctx, net } = createMockPluginContext(jid, network)
   if (legacyOnly) withoutOmemo2(ctx)
   const manager = new E2EEManager({ xmpp: ctx.xmpp, account: ctx.account, storage: new InMemoryStorageBackend() })
-  const plugin = new OmemoPlugin()
+  const plugin = new OmemoPlugin(options)
   await manager.register(plugin)
   const identity = await plugin.ensureIdentity()
   return { manager, plugin, net, xmpp: ctx.xmpp, id: Number(identity.devices![0].deviceId) }
@@ -55,6 +55,37 @@ describe('OMEMO room device coverage', () => {
     expect(await sender.manager.resolveOmemoRoomDevices(members(bob))).toMatchObject({
       status: 'ready', devices: [{ jid: bob, trust: 'tofu' }],
     })
+  })
+
+  it('pins legacy only for this room, including dual devices, and invalidates a prepared send on change', async () => {
+    let protocol: 'legacy' | 'omemo2' = 'legacy'
+    const sender = await device(own, undefined, false, {
+      roomProtocol: (account, room) => account === own && room === roomJid ? protocol : undefined,
+    })
+    const reader = await device(bob, sender.net)
+    await device(carol, sender.net, true)
+    const group = members(bob, carol)
+    const prepared = await sender.plugin.prepareOmemoRoomText(group, 'secret')
+    expect(prepared.payload.stanzaElement.attrs.xmlns).toBe(NS_LEGACY_OMEMO)
+    expect(prepared.payload.additionalStanzaElements).toBeUndefined()
+    const result = await reader.manager.decryptInbound(prepared.payload.stanzaElement,
+      { kind: 'muc', room: roomJid, participants: [] }, { roomSender: own })
+    expect(parsePayloadEnvelope(new TextDecoder().decode(result?.plaintext))?.[0].text()).toBe('secret')
+    expect(prepared.isCurrent()).toBe(true)
+    protocol = 'omemo2'
+    expect(prepared.isCurrent()).toBe(false)
+    await expect(sender.plugin.prepareOmemoRoomText(group, 'secret')).rejects.toMatchObject({ code: 'omemo-room-coverage' })
+    expect(await sender.manager.resolveOmemoRoomDevices(members(bob))).toMatchObject({
+      devices: [{ jid: bob, version: 'omemo2' }],
+    })
+  })
+
+  it('never sends to a different legacy key under a dual device ID', async () => {
+    const sender = await device(own, undefined, false, { roomProtocol: () => 'legacy' })
+    const peer = await device(bob, sender.net)
+    const other = await device(carol, sender.net, true)
+    sender.net.nodes.set(bob + ' ' + legacyBundleNode(peer.id), sender.net.nodes.get(carol + ' ' + legacyBundleNode(other.id))!)
+    await expect(sender.plugin.prepareOmemoRoomText(members(bob), 'secret')).rejects.toMatchObject({ code: 'omemo-room-coverage' })
   })
 
   it('blocks mixed room messages by default', async () => {

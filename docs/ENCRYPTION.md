@@ -206,7 +206,15 @@ Not currently. Encryption is enabled per account. If your contact's client suppo
 If you had published a backup, restore it: open Settings → Encryption → OpenPGP and enter the backup code. If you had not, generate a new key and your old encrypted messages will no longer be readable.
 
 **Will this work with OMEMO?**
-On supported desktops, Fluux can send and receive [OMEMO 2](https://xmpp.org/extensions/xep-0384.html) and legacy OMEMO in one-to-one chats. To try it, turn it on under **Settings → Encryption → OMEMO**. It is experimental and off by default. It does not enable OMEMO on web or mobile or in rooms. There, Fluux asks once per chat, until the app reloads, before sending an unencrypted message in a one-to-one chat that contains OMEMO messages it cannot read. Flatpak cannot enable it with Btrfs app storage because the sandbox hides the mount records needed to protect the original key.
+On supported desktops, Fluux can send and receive [OMEMO 2](https://xmpp.org/extensions/xep-0384.html) and legacy OMEMO in one-to-one chats. To try it, turn it on under **Settings → Encryption → OMEMO**. It is experimental and off by default. Room encryption requires a separate opt-in. On web and mobile, Fluux asks once per chat, until the app reloads, before sending an unencrypted message in a one-to-one chat that contains OMEMO messages it cannot read. Flatpak cannot enable it with Btrfs app storage because the sandbox hides the mount records needed to protect the original key.
+
+For text in a hidden, non-anonymous, members-only room, open the OMEMO control above the composer. The sending protocol applies to this account and room on this device. Other participants choose their own settings. Changing it leaves incoming messages and history readable in either version.
+
+- **Automatic** prefers OMEMO 2 for each device. If that would require two versions in one message, sending pauses.
+- **OMEMO 2** or **Legacy OMEMO** requires that version for every allowed device, including your other devices. A device advertising both versions can receive legacy text only when its legacy bundle matches its identity. If the check fails, Fluux keeps the draft. It never switches to another version or to plaintext on its own.
+
+A room with both dual-version and legacy-only devices may therefore work with **Legacy OMEMO**. A room with an OMEMO 2-only device and a legacy-only device has no common version. See [private room interoperability](OMEMO_INTEROP.md#private-room-interoperability).
+
 
 On Linux, this screen shows **Key storage** for the selected account when OMEMO is on. **OS keyring** means Fluux confirmed the key is stored in the system keyring. **Local file** means Linux file permissions protect the key instead. **Unknown** means Fluux could not confirm the backing through ordinary storage use. The label updates if ordinary OMEMO use confirms the backing or can no longer confirm it. Opening Settings does not unlock or change storage.
 

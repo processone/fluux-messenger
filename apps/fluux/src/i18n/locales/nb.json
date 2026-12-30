@@ -281,6 +281,9 @@
     "rooms": {
         "omemoInfo": "Kun tekst. Serveren ser medlemmer og sendetider.",
         "omemoDisable": "Slå av OMEMO for dette rommet på denne enheten? Nye meldinger sendes ukryptert.",
+        "omemoProtocol": "Sendeprotokoll på denne enheten",
+        "omemoAuto": "Automatisk",
+        "omemoMismatch": "Denne enheten støtter ikke den valgte versjonen.",
         "omemoMixed": "Sending satt på pause fordi enhetene krever ulike OMEMO-versjoner.",
         "omemoIncomplete": "Kunne ikke bekrefte at alle medlemmer kan motta krypterte meldinger.",
         "moderationSpam": "Søppelpost: skjul i samtalen",

@@ -466,7 +466,7 @@ export interface OmemoRoomDeviceIssue {
   readonly jid: string
   readonly deviceId?: number
   readonly code: 'list-unavailable' | 'no-devices' | 'all-refused' | 'trust-required'
-    | 'downgrade' | 'unreachable' | 'device-limit' | 'legacy-id-collision'
+    | 'downgrade' | 'unreachable' | 'device-limit' | 'legacy-id-collision' | 'protocol-mismatch'
 }
 
 /** A discovery result, never permission to bypass the final trust check at encryption. */

@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { ChevronRight, LockKeyhole, LockKeyholeOpen, ShieldAlert } from 'lucide-react'
 import { getStorageScopeJid, useXMPPContext, type OmemoRoomDevices, type OmemoRoomDeviceIssue } from '@fluux/sdk'
-import { setRoomOmemo, type useRoomOmemoPolicy } from '@/e2ee/roomOmemoPolicy'
+import { setRoomOmemo, type RoomProtocol, type useRoomOmemoPolicy } from '@/e2ee/roomOmemoPolicy'
 import { useEncryptionSettingsStore } from '@/stores/encryptionSettingsStore'
 import { platform } from '@/platform'
 import { ModalShell } from './ModalShell'
@@ -16,6 +16,7 @@ const issueLabels = {
   downgrade: 'chat.encryption.omemoDowngraded',
   unreachable: 'chat.encryption.omemoNoReachableDevices',
   'device-limit': 'contacts.encryption.notUsedReason.over-limit',
+  'protocol-mismatch': 'rooms.omemoMismatch',
   'legacy-id-collision': 'chat.encryption.omemoLegacyDeviceIdCollision',
 } as const satisfies Record<OmemoRoomDeviceIssue['code'], string>
 
@@ -37,13 +38,16 @@ export function RoomOmemoControl({ account, room, policy, connected, revision, o
   const [confirm, setConfirm] = useState(false)
   const [failed, setFailed] = useState(false)
   const [attempt, retry] = useState(0)
+  const [draft, setDraft] = useState<RoomProtocol>()
   const required = policy !== 'off'
+  const protocol = policy === 'legacy' || policy === 'omemo2' ? policy : required ? undefined : draft
+  const preview = required ? undefined : draft
   const available = connected && registered && policy !== 'unknown'
   const inspect = available && (open || required)
 
   // Key the result to this inspection so a retry or reconnect immediately closes the send gate.
-  const request = useMemo(() => ({ inspect, account, room, client, attempt, revision }),
-    [inspect, account, room, client, attempt, revision])
+  const request = useMemo(() => ({ inspect, account, room, client, attempt, revision, policy, preview }),
+    [inspect, account, room, client, attempt, revision, policy, preview])
   const [report, setReport] = useState<{ request: typeof request; result: OmemoRoomDevices; members: readonly string[] }>()
   const current = report?.request === request ? report : undefined
   const result = current?.result
@@ -62,7 +66,7 @@ export function RoomOmemoControl({ account, room, policy, connected, revision, o
       }
       const members = await client.rooms.resolveOmemoRecipients(room)
       if (cancelled) return
-      const snapshot = await manager.resolveOmemoRoomDevices(members)
+      const snapshot = await manager.resolveOmemoRoomDevices(members, request.preview)
       if (cancelled) return
       if (manager !== client.e2ee || (members.status === 'ready' && !members.isCurrent()) ||
           (snapshot.status === 'ready' && (snapshot.account !== account || snapshot.roomJid !== room || !snapshot.isCurrent()))) {
@@ -88,7 +92,7 @@ export function RoomOmemoControl({ account, room, policy, connected, revision, o
   const coverage = result?.status === 'ready' ? result : undefined
   const devices = coverage?.devices ?? []
   const mixed = devices.some(d => d.version !== devices[0].version)
-  const ready = available && devices.length > 0 && !mixed
+  const ready = available && devices.length > 0 && !mixed && (!protocol || devices[0].version === protocol)
   useEffect(() => { onReady(required && ready) }, [required, ready, onReady])
   const checking = inspect && !result
   const version = (v: 'legacy' | 'omemo2') => t(`settings.encryption.omemoDevices.protocol.${v}`)
@@ -100,17 +104,18 @@ export function RoomOmemoControl({ account, room, policy, connected, revision, o
   const peers = current?.members.filter(jid => jid !== account) ?? []
   const members = new Set([...peers, ...devices.map(d => d.jid), ...issues.map(i => i.jid), ...(coverage?.excluded.map(d => d.jid) ?? [])])
   const covered = peers.filter(jid => !issues.some(issue => issue.jid === jid)).length
-  const change = (enabled: boolean) => {
+  const change = (enabled: boolean, selected?: RoomProtocol) => {
     setConfirm(false)
     if (getStorageScopeJid() !== account) return setFailed(true)
     try {
-      setRoomOmemo(account, room, enabled)
+      setRoomOmemo(account, room, enabled, selected)
+      setDraft(undefined)
       setFailed(false)
     } catch { setFailed(true) }
   }
   const turnOff = t('settings.encryption.omemoDevices.turnOff')
   return <>
-    <button type="button" aria-haspopup="dialog" onClick={() => setOpen(true)}
+    <button type="button" aria-haspopup="dialog" onClick={() => { setDraft(undefined); setOpen(true) }}
       className="mx-3 mb-1 flex max-w-[95%] items-center gap-2 rounded-md px-2 py-1 text-xs text-fluux-muted hover:bg-fluux-hover">
       <Icon aria-hidden className="size-4 shrink-0" />
       <span aria-live="polite">{required && ready ? status : 'OMEMO · ' + status}</span>
@@ -121,6 +126,21 @@ export function RoomOmemoControl({ account, room, policy, connected, revision, o
       <div className="min-h-0 overflow-y-auto px-4 py-3 text-sm text-fluux-text">
         <p className="break-all font-medium">{room}</p>
         <p className="mt-1 text-fluux-muted">{t('rooms.omemoInfo')}</p>
+        <label className="mt-3 flex flex-wrap items-center justify-between gap-2">
+          {t('rooms.omemoProtocol')}
+          <select className="max-w-full rounded-md border border-fluux-border bg-fluux-bg px-2 py-1"
+            disabled={!available} value={protocol ?? 'auto'}
+            onChange={event => {
+              const value = event.target.value
+              const selected = value === 'legacy' || value === 'omemo2' ? value : undefined
+              if (required) change(true, selected)
+              else setDraft(selected)
+            }}>
+            <option value="auto">{t('rooms.omemoAuto')}</option>
+            <option value="omemo2">{version('omemo2')}</option>
+            <option value="legacy">{version('legacy')}</option>
+          </select>
+        </label>
         <div role="status" className="mt-3">
           {failed || policy === 'unknown' ? t('contacts.encryption.unavailableNowTitle')
             : !connected ? t('settings.encryption.omemoDevices.offline')
@@ -158,7 +178,7 @@ export function RoomOmemoControl({ account, room, policy, connected, revision, o
       <div className="flex flex-wrap justify-end gap-3 border-t border-fluux-border p-3 text-sm">
         {available && <button type="button" disabled={checking} onClick={() => retry(n => n + 1)}>{t('chat.retry')}</button>}
         <button type="button" className="rounded-md bg-fluux-brand px-3 py-2 text-white disabled:opacity-50"
-          disabled={required ? policy === 'unknown' : !ready} onClick={() => required ? setConfirm(true) : change(true)}>
+          disabled={required ? policy === 'unknown' : !ready} onClick={() => required ? setConfirm(true) : change(true, protocol)}>
           {required ? turnOff : t('settings.encryption.omemo.label')}
         </button>
       </div>

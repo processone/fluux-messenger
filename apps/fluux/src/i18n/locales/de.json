@@ -284,6 +284,9 @@
     "rooms": {
         "omemoInfo": "Nur Text. Der Server sieht Mitglieder und Sendezeiten.",
         "omemoDisable": "OMEMO für diesen Raum auf diesem Gerät ausschalten? Künftige Nachrichten werden im Klartext gesendet.",
+        "omemoProtocol": "Sendeprotokoll auf diesem Gerät",
+        "omemoAuto": "Automatisch",
+        "omemoMismatch": "Dieses Gerät unterstützt die gewählte Version nicht.",
         "omemoMixed": "Senden pausiert, weil die Geräte unterschiedliche OMEMO-Versionen benötigen.",
         "omemoIncomplete": "Der verschlüsselte Empfang konnte nicht für alle Mitglieder bestätigt werden.",
         "moderationSpam": "Spam: im Gespräch ausblenden",
