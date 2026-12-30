@@ -279,6 +279,10 @@
         "requestsHeading": "Iarratais"
     },
     "rooms": {
+        "omemoInfo": "Téacs amháin. Feiceann an freastalaí na baill agus na hamanna seolta.",
+        "omemoDisable": "An bhfuil fonn ort OMEMO a mhúchadh don seomra seo ar an ngléas seo? Seolfar teachtaireachtaí nua gan chriptiú.",
+        "omemoMixed": "Tá an seoladh ar sos mar tá leaganacha éagsúla de OMEMO ag teastáil ó na gléasanna.",
+        "omemoIncomplete": "Níorbh fhéidir a dheimhniú gur féidir le gach ball teachtaireachtaí criptithe a fháil.",
         "moderationSpam": "Turscar: folaigh ón gcomhrá",
         "moderationSpamHint": "Folaíonn an chúis Spam teachtaireachtaí go hiomlán in Fluux. Le cúis eile nó gan chúis, fanann fógra go bhfuil an teachtaireacht bainte.",
         "bulkModerationSender": "Bain roinnt teachtaireachtaí ó {{nick}}…",

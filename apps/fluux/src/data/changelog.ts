@@ -19,6 +19,7 @@ export const changelog: ChangelogEntry[] = [
     sections: [{
       type: 'added',
       items: [
+        'On supported desktops, turn on OMEMO for text in hidden, non-anonymous, members-only rooms. Review devices before sending. If a member cannot receive encrypted text, Fluux keeps your draft and pauses sending. Rooms that need both OMEMO versions at once are not yet supported.',
         'Verify an OpenPGP key with a live short-code check while both contacts have Fluux open. If the check cannot run, compare full fingerprints instead. Existing verifications stay in place; consider re-checking important contacts verified with an earlier short code.',
       ],
     }],

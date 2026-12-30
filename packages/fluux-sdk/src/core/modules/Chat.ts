@@ -1106,7 +1106,8 @@ export class Chat extends BaseModule {
   }
 
   private isOmemoRoom(to: string): boolean {
-    return this.deps.getE2EEManager?.()?.getPinnedStrategy?.(this.roomTarget(to)) === 'omemo:2'
+    return this.deps.getE2EEManager?.()?.getPinnedStrategy?.(this.roomTarget(to)) === 'omemo:2' ||
+      (this.conversationKind(to) === 'groupchat' && !!this.deps.requiresRoomOmemo?.(getBareJid(to)))
   }
 
   private async sendRoomText(to: string, body: string, id: string, onSent?: SendMessageOptions['onSent'],

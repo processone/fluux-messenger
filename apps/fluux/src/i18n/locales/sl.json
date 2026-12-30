@@ -281,6 +281,10 @@
         "requestsHeading": "Zahteve"
     },
     "rooms": {
+        "omemoInfo": "Samo besedilo. Strežnik vidi člane in čase pošiljanja.",
+        "omemoDisable": "Izklopim OMEMO za to sobo v tej napravi? Nova sporočila bodo poslana nešifrirano.",
+        "omemoMixed": "Pošiljanje je začasno ustavljeno, ker naprave zahtevajo različne različice OMEMO.",
+        "omemoIncomplete": "Ni bilo mogoče potrditi, da lahko vsi člani prejemajo šifrirana sporočila.",
         "moderationSpam": "Neželena pošta: skrij iz pogovora",
         "moderationSpamHint": "Razlog Spam v Fluuxu povsem skrije sporočila. Pri drugem razlogu ali brez razloga ostane obvestilo, da je bilo sporočilo odstranjeno.",
         "bulkModerationSender": "Odstrani več sporočil uporabnika {{nick}}…",

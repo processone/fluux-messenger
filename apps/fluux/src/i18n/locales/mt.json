@@ -281,6 +281,10 @@
         "requestsHeading": "Talbiet"
     },
     "rooms": {
+        "omemoInfo": "Test biss. Is-server jara l-membri u l-ħinijiet meta jintbagħtu l-messaġġi.",
+        "omemoDisable": "Titfi OMEMO għal din il-kamra fuq dan l-apparat? Messaġġi ġodda jintbagħtu mingħajr kriptaġġ.",
+        "omemoMixed": "Il-bgħit twaqqaf għax l-apparati jeħtieġu verżjonijiet differenti ta’ OMEMO.",
+        "omemoIncomplete": "Ma setax jiġi kkonfermat li kull membru jista’ jirċievi messaġġi kriptati.",
         "moderationSpam": "Spam: aħbi mill-konversazzjoni",
         "moderationSpamHint": "Ir-raġuni Spam taħbi l-messaġġi kompletament fi Fluux. B’raġuni oħra jew mingħajr raġuni, jibqa’ avviż li l-messaġġ tneħħa.",
         "bulkModerationSender": "Neħħi diversi messaġġi minn {{nick}}…",

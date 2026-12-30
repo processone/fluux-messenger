@@ -104,6 +104,7 @@ export interface XMPPProviderProps {
   configureE2EE?: XMPPClientConfig['configureE2EE']
   prepareAccountEncryption?: XMPPClientConfig['prepareAccountEncryption']
   assertPlaintextWithoutE2EE?: XMPPClientConfig['assertPlaintextWithoutE2EE']
+  requiresRoomOmemo?: XMPPClientConfig['requiresRoomOmemo']
 }
 
 /**
@@ -173,6 +174,7 @@ export function XMPPProvider({
   configureE2EE,
   prepareAccountEncryption,
   assertPlaintextWithoutE2EE,
+  requiresRoomOmemo,
 }: XMPPProviderProps) {
   const clientRef = useRef<XMPPClient | null>(null)
 
@@ -185,7 +187,7 @@ export function XMPPProvider({
     if (client) {
       clientRef.current = client
     } else {
-      const config: XMPPClientConfig = { debug, storageAdapter, proxyAdapter, getMinimumConnectionLevel, getMinimumConnectionRevision, streamManagementMaxSeconds, shouldAutoReconnect, e2eePlugins, configureE2EE, prepareAccountEncryption, assertPlaintextWithoutE2EE }
+      const config: XMPPClientConfig = { debug, storageAdapter, proxyAdapter, getMinimumConnectionLevel, getMinimumConnectionRevision, streamManagementMaxSeconds, shouldAutoReconnect, e2eePlugins, configureE2EE, prepareAccountEncryption, assertPlaintextWithoutE2EE, requiresRoomOmemo }
       clientRef.current = new XMPPClient(config)
     }
   }

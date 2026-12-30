@@ -159,6 +159,7 @@ export interface MessageBubbleProps {
   onMediaLoad?: () => void
   /** A read-only preview (search results): the pointer menu hides Reply, Edit and Delete, which do nothing there. */
   readOnlyActions?: boolean
+  disableMutations?: boolean
 
   // Reply context (view-specific rendering)
   /** Only the live room timeline reserves quote geometry during cache resolution. */
@@ -300,6 +301,7 @@ function arePropsEqual(prev: MessageBubbleProps, next: MessageBubbleProps): bool
   if (prev.isLastOutgoing !== next.isLastOutgoing) return false
   if (prev.replyDisabled !== next.replyDisabled) return false
   if (prev.isGroupEnd !== next.isGroupEnd) return false
+  if (prev.disableMutations !== next.disableMutations) return false
   if (prev.isHovered !== next.isHovered) return false
   if ((prev.onReaction === undefined) !== (next.onReaction === undefined)) return false
 
@@ -408,6 +410,7 @@ export const MessageBubble = memo(function MessageBubble({
   onRetry,
   onMediaLoad,
   readOnlyActions,
+  disableMutations,
   roomQuotePending,
   replyContext,
   mentions,
@@ -600,7 +603,8 @@ export const MessageBubble = memo(function MessageBubble({
     onMediaLoad?.()
   }
 
-  const { canEdit, canDelete } = actions
+  const canEdit = actions.canEdit && !disableMutations
+  const canDelete = actions.canDelete && !disableMutations
   const canReply = actions.canReply && !replyDisabled && !readOnlyActions && !message.isRetracted
   const messageLink = roomMessageLinkFor(message, supportsMAM)
   const { isSaved, onToggleSaved, onRemoveSaved } = useSavedMessageAction(message)

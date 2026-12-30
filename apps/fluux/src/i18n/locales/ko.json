@@ -279,6 +279,10 @@
         "actionsMenu": "작업 더 보기"
     },
     "rooms": {
+        "omemoInfo": "텍스트만 지원합니다. 서버에서 구성원과 전송 시간을 볼 수 있습니다.",
+        "omemoDisable": "이 기기에서 이 방의 OMEMO를 끌까요? 이후 메시지는 암호화되지 않은 상태로 전송됩니다.",
+        "omemoMixed": "기기마다 필요한 OMEMO 버전이 달라 전송이 일시 중지되었습니다.",
+        "omemoIncomplete": "모든 구성원이 암호화된 메시지를 받을 수 있는지 확인하지 못했습니다.",
         "moderationSpam": "스팸: 대화에서 숨기기",
         "moderationSpamHint": "사유가 Spam이면 Fluux에서 메시지가 완전히 숨겨집니다. 다른 사유를 입력하거나 비워 두면 메시지가 삭제되었다는 안내가 남습니다.",
         "bulkModerationSender": "{{nick}}님의 메시지 여러 개 삭제…",

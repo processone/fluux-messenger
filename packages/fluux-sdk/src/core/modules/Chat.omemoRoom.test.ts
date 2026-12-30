@@ -41,6 +41,17 @@ function setup() {
 }
 
 describe('pinned OMEMO rooms', () => {
+  it('keeps host-protected text off the wire when the encryption manager is unavailable', async () => {
+    const stores = createMockStores()
+    stores.room.getRoom.mockReturnValue(createMockRoom(room, { joined: true }))
+    const sendStanza = vi.fn()
+    const chat = new Chat({
+      stores, requiresRoomOmemo: (jid: string) => jid === room, sendStanza,
+    } as unknown as ModuleDependencies, {} as MAM)
+    await expect(chat.sendMessage(room, text)).rejects.toMatchObject({ name: 'E2EEEncryptionRequiredError' })
+    expect(sendStanza).not.toHaveBeenCalled()
+  })
+
   it('writes one groupchat with a stable origin, no original text or public references', async () => {
     const { chat, wire, record } = setup()
     const onSent = vi.fn()

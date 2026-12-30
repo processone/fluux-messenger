@@ -798,7 +798,7 @@ const ROOM_ENTITY_FIELDS = Object.keys({
   subject: true, avatar: true, avatarHash: true, avatarFromPresence: true, avatarDiscovery: true,
   isBookmarked: true, autojoin: true, password: true, bookmarkNick: true, bookmarkExtensions: true, isQuickChat: true,
   supportsMAM: true, supportsReactions: true, supportsHats: true,
-  supportsModeration: true, isIrcGateway: true, isNonAnonymous: true,
+  supportsModeration: true, isIrcGateway: true, isNonAnonymous: true, omemoEligible: true,
   isPrivate: true, muted: true,
 } satisfies Record<keyof RoomEntity, true>) as readonly (keyof RoomEntity)[]
 
@@ -1631,6 +1631,7 @@ export const roomStore = createStore<RoomState>()(
         supportsModeration: room.supportsModeration,
         isIrcGateway: room.isIrcGateway,
         isNonAnonymous: room.isNonAnonymous,
+        omemoEligible: room.omemoEligible,
         isPrivate: room.isPrivate,
         muted: room.muted,
       }

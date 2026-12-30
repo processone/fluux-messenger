@@ -279,6 +279,10 @@
         "actionsMenu": "More actions"
     },
     "rooms": {
+        "omemoInfo": "Text only. The server sees members and message times.",
+        "omemoDisable": "Turn off OMEMO for this room on this device? Future messages will be sent in plaintext.",
+        "omemoMixed": "Sending is paused because the devices need different OMEMO versions.",
+        "omemoIncomplete": "Could not confirm encrypted delivery to every member.",
         "moderationSpam": "Spam: hide from conversation",
         "moderationSpamHint": "Spam hides messages completely in Fluux. Other reasons, or no reason, leave a “Message removed” notice.",
         "bulkModerationSender": "Remove multiple messages from {{nick}}…",

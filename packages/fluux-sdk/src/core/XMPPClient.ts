@@ -284,6 +284,7 @@ export class XMPPClient {
   private streamManagementMaxSeconds?: number
   private privacyOptions?: PrivacyOptions
   private readonly e2eePlugins?: readonly string[]
+  private readonly requiresRoomOmemo?: XMPPClientConfig['requiresRoomOmemo']
   private readonly configureE2EE?: XMPPClientConfig['configureE2EE']
   private readonly prepareAccountEncryption?: XMPPClientConfig['prepareAccountEncryption']
   private readonly assertPlaintextWithoutE2EE?: XMPPClientConfig['assertPlaintextWithoutE2EE']
@@ -562,6 +563,7 @@ export class XMPPClient {
     // Store privacy options for avatar fetching behavior
     this.privacyOptions = config.privacyOptions
     this.e2eePlugins = config.e2eePlugins
+    this.requiresRoomOmemo = config.requiresRoomOmemo
     this.configureE2EE = config.configureE2EE
     this.prepareAccountEncryption = config.prepareAccountEncryption
     this.assertPlaintextWithoutE2EE = config.assertPlaintextWithoutE2EE
@@ -800,6 +802,7 @@ export class XMPPClient {
       registerMAMCollector: (queryId: string, collector: (stanza: Element) => void) => this.registerMAMCollector(queryId, collector),
       privacyOptions: this.privacyOptions,
       getE2EEManager: () => this.e2ee,
+      requiresRoomOmemo: (room: string) => this.roomProtectionRequired(room),
       resolveOmemoRecipients: (room: string) => this.rooms.resolveOmemoRecipients(room),
       getOmemoOutboxStorage: () => this.e2eeStorageByPlugin.get('omemo:2'),
       getBurstStorage: () => this.e2eeStorageByPlugin.get('omemo:2') ?? this.e2eeStorageBackend,
@@ -2277,14 +2280,21 @@ export class XMPPClient {
     }
   }
 
+  private roomProtectionRequired(room: string): boolean {
+    const account = getBareJid(this.currentJid ?? '') || getStorageScopeJid()
+    return !!account && !!this.requiresRoomOmemo?.(account, room)
+  }
+
   protected beginStanzaSend(stanza: Element, beforeWrite?: () => void): Promise<void> {
     const xmpp = this.requireTransport('', { checkSocket: true })
     beforeWrite?.()
     // Other groupchat writers (corrections, previews, etc.) cannot bypass the room pin.
-    if (stanza.name === 'message' && stanza.attrs.type === 'groupchat' && stanza.attrs.to) {
+    if (stanza.name === 'message' && stanza.attrs.to && (stanza.attrs.type === 'groupchat' || stanza.attrs.to.includes('/'))) {
       const target = { kind: 'muc' as const, room: getBareJid(stanza.attrs.to), participants: [] }
-      if (this.e2ee?.getPinnedStrategy?.(target) === 'omemo:2' &&
-          (!beforeWrite || !stanza.getChild('encrypted'))) throw new E2EEEncryptionRequiredError(target)
+      if ((this.roomProtectionRequired(target.room) || this.e2ee?.getPinnedStrategy?.(target) === 'omemo:2') &&
+          (stanza.attrs.type !== 'groupchat' || !beforeWrite || !stanza.getChild('encrypted'))) {
+        throw new E2EEEncryptionRequiredError(target)
+      }
     }
     try {
       return xmpp.send(stanza)

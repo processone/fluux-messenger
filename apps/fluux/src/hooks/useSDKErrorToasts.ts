@@ -11,8 +11,7 @@ import { getRoomJoinReasonMessage } from '@/utils/roomJoinError'
  * no lasting piece of the interface. Most do have one and are rendered there
  * instead: a rejected send colours its own bubble, a presence error annotates
  * its contact row, and a failed archive query marks the top of the message
- * list. The two here leave nothing behind on screen: a rejected invitation, and
- * a bookmarked room the reconnect could not rejoin.
+ * list. Room failures can occur while another conversation is open.
  *
  * Should be called once in ChatLayout alongside other global effect hooks.
  */
@@ -31,6 +30,9 @@ export function useSDKErrorToasts(): void {
           room: getLocalPart(roomJid) || roomJid,
           reason: getRoomJoinReasonMessage(t, reason, error),
         }))
+      }),
+      client.subscribe('room:omemo-retry-required', ({ roomJid }) => {
+        addToast('error', roomJid + ' · ' + t('chat.deliveryUnconfirmed'))
       }),
     ]
 

@@ -14,6 +14,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 vi.mock('@/utils/featureFlags', () => ({ isFeatureEnabled: () => false }))
 import { render, screen, fireEvent, waitFor, act, within } from '@testing-library/react'
 import { RoomView } from './RoomView'
+import { setRoomOmemo } from '@/e2ee/roomOmemoPolicy'
 import { DRAFT_SAVE_DELAY_MS } from '@/constants/ui'
 import { useConversationDraft } from '@/hooks/useConversationDraft'
 import { useMessageHoverState } from '@/hooks/useMessageHoverState'
@@ -21,6 +22,21 @@ import { occupantsCoverRoom } from '@/hooks'
 import type { RoomMessage, Room, RoomOccupant, Contact, FileAttachment } from '@fluux/sdk'
 
 const mockUploadFile = vi.fn()
+let mockAccount: string | null = null
+const mockLinkPreview = vi.fn().mockResolvedValue(undefined)
+const mockClient = {
+  rooms: { resolveOmemoRecipients: async () => ({ status: 'ready', jids: [mockAccount, 'alice@example.com'], isCurrent: () => true }) },
+  e2ee: {
+    getAccountJid: () => mockAccount,
+    resolveOmemoRoomDevices: async () => ({
+      status: 'ready', account: mockAccount, roomJid: mockActiveRoom?.jid, isCurrent: () => true,
+      devices: [{ jid: 'alice@example.com', deviceId: 7, version: 'legacy', trust: 'verified' }], excluded: [],
+    }),
+    onConversationSecurityChanged: () => () => {},
+  },
+  subscribe: () => () => {},
+}
+vi.mock('@/stores/encryptionSettingsStore', () => ({ useEncryptionSettingsStore: () => true }))
 let mockRetentionSupported = false
 let mockSendText = 'test message'
 const { RoomJoinError } = vi.hoisted(() => {
@@ -168,7 +184,8 @@ vi.mock('@fluux/sdk', async (importOriginal) => ({
   // Viewport-evidence generation plumbing. A fixed
   // scope + generation is enough for these render tests — none of them
   // exercise the SDK's real activation path, so the generation never moves.
-  getStorageScopeJid: () => null,
+  getStorageScopeJid: () => mockAccount,
+  useXMPPContext: () => ({ client: mockClient }),
   currentViewportGeneration: () => 1,
   reportViewport: vi.fn(),
   useRoomActive: () => ({
@@ -390,7 +407,7 @@ vi.mock('@/hooks', () => ({
     isSupported: true,
   }),
   useLinkPreview: () => ({
-    processMessageForLinkPreview: vi.fn().mockResolvedValue(undefined),
+    processMessageForLinkPreview: mockLinkPreview,
   }),
   useTypeToFocus: () => {},
   useMessageCopy: () => ({ handleCopy: vi.fn() }),
@@ -536,6 +553,9 @@ vi.mock('date-fns', () => ({
 
 // Mock lucide-react icons
 vi.mock('lucide-react', () => ({
+  LockKeyhole: () => null,
+  LockKeyholeOpen: () => null,
+  ShieldAlert: () => null,
   Ear: () => <span>Ear</span>,
   Hash: () => <span data-testid="icon-hash">Hash</span>,
   ArrowLeft: () => <span data-testid="icon-back">Back</span>,
@@ -591,10 +611,11 @@ const { MockMessageComposer } = vi.hoisted(() => {
   const React = require('react')
   return {
     MockMessageComposer: function MockMessageComposer(
-      { placeholder, onSend, ref, pendingAttachment, onRemovePendingAttachment, value, onValueChange }: {
+      { placeholder, onSend, sendDisabled, ref, pendingAttachment, onRemovePendingAttachment, value, onValueChange }: {
         value?: string
         onValueChange?: (value: string) => void
         placeholder: string
+        sendDisabled?: boolean
         onSend: (text: string) => void
         ref: React.Ref<unknown>
         pendingAttachment?: { file: File } | null
@@ -623,6 +644,7 @@ const { MockMessageComposer } = vi.hoisted(() => {
         React.createElement('button', {
           type: 'button',
           'data-testid': 'send-button',
+          'aria-disabled': sendDisabled,
           onClick: () => onSend(mockSendText),
         }, 'Send')
       )
@@ -691,6 +713,26 @@ describe('RoomView', () => {
     mockRetentionSupported = false
     mockSendText = 'test message'
     mockJoinResult.mockResolvedValue(undefined)
+  })
+
+  it('requires room encryption for protected text without fetching the URL', async () => {
+    mockAccount = 'me@example.com'
+    mockActiveRoom = createRoom({ omemoEligible: true })
+    mockSendText = 'https://example.org/private'
+    mockSendMessage.mockResolvedValue('protected-id')
+    setRoomOmemo(mockAccount, mockActiveRoom.jid, true)
+    const { unmount } = render(<RoomView />)
+    try {
+      await screen.findByText('settings.encryption.omemoDevices.protocol.legacy')
+      await waitFor(() => expect(screen.getByTestId('send-button').getAttribute('aria-disabled')).toBe('false'))
+      await act(async () => { fireEvent.click(screen.getByTestId('send-button')) })
+      expect(mockSendMessage).toHaveBeenCalledExactlyOnceWith(mockActiveRoom.jid, mockSendText, { requireOmemoRoom: true })
+      expect(mockLinkPreview).not.toHaveBeenCalled()
+    } finally {
+      unmount()
+      setRoomOmemo(mockAccount, mockActiveRoom.jid, false)
+      mockAccount = null
+    }
   })
 
   // Regression: the room send-highlight timer must not survive RoomView teardown.
