@@ -1522,14 +1522,18 @@ export class OmemoPlugin implements E2EEPlugin {
     const lists = new Map([[owner, current]])
     const session = sessionName(version, owner, id)
     let sent = false
-    await acc.repairSession(owner, id, bundle, async (msg) => {
+    await acc.repairSession(owner, id, bundle, async (msg, replaced) => {
       await this.filterWrappedKeys(msg, lists)
       if (!msg.keys.length) return false
       current.checkCurrent()
       await this.ctx.xmpp.sendStanza(this.wrapEmptyMessage(owner, version, msg))
       sent = true
       this.recordHandoff(msg, lists)
-      await this.failures.replaced(session)
+      // Opening a missing OMEMO 2 session does not replace a working one.
+      // If the peer keeps sending on its old session, allow the usual repair
+      // after three distinct failures, with the normal replacement cooldown.
+      if (version === 'omemo2' && !replaced && !force) await this.failures.opened(session)
+      else await this.failures.replaced(session)
       return true
     }, { protocol: version, replace: async () => force || this.failures.isDue(session) })
     return sent

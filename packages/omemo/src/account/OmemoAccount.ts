@@ -623,9 +623,10 @@ export class OmemoAccount {
    * {@link processBundle} does.
    *
    * The new ratchet and the exact transport are saved together, so a failed handoff retries the
-   * same exchange.
+   * same exchange. Delivery reports whether this exchange replaced a previous session,
+   * including when the transport is retried.
    */
-  repairSession(peer: string, rid: number, bundle: Bundle, deliver: (msg: OmemoMessage) => Promise<boolean>,
+  repairSession(peer: string, rid: number, bundle: Bundle, deliver: (msg: OmemoMessage, replaced: boolean) => Promise<boolean>,
     opts?: { protocol?: OmemoProtocol; replace?: () => Promise<boolean> }): Promise<void> {
     return this.serialize(async () => {
       const protocol = opts?.protocol ?? 'omemo2'
@@ -652,7 +653,7 @@ export class OmemoAccount {
       }
       const key = { jid: peer, rid, kex: true, data: Uint8Array.from(meta.pendingRepair!) }
       // A repeated legacy repair can use a fresh transport IV; the IV is not in the ratchet MAC.
-      if (!await deliver({ sid: this.id.deviceId, keys: [key], ...(legacy && { iv: this.rng(12) }) })) return
+      if (!await deliver({ sid: this.id.deviceId, keys: [key], ...(legacy && { iv: this.rng(12) }) }, !!meta.provisional?.replaced)) return
       delete meta.pendingRepair
       await this.store.saveSession(slot, rid, packSession(meta, ratchet), bundle.ik)
       await this.bindRemoteIdentity(peer, rid, bundle.ik, protocol)

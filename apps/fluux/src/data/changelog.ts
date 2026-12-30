@@ -23,6 +23,11 @@ export const changelog: ChangelogEntry[] = [
         'On supported desktops, turn on OMEMO for text in hidden, non-anonymous, members-only rooms. Review devices before sending. If a member cannot receive encrypted text, Fluux keeps your draft and pauses sending. Choose automatic selection, OMEMO 2 or legacy OMEMO for each room on this device. Sending pauses if the selected version cannot reach every allowed device.',
         'Verify an OpenPGP key with a live short-code check while both contacts have Fluux open. If the check cannot run, compare full fingerprints instead. Existing verifications stay in place; consider re-checking important contacts verified with an earlier short code.',
       ],
+    }, {
+      type: 'fixed',
+      items: [
+        'After losing a local OMEMO 2 session, Fluux can automatically restore encryption for new private room messages from contacts who can see your presence.',
+      ],
     }],
   },
   {
