@@ -274,6 +274,7 @@ describe('SCE affix scoping', () => {
     sender: Awaited<ReturnType<typeof ready>>,
     recipient: { jid: string; deviceIds: number[] }[],
     affixes: { from: string; to: string },
+    extra: Parameters<typeof buildEnvelope>[0] = [],
   ) {
     const acc = await OmemoAccount.create(new PluginStorageOmemoStore(sender.c.ctx.storage), (n) =>
       crypto.getRandomValues(new Uint8Array(n)),
@@ -282,12 +283,28 @@ describe('SCE affix scoping', () => {
       for (const id of r.deviceIds) await acc.processBundle(r.jid, id, (await fetchBundle(sender.c.ctx.xmpp, r.jid, id))!)
     }
     const [body] = parsePayloadEnvelope(serializePayloadEnvelope([xml('body', {}, 'redirected')]))!
-    const env = buildEnvelope([body], { ...affixes, timeIso: new Date().toISOString() }, (n) =>
+    const env = buildEnvelope([body, ...extra], { ...affixes, timeIso: new Date().toISOString() }, (n) =>
       crypto.getRandomValues(new Uint8Array(n)),
     )
     const msg = await acc.encrypt(recipient, new TextEncoder().encode(env.toString()))
     return { protocolId: 'omemo:2', stanzaElement: elementToData(buildEncrypted(msg)) } satisfies EncryptedPayload
   }
+
+  it.each(['origin-id', 'stanza-id'])('scopes encrypted %s metadata in room text', async name => {
+    const alice = await ready('alice@x')
+    const bob = await ready('bob@x', alice.c.net)
+    const room = 'team@conference.x'
+    const handle = await bob.p.openConversation({ kind: 'muc', room, participants: [] })
+    const enc = await craft(alice, [{ jid: 'bob@x', deviceIds: [bob.deviceId] }],
+      { from: 'alice@x', to: room }, [xml(name, { xmlns: 'urn:xmpp:sid:0', id: 'peer-id' })])
+    const result = bob.p.decrypt(handle, enc, { roomSender: 'alice@x' })
+    if (name === 'stanza-id') {
+      await expect(result).rejects.toMatchObject({ code: 'malformed-data' })
+      return
+    }
+    const content = parsePayloadEnvelope(new TextDecoder().decode((await result).plaintext))
+    expect(content?.map(child => [child.name, child.text()])).toEqual([['body', 'redirected']])
+  })
 
   it('rejects an authenticated message whose <to> names a different conversation', async () => {
     const alice = await ready('alice@x')

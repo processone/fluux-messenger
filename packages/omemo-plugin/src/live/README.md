@@ -80,8 +80,10 @@ A ready result lists the allowed devices and separately lists refused devices.
 Check `isCurrent()` after asynchronous work. A blocked result never carries
 a partial list of destinations. Discovery alone does not record first use.
 
-The fixture then pins `omemo:2` for the room and sends one text through
-`client.messages.sendMessage(roomJid, text, { requireOmemoRoom: true })`.
+The fixture requires encryption for the account and room through the
+`requiresRoomOmemo` host policy. It checks that sending is blocked before
+plugin registration, then sends one text through
+`client.messages.sendMessage(roomJid, text)` after device discovery.
 It verifies both copies with local OMEMO accounts, including the SCE addresses.
 The sender must display the verified echo once. Both peers reply using their
 own protocol. The test reads all three messages through the SDK's MAM query,
@@ -89,8 +91,10 @@ matching each live message by the room-assigned stanza ID. The live sender
 comes from room presence. Archive decryption requires the stored real JID
 and never resolves a historical nickname against today's occupants.
 
-Mixed rooms require `experimentalMixedRoomText: true` on the plugin pending
-independent client validation. A retry must resolve membership again after
+Mixed rooms require `experimentalMixedRoomText: true` on the plugin.
+For [independent peers](../../../../docs/OMEMO_INTEROP.md#private-room-interoperability),
+check each protocol separately before mixed delivery.
+A retry must resolve membership again after
 `room:omemo-retry-required`. The SDK does not replay the old ciphertext.
 
 ## What the messaging fixture proves

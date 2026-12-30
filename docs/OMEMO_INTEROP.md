@@ -1,12 +1,35 @@
 # OMEMO interoperability
 
-Fluux has experimental, opt-in OMEMO 2 and legacy OMEMO for one-to-one chats on supported desktops. Protocol support does not guarantee compatibility with every version of another client. See [Encryption](ENCRYPTION.md#omemo-device-trust) for Fluux’s trust and device-removal rules.
+Fluux has experimental, opt-in OMEMO 2 and legacy OMEMO for one-to-one chats and eligible private room text on supported desktops. Protocol support does not guarantee compatibility with every version of another client. See [Encryption](ENCRYPTION.md#omemo-device-trust) for Fluux’s trust and device-removal rules.
 
 The [Python reference harness](../packages/omemo/src/interop/README.md) checks interoperability with python-omemo at the library and plugin layers. Its in-memory PEP cases do not verify a desktop client on a live XMPP server.
 
+## Private room interoperability
+
+Start with the [private MUC fixture](../packages/omemo-plugin/src/live/README.md#private-muc-prerequisites).
+Use a hidden, members-only, non-anonymous room with MAM. Check the two
+protocols in separate rooms with independent peers. For example, use
+Conversations for legacy OMEMO and an [Iris client with group chat support](https://github.com/psi-im/iris/blob/78b02c129e52fc9d301efb89ff8f074ab666c4a4/docs/omemo.md#L308)
+for OMEMO 2. Record whether the peer is a full application or a library driver.
+
+1. Check the complete membership and device list before sending. Exchange
+   distinct texts in both directions. Each text should appear once, with
+   one encrypted groupchat stanza and no cleartext copy on the wire.
+2. Verify the real author from room presence and the OMEMO 2 SCE destination
+   against the bare room JID. An encrypted XEP-0359 `origin-id` may accompany
+   the body. Fluux discards it and uses the room-assigned `stanza-id` for MAM.
+3. Query the archive and match each live message by that ID. Check the exact
+   text and direction. An archive query on the original device does not
+   establish that a fresh device can recover old messages.
+
+For an experimental mixed send, require a **single** stanza carrying both
+namespaces. Verify that each independent peer reads its copy once. This
+checks outbound delivery only. The desktop still blocks rooms that require
+both versions at once.
+
 ## Live compatibility results
 
-These results are for a Fluux 0.19.1 development build on disposable ejabberd 26.09. For the Python and Linux peers, both clients received the exact text before and after a same-profile restart. The outer stanzas showed the encrypted namespace and device recipients, with no cleartext copy of the message.
+These one-to-one results are for a Fluux 0.19.1 development build on disposable ejabberd 26.09. For the Python and Linux peers, both clients received the exact text before and after a same-profile restart. The outer stanzas showed the encrypted namespace and device recipients, with no cleartext copy of the message.
 
 | Peer | Version | Observed protocol | What else the live check showed |
 | --- | --- | --- | --- |
