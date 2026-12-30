@@ -1244,7 +1244,7 @@
                     "localFileExplanation": "Der Schlüssel liegt in einer Datei, die durch Linux-Dateiberechtigungen geschützt ist, nicht im Schlüsselbund des Systems."
                 },
                 "eraseAction": "Lokale OMEMO-Daten löschen",
-                "eraseWarning": "Die lokalen OMEMO-Schlüssel, Sitzungen und Vertrauensentscheidungen für dieses Konto werden unwiderruflich gelöscht. Ungelesene Nachrichten sind danach möglicherweise nicht mehr lesbar.",
+                "eraseWarning": "Die lokalen OMEMO-Schlüssel, Sitzungen und Vertrauensentscheidungen für dieses Konto werden unwiderruflich gelöscht. Nur für dieses Gerät verschlüsselte Nachrichten können dauerhaft unlesbar werden.",
                 "erased": "Die lokalen OMEMO-Daten dieses Kontos wurden gelöscht.",
                 "eraseFailed": "Die lokalen OMEMO-Daten dieses Kontos konnten nicht gelöscht werden."
             },
@@ -1603,6 +1603,9 @@
         "logOut": "Abmelden",
         "logoutConfirm": "Möchten Sie sich wirklich trennen?",
         "disconnect": "Trennen",
+        "omemoCacheWarning": "Nach dem Leeren des Caches können verschlüsselte Nachrichten auf diesem Gerät dauerhaft unlesbar sein. Deine OMEMO-Schlüssel bleiben erhalten.",
+        "removeOmemoDevice": "Dieses Gerät auch aus den OMEMO-Listen des Servers entfernen und seine Schlüssel löschen",
+        "omemoLogoutFailed": "OMEMO-Daten wurden nicht vollständig entfernt. Prüfe die Verbindung und versuche es erneut.",
         "cleanLocalData": "Lokale Daten löschen (Nachrichten, Cache)"
     },
     "changelog": {

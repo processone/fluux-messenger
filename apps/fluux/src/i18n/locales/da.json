@@ -1241,7 +1241,7 @@
                     "localFileExplanation": "Nøglen ligger i en fil beskyttet af Linux-filtilladelser, ikke i systemets nøglering."
                 },
                 "eraseAction": "Slet lokale OMEMO-data",
-                "eraseWarning": "Dette sletter permanent kontoens OMEMO-nøgler, sessioner og tillidsvalg på denne enhed. Du kan miste adgangen til ulæste beskeder.",
+                "eraseWarning": "Dette sletter permanent kontoens OMEMO-nøgler, sessioner og tillidsvalg på denne enhed. Beskeder, der kun er krypteret til denne enhed, kan blive permanent ulæselige.",
                 "erased": "Denne kontos lokale OMEMO-data er slettet.",
                 "eraseFailed": "Kunne ikke slette denne kontos lokale OMEMO-data."
             },
@@ -1600,6 +1600,9 @@
         "logOut": "Log ud",
         "logoutConfirm": "Er du sikker på, at du vil afbryde forbindelsen?",
         "disconnect": "Afbryd",
+        "omemoCacheWarning": "Hvis du rydder cachen, kan visse krypterede beskeder blive permanent ulæselige på enheden. Dine OMEMO-nøgler bevares.",
+        "removeOmemoDevice": "Fjern også enheden fra serverens OMEMO-lister, og slet dens nøgler",
+        "omemoLogoutFailed": "Fjernelsen af OMEMO blev ikke fuldført. Tjek forbindelsen, og prøv igen.",
         "cleanLocalData": "Ryd lokale data (beskeder, cache)"
     },
     "changelog": {

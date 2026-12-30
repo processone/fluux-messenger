@@ -1249,7 +1249,7 @@
                     "localFileExplanation": "Iċ-ċavetta tinħażen f’fajl protett mill-permessi tal-fajls ta’ Linux, mhux fiċ-ċwievet tas-sistema."
                 },
                 "eraseAction": "Ħassar id-data lokali OMEMO",
-                "eraseWarning": "Iċ-ċwievet, is-sessjonijiet u d-deċiżjonijiet dwar il-fiduċja OMEMO ta’ dan il-kont se jitħassru għal dejjem minn dan l-apparat. Tista’ titlef l-aċċess għall-messaġġi mhux moqrija.",
+                "eraseWarning": "Iċ-ċwievet, is-sessjonijiet u d-deċiżjonijiet dwar il-fiduċja OMEMO ta’ dan il-kont se jitħassru għal dejjem minn dan l-apparat. Messaġġi kriptati biss għal dan l-apparat jistgħu ma jibqgħux jinqraw għal dejjem.",
                 "erased": "Id-data lokali OMEMO ta’ dan il-kont tħassret.",
                 "eraseFailed": "Id-data lokali OMEMO ta’ dan il-kont ma setgħetx titħassar."
             },
@@ -1608,6 +1608,9 @@
         "logOut": "Oħroġ",
         "logoutConfirm": "Żgur li trid tidiskonnettja?",
         "disconnect": "Diskonnettja",
+        "omemoCacheWarning": "Jekk tbattal il-cache, xi messaġġi kriptati jistgħu ma jibqgħux jinqraw fuq dan l-apparat għal dejjem. Iċ-ċwievet OMEMO jinżammu.",
+        "removeOmemoDevice": "Neħħi wkoll dan l-apparat mil-listi OMEMO tas-server u ħassar iċ-ċwievet tiegħu",
+        "omemoLogoutFailed": "It-tneħħija tad-data OMEMO ma tlestietx. Iċċekkja l-konnessjoni u erġa’ pprova.",
         "cleanLocalData": "Iċċalja d-data lokali (messaġġi, cache)"
     },
     "changelog": {

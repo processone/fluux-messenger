@@ -1246,7 +1246,7 @@
                     "localFileExplanation": "Kľúč je uložený v súbore chránenom prístupovými právami Linuxu, nie v systémovej kľúčenke."
                 },
                 "eraseAction": "Vymazať miestne údaje OMEMO",
-                "eraseWarning": "Kľúče, relácie a rozhodnutia o dôvere budú v tomto zariadení nenávratne vymazané. Môžete stratiť prístup k neprečítaným správam.",
+                "eraseWarning": "Kľúče, relácie a rozhodnutia o dôvere budú v tomto zariadení nenávratne vymazané. Správy šifrované iba pre toto zariadenie môžu zostať trvalo nečitateľné.",
                 "erased": "Miestne údaje OMEMO tohto účtu boli vymazané.",
                 "eraseFailed": "Miestne údaje OMEMO tohto účtu sa nepodarilo vymazať."
             },
@@ -1605,6 +1605,9 @@
         "logOut": "Odhlásiť sa",
         "logoutConfirm": "Ste si istí, že sa chcete odpojiť?",
         "disconnect": "Odpojiť",
+        "omemoCacheWarning": "Po vymazaní vyrovnávacej pamäte môžu byť niektoré šifrované správy v tomto zariadení trvalo nečitateľné. Kľúče OMEMO sa zachovajú.",
+        "removeOmemoDevice": "Odstrániť zariadenie aj zo zoznamov OMEMO na serveri a vymazať jeho kľúče",
+        "omemoLogoutFailed": "Odstránenie údajov OMEMO sa nedokončilo. Skontrolujte pripojenie a skúste to znova.",
         "cleanLocalData": "Vymazať lokálne dáta (správy, vyrovnávacia pamäť)"
     },
     "changelog": {

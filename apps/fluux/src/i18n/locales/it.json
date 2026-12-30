@@ -1246,7 +1246,7 @@
                     "localFileExplanation": "La chiave è salvata in un file protetto dai permessi di Linux, non nel portachiavi di sistema."
                 },
                 "eraseAction": "Elimina i dati OMEMO locali",
-                "eraseWarning": "Questa azione elimina definitivamente chiavi, sessioni e decisioni di fiducia OMEMO di questo account dal dispositivo. Potresti perdere l’accesso ai messaggi non letti.",
+                "eraseWarning": "Questa azione elimina definitivamente chiavi, sessioni e decisioni di fiducia OMEMO di questo account dal dispositivo. I messaggi cifrati solo per questo dispositivo potrebbero diventare illeggibili per sempre.",
                 "erased": "I dati OMEMO locali di questo account sono stati eliminati.",
                 "eraseFailed": "Impossibile eliminare i dati OMEMO locali di questo account."
             },
@@ -1605,6 +1605,9 @@
         "logOut": "Esci",
         "logoutConfirm": "Sei sicuro di volerti disconnettere?",
         "disconnect": "Disconnetti",
+        "omemoCacheWarning": "Svuotando la cache, alcuni messaggi cifrati potrebbero diventare illeggibili per sempre su questo dispositivo. Le chiavi OMEMO verranno conservate.",
+        "removeOmemoDevice": "Rimuovi anche questo dispositivo dagli elenchi OMEMO del server ed elimina le sue chiavi",
+        "omemoLogoutFailed": "Rimozione OMEMO incompleta. Controlla la connessione e riprova.",
         "cleanLocalData": "Cancella dati locali (messaggi, cache)"
     },
     "changelog": {

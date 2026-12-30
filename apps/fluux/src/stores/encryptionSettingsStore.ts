@@ -51,6 +51,11 @@ function omemoPreferenceKey(account = getStorageScopeJid()): string | undefined 
   return identity ? buildScopedStorageKey(OMEMO_STORAGE_KEY_BASE, identity) : undefined
 }
 
+export function forgetOmemoOptIn(account: string): void {
+  const key = omemoPreferenceKey(account)
+  if (key) localStorage.removeItem(key)
+}
+
 export function loadOmemoEnabled(account = getStorageScopeJid()): boolean {
   if (platform().shell === 'mobile') {
     const identity = account && knownSealedAccountIdentity(account)

@@ -19,6 +19,7 @@ export const changelog: ChangelogEntry[] = [
     sections: [{
       type: 'added',
       items: [
+        'When signing out on desktop, you can also remove this device from the server’s OMEMO lists and erase its local keys, sessions and trust decisions. Fluux warns when clearing history or erasing keys could make encrypted messages unreadable.',
         'On supported desktops, turn on OMEMO for text in hidden, non-anonymous, members-only rooms. Review devices before sending. If a member cannot receive encrypted text, Fluux keeps your draft and pauses sending. Choose automatic selection, OMEMO 2 or legacy OMEMO for each room on this device. Sending pauses if the selected version cannot reach every allowed device.',
         'Verify an OpenPGP key with a live short-code check while both contacts have Fluux open. If the check cannot run, compare full fingerprints instead. Existing verifications stay in place; consider re-checking important contacts verified with an earlier short code.',
         'On Android and iPhone, turn on OMEMO in Settings → Encryption → OMEMO to send and read encrypted messages in one-to-one chats. Your keys stay protected by the phone, and your device keeps its identity when you reopen Fluux. When OMEMO is off, Fluux shows an unreadable-message notice and asks before you reply without encryption in that chat.',

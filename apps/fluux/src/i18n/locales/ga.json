@@ -1247,7 +1247,7 @@
                     "localFileExplanation": "Stóráiltear an eochair i gcomhad atá cosanta ag ceadanna comhaid Linux, seachas i bhfáinne eochracha an chórais."
                 },
                 "eraseAction": "Scrios sonraí áitiúla OMEMO",
-                "eraseWarning": "Scriosfar go buan na heochracha, na seisiúin agus na cinntí iontaoibhe OMEMO don chuntas seo ar an ngléas. Seans go gcaillfidh tú rochtain ar theachtaireachtaí neamhléite.",
+                "eraseWarning": "Scriosfar go buan na heochracha, na seisiúin agus na cinntí iontaoibhe OMEMO don chuntas seo ar an ngléas. Seans nach mbeidh tú in ann teachtaireachtaí a criptíodh don ghléas seo amháin a léamh arís.",
                 "erased": "Scriosadh sonraí áitiúla OMEMO an chuntais seo.",
                 "eraseFailed": "Níorbh fhéidir sonraí áitiúla OMEMO an chuntais seo a scriosadh."
             },
@@ -1606,6 +1606,9 @@
         "logOut": "Logáil Amach",
         "logoutConfirm": "An bhfuil tú cinnte gur mian leat dícheangal?",
         "disconnect": "Dícheangail",
+        "omemoCacheWarning": "Má ghlanann tú an taisce, seans nach mbeidh tú in ann roinnt teachtaireachtaí criptithe a léamh ar an ngléas seo arís. Coinneofar d’eochracha OMEMO.",
+        "removeOmemoDevice": "Bain an gléas seo de liostaí OMEMO an fhreastalaí freisin agus scrios a eochracha",
+        "omemoLogoutFailed": "Níor baineadh na sonraí OMEMO go léir. Seiceáil an nasc agus bain triail eile as.",
         "cleanLocalData": "Glan sonraí áitiúla (teachtaireachtaí, taisce)"
     },
     "changelog": {

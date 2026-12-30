@@ -12,7 +12,7 @@ import { configureAccountEncryption } from './registerPlugins'
 import { setStorageScopeJid } from '../../../../packages/fluux-sdk/src/utils/storageScope'
 import { prepareAccountEncryption } from './sealedAccountIdentity'
 import { assertPlaintextWithoutE2EE } from './omemoSendPolicy'
-import { endOmemoSleep, OMEMO_ID, pauseOmemoForSleep, registerOmemo, resumeOmemoMaintenance, turnOffOmemo } from './registerOmemo'
+import { eraseOmemoForLogout, endOmemoSleep, OMEMO_ID, pauseOmemoForSleep, registerOmemo, resumeOmemoMaintenance, turnOffOmemo } from './registerOmemo'
 
 vi.unmock('@fluux/sdk')
 
@@ -35,6 +35,7 @@ function setup(host: Parameters<typeof setPlatformForTesting>[0], availability =
       mobileOptIn = args.enabled
       return undefined
     }
+    if (command === 'e2ee_store_erase_account' && args.account === owner) return records.clear()
     if (args.account !== owner || args.namespace !== 'omemo') throw new Error('Wrong sealed store scope')
     switch (command) {
       case 'e2ee_store_get': return records.get(args.key) ?? null
@@ -79,6 +80,28 @@ describe('Desktop OMEMO opt-in (FLM-1201 part 3)', () => {
       setStorageScopeJid(null)
       restore()
     }
+  })
+
+  it('withdraws this device before erasing the sealed account at logout', async () => {
+    const { client, manager, ctx, records, restore } = setup({ shell: 'desktop', os: 'macos' })
+    try {
+      setStorageScopeJid(account)
+      await prepareAccountEncryption(account)
+      await registerOmemo(client)
+      await expect(eraseOmemoForLogout(client, 'other@example.org', () => true)).rejects.toThrow()
+      await expect(eraseOmemoForLogout(client, account, () => false)).rejects.toThrow()
+      expect(await ctx.xmpp.queryPEP(account, NS_BUNDLES)).toHaveLength(1)
+      const retract = vi.spyOn(ctx.xmpp, 'retractPEP').mockRejectedValueOnce(new Error('offline'))
+      await expect(eraseOmemoForLogout(client, account, () => true)).rejects.toThrow()
+      expect(records.has('e2ee/omemo:2\0identity')).toBe(true)
+      expect(manager.getPlugin(OMEMO_ID)).not.toBeNull()
+      retract.mockRestore()
+      await eraseOmemoForLogout(client, account, () => true)
+      expect(await ctx.xmpp.queryPEP(account, NS_BUNDLES)).toEqual([])
+      expect(records.size).toBe(0)
+      expect(native.invoke).toHaveBeenCalledWith('e2ee_store_erase_account', { account, confirmed: true })
+      expect(manager.getPlugin(OMEMO_ID)).toBeNull()
+    } finally { setStorageScopeJid(null); restore() }
   })
 
   it('uses the account’s sealed adapter and leaves the other registered method alone when withdrawn', async () => {

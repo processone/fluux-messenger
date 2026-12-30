@@ -1241,7 +1241,7 @@
                     "localFileExplanation": "Lykillinn er geymdur í skrá sem er varin með skráarheimildum Linux, ekki í lyklakippu kerfisins."
                 },
                 "eraseAction": "Eyða staðbundnum OMEMO-gögnum",
-                "eraseWarning": "OMEMO-lyklum, lotum og traustsákvörðunum reikningsins verður eytt varanlega af þessu tæki. Þú gætir misst aðgang að ólesnum skilaboðum.",
+                "eraseWarning": "OMEMO-lyklum, lotum og traustsákvörðunum reikningsins verður eytt varanlega af þessu tæki. Skilaboð sem eru aðeins dulrituð fyrir þetta tæki geta orðið varanlega ólæsileg.",
                 "erased": "Staðbundnum OMEMO-gögnum reikningsins var eytt.",
                 "eraseFailed": "Ekki tókst að eyða staðbundnum OMEMO-gögnum reikningsins."
             },
@@ -1600,6 +1600,9 @@
         "logOut": "Útskrá",
         "logoutConfirm": "Ertu viss um að þú viljir aftengja?",
         "disconnect": "Aftengja",
+        "omemoCacheWarning": "Ef skyndiminnið er tæmt geta sum dulrituð skilaboð orðið varanlega ólæsileg í þessu tæki. OMEMO-lyklarnir verða varðveittir.",
+        "removeOmemoDevice": "Fjarlægja tækið líka af OMEMO-listum þjónsins og eyða lyklum þess",
+        "omemoLogoutFailed": "Ekki tókst að fjarlægja öll OMEMO-gögn. Athugaðu tenginguna og reyndu aftur.",
         "cleanLocalData": "Hreinsa staðbundin gögn (skilaboð, skyndiminni)"
     },
     "changelog": {

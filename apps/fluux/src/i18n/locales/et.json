@@ -1243,7 +1243,7 @@
                     "localFileExplanation": "Võti on talletatud Linuxi failiõigustega kaitstud faili, mitte süsteemi võtmerõngasse."
                 },
                 "eraseAction": "Kustuta kohalikud OMEMO andmed",
-                "eraseWarning": "Selle konto OMEMO-võtmed, seansid ja usaldusotsused kustutatakse sellest seadmest jäädavalt. Lugemata sõnumid võivad muutuda kättesaamatuks.",
+                "eraseWarning": "Selle konto OMEMO-võtmed, seansid ja usaldusotsused kustutatakse sellest seadmest jäädavalt. Ainult selle seadme jaoks krüptitud sõnumid võivad jäädavalt loetamatuks muutuda.",
                 "erased": "Selle konto kohalikud OMEMO andmed kustutati.",
                 "eraseFailed": "Selle konto kohalikke OMEMO andmeid ei õnnestunud kustutada."
             },
@@ -1602,6 +1602,9 @@
         "logOut": "Logi välja",
         "logoutConfirm": "Kas oled kindel, et soovid ühenduse katkestada?",
         "disconnect": "Katkesta ühendus",
+        "omemoCacheWarning": "Pärast vahemälu tühjendamist võivad mõned krüptitud sõnumid selles seadmes jäädavalt loetamatuks muutuda. OMEMO-võtmed säilivad.",
+        "removeOmemoDevice": "Eemalda seade ka serveri OMEMO-loenditest ja kustuta selle võtmed",
+        "omemoLogoutFailed": "OMEMO andmete eemaldamine jäi pooleli. Kontrolli ühendust ja proovi uuesti.",
         "cleanLocalData": "Kustuta kohalikud andmed (sõnumid, vahemälu)"
     },
     "changelog": {
