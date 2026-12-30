@@ -5,8 +5,9 @@ name: Seed Playwright cache
 # Caches created on the default branch ARE visible to all PRs, so this workflow keeps
 # two shared copies warm from main: the browser binaries (keyed on the image's Ubuntu
 # release, since WebKit is built per release, and on package-lock.json)
-# and the apt .deb files for the Playwright OS deps (keyed on the runner image version,
-# which rolls ~weekly — the azure apt mirror can be very slow at certain times of day).
+# and the apt .deb files for the Playwright OS deps and the Linux Rust jobs' packages
+# (keyed on the runner image version, which rolls ~weekly, and on the Rust package list
+# in scripts/ci-rust-apt.sh — the azure apt mirror can be very slow at certain times of day).
 # Each job short-circuits in ~10s when its cache already exists for the current key.
 
 on:
@@ -62,12 +63,18 @@ jobs:
   seed-apt:
     name: Seed apt package cache
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    # Room for each install to recover from one slow mirror. When every mirror
+    # stalls, the job stops here and the next push to main seeds again.
+    timeout-minutes: 30
 
     steps:
+      # The key names a checked-out file, so the checkout comes first.
+      - name: Checkout
+        uses: actions/checkout@v7
+
       - name: Compute apt package cache key
         id: apt-cache-key
-        run: echo "key=apt-debs-$ImageOS-$ImageVersion" >> "$GITHUB_OUTPUT"
+        run: echo "key=apt-debs-$ImageOS-$ImageVersion-${{ hashFiles('scripts/ci-rust-apt.sh') }}" >> "$GITHUB_OUTPUT"
 
       - name: Check for existing cache
         id: check
@@ -76,10 +83,6 @@ jobs:
           path: ~/.apt-debs
           key: ${{ steps.apt-cache-key.outputs.key }}
           lookup-only: true
-
-      - name: Checkout
-        if: steps.check.outputs.cache-hit != 'true'
-        uses: actions/checkout@v7
 
       - name: Setup Node.js
         if: steps.check.outputs.cache-hit != 'true'
@@ -94,12 +97,30 @@ jobs:
 
       # apt-get keeps the downloaded .deb files in /var/cache/apt/archives; stage them
       # in a runner-owned dir so the cache action can tar them without hitting the
-      # root-owned partial/ and lock files.
+      # root-owned partial/ and lock files. Both installs are bounded as in the jobs
+      # that restore this cache.
+      #
+      # The preflight restores missing or empty Ubuntu sources and checks their
+      # signatures, so it runs once before either install.
+      - name: Check the Ubuntu package sources
+        if: steps.check.outputs.cache-hit != 'true'
+        run: scripts/ci-browser-apt.sh
+
+      # The Rust packages go first. apt installs a package's recommended packages
+      # only when it newly installs that package, and install-deps installs none,
+      # so a Rust install after it would leave out recommended packages (such as
+      # gstreamer1.0-x) that the Rust jobs, starting from a fresh runner, download.
+      - name: Download the Linux Rust jobs' packages
+        if: steps.check.outputs.cache-hit != 'true'
+        run: sudo scripts/ci-rust-apt.sh
+
       - name: Download Playwright OS dependencies
         if: steps.check.outputs.cache-hit != 'true'
+        env:
+          CI_RETRY_CLEANUP: scripts/ci-apt-cleanup.sh
         run: |
-          scripts/ci-browser-apt.sh
-          npx playwright install-deps chromium webkit
+          sudo --preserve-env=CI_RETRY_CLEANUP env "PATH=$PATH" scripts/ci-retry.sh 3 300 \
+            npx playwright install-deps chromium webkit
 
       - name: Stage downloaded packages
         if: steps.check.outputs.cache-hit != 'true'

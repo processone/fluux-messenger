@@ -180,10 +180,16 @@ jobs:
       - *controller
       - *candidate
       - *node
+      # A stalled apt install in this job is cut and retried rather than left to hold the
+      # job until its limit, and the next try asks the runner's next Ubuntu mirror first.
+      # Each try's limit is several times the step's usual time. The wrapper runs as root
+      # so its timeout can end apt itself, not only sudo.
       - name: Prepare trusted APT and install process and filesystem isolation
+        env:
+          CI_RETRY_CLEANUP: scripts/ci-apt-cleanup.sh
         run: |
           scripts/ci-browser-apt.sh
-          sudo apt-get install -y bubblewrap
+          sudo --preserve-env=CI_RETRY_CLEANUP scripts/ci-retry.sh 3 60 apt-get install -y bubblewrap
       - *prepare-inputs
       - *download-inputs
       - run: node scripts/branch-pilot-isolation.mjs run npm ci
@@ -219,9 +225,12 @@ jobs:
             ${{ steps.browser-cache-key.outputs.prefix }}
       - name: Install trusted browser system dependencies
         if: steps.selection.outputs.selected == 'true'
+        env:
+          CI_RETRY_CLEANUP: scripts/ci-apt-cleanup.sh
         run: |
           version=$(node -p "require('./package-lock.json').packages['node_modules/playwright'].version")
-          npx --yes --package="playwright@$version" playwright install-deps ${{ matrix.engine }}
+          sudo --preserve-env=CI_RETRY_CLEANUP env "PATH=$PATH" scripts/ci-retry.sh 3 120 \
+            npx --yes --package="playwright@$version" playwright install-deps ${{ matrix.engine }}
       - name: Install selected engine in private candidate storage
         if: steps.selection.outputs.selected == 'true'
         run: |
