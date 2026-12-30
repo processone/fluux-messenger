@@ -486,7 +486,8 @@ function startsNewSession(element: Element): boolean {
  * Guard: only patches real xmpp.js clients — test mocks (which lack outbound_q)
  * are left untouched.
  */
-export function patchSmResumeQueue(xmppClient: Client, onResumed?: (session: string, h: number) => void): void {
+export function patchSmResumeQueue(xmppClient: Client, onResumed?: (session: string, h: number) => void,
+  onRoomRetry?: (roomJid: string, id: string) => void): void {
   const sm = xmppClient.streamManagement
   if (!Array.isArray(sm?.outbound_q) || typeof xmppClient.prependListener !== 'function') return
 
@@ -509,7 +510,18 @@ export function patchSmResumeQueue(xmppClient: Client, onResumed?: (session: str
       const notReceived = sm.outbound_q.slice(Math.max(0, h - sm.outbound))
       sm.outbound = h
       // xmpp.js throws on an address it cannot parse, which would abort the resumption.
-      sm.outbound_q = notReceived.filter(({ stanza }) => stanza?.name === 'message' && !hasUnparsableAddress(stanza))
+      const retry: Element[] = []
+      sm.outbound_q = notReceived.filter(({ stanza }) => {
+        if (stanza?.name !== 'message' || hasUnparsableAddress(stanza)) return false
+        // Membership or trust can change while offline. Never replay a sealed room stanza.
+        if (stanza.attrs.type === 'groupchat' && (stanza.getChild('encrypted', 'urn:xmpp:omemo:2') ||
+            stanza.getChild('encrypted', 'eu.siacs.conversations.axolotl'))) {
+          retry.push(stanza)
+          return false
+        }
+        return true
+      })
+      for (const { attrs } of retry) if (attrs.to && attrs.id) onRoomRetry?.(attrs.to, attrs.id)
     })
   })
 }

@@ -361,7 +361,7 @@ describe('Chat E2EE wiring', () => {
       expect(sent.getChild('encryption', 'urn:xmpp:eme:0')).toBeUndefined()
     })
 
-    it('sends plaintext for groupchat messages (MUC encryption is a later phase)', async () => {
+    it('sends plaintext for rooms without an OMEMO pin', async () => {
       // Chat reads the room store to know it is addressing a room.
       const roomBuilt = makeDeps({
         jid: 'me@example.com',

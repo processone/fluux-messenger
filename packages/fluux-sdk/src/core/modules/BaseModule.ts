@@ -99,6 +99,8 @@ export interface ModuleDependencies {
    * callbacks are ready for plugin registration.
    */
   getE2EEManager?: () => E2EEManager | null
+  resolveOmemoRecipients?: (room: string) => Promise<import('../types/room').OmemoRoomRecipients>
+
   /** Secure account storage for encrypted message outboxes and delivery receipts. */
   getOmemoOutboxStorage?: () => import('../e2ee/PluginStorage').StorageBackend | undefined
   getBurstStorage?: () => import('../e2ee/PluginStorage').StorageBackend | undefined

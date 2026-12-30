@@ -67,6 +67,12 @@ export function parseEnvelope(envelope: Element): {
   if (envelope.name !== 'envelope' || envelope.attrs.xmlns !== NS_SCE) {
     throw new Error('not a urn:xmpp:sce:1 envelope')
   }
+  for (const name of ['from', 'to']) {
+    const affixes = envelope.getChildren(name)
+    if (affixes.length > 1 || (affixes.length && (!affixes[0].is(name, NS_SCE) || !affixes[0].attrs.jid))) {
+      throw new Error('invalid SCE address')
+    }
+  }
   const contentEl = envelope.getChild('content')
   if (!contentEl) throw new Error('SCE envelope missing <content>')
   const content = contentEl.children.filter((c): c is Element => typeof c !== 'string')

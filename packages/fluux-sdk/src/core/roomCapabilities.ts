@@ -98,3 +98,9 @@ export function isPrivateRoom(features: string[]): boolean {
 export function roomExposesRealJid(features: string[]): boolean {
   return isNonAnonymousRoom(features) && !isPrivateRoom(features)
 }
+
+/** Encrypted groups require all three guarantees, without conflicting disco flags. */
+export function supportsOmemoRoom(features: readonly string[]): boolean {
+  return ['muc_hidden', 'muc_membersonly', 'muc_nonanonymous'].every(flag => features.includes(flag)) &&
+    !['muc_public', 'muc_open', 'muc_semianonymous', 'muc_anonymous'].some(flag => features.includes(flag))
+}

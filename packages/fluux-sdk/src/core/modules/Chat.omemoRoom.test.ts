@@ -1,0 +1,112 @@
+import { describe, expect, it, vi } from 'vitest'
+import type { Element } from '@xmpp/client'
+import { Chat } from './Chat'
+import type { MAM } from './MAM'
+import type { ModuleDependencies } from './BaseModule'
+import { createMockRoom, createMockStores } from '../test-utils'
+import { NS_EME, NS_HINTS, NS_STANZA_ID } from '../namespaces'
+
+const room = 'team@conference.example.org'
+const sender = 'me@example.org'
+const text = 'private text https://example.org/secret'
+function setup() {
+  const stores = createMockStores()
+  stores.room.getRoom.mockReturnValue(createMockRoom(room, { joined: true }))
+  const wire: Element[] = []
+  const connection = {}
+  const state = { current: true, pinned: true, preflight: () => {} }
+  const record = vi.fn()
+  const prepareOmemoRoomText = vi.fn(async () => ({
+    payload: { protocolId: 'omemo:2', stanzaElement: { name: 'encrypted', attrs: { xmlns: 'urn:xmpp:omemo:2' }, children: ['ciphertext'] } },
+    isCurrent: () => state.current, onWritten: record,
+  }))
+  const plugin = { prepareOmemoRoomText }
+  const manager = {
+    getPlugin: () => plugin, getAccountJid: () => sender, isForcedPlaintext: () => false,
+    getPinnedStrategy: () => state.pinned ? 'omemo:2' : null,
+  }
+  const resolve = vi.fn(async () => ({
+    status: 'ready', roomJid: room, account: sender, jids: [sender, 'peer@example.org'], isCurrent: () => state.current,
+  }))
+  const chat = new Chat({
+    stores, getCurrentJid: () => sender, getXmpp: () => connection,
+    getE2EEManager: () => manager, resolveOmemoRecipients: resolve,
+    sendStanza: async (s: Element, check?: () => void) => {
+      state.preflight()
+      check?.()
+      wire.push(s)
+    },
+  } as unknown as ModuleDependencies, {} as MAM)
+  return { chat, wire, state, resolve, record, prepareOmemoRoomText }
+}
+
+describe('pinned OMEMO rooms', () => {
+  it('writes one groupchat with a stable origin, no original text or public references', async () => {
+    const { chat, wire, record } = setup()
+    const onSent = vi.fn()
+    const id = await chat.sendMessage(room, text, { onSent })
+    expect(wire).toHaveLength(1)
+    expect(wire[0].attrs).toMatchObject({ to: room, type: 'groupchat', id })
+    expect(wire[0].getChild('encrypted', 'urn:xmpp:omemo:2')).toBeDefined()
+    expect(wire[0].getChild('origin-id', NS_STANZA_ID)?.attrs.id).toBe(id)
+    expect(wire[0].getChild('store', NS_HINTS)).toBeDefined()
+    expect(wire[0].getChild('encryption', NS_EME)?.attrs.namespace).toBe('urn:xmpp:omemo:2')
+    expect(wire[0].toString()).not.toContain('secret')
+    expect(onSent).toHaveBeenCalledWith({ encrypted: true })
+    expect(record).toHaveBeenCalledTimes(1)
+  })
+
+  it('rebuilds once when membership changes while wrapping the keys', async () => {
+    const { chat, prepareOmemoRoomText, resolve, wire, record } = setup()
+    const discarded = vi.fn()
+    prepareOmemoRoomText.mockResolvedValueOnce({
+      payload: { protocolId: 'omemo:2', stanzaElement: { name: 'encrypted', attrs: { xmlns: 'urn:xmpp:omemo:2' }, children: ['stale'] } },
+      isCurrent: () => false, onWritten: discarded,
+    })
+    await chat.sendMessage(room, text)
+    expect(resolve).toHaveBeenCalledTimes(2)
+    expect(wire).toHaveLength(1)
+    expect(wire[0].toString()).not.toContain('stale')
+    expect(discarded).not.toHaveBeenCalled()
+    expect(record).toHaveBeenCalledTimes(1)
+  })
+
+  it('blocks stale coverage at the last transport check without recording first use', async () => {
+    const { chat, state, wire, record } = setup()
+    state.preflight = () => { state.current = false }
+    await expect(chat.sendMessage(room, text)).rejects.toThrow()
+    expect(wire).toHaveLength(0)
+    expect(record).not.toHaveBeenCalled()
+  })
+
+  it('never sends unsupported attachments in cleartext', async () => {
+    const { chat, wire } = setup()
+    await expect(chat.sendMessage(room, text, { attachment: { url: 'https://example.org/file', name: 'file', size: 2, mediaType: 'text/plain' } })).rejects.toThrow()
+    expect(wire).toHaveLength(0)
+  })
+
+  it('serializes sends and rebuilds coverage for a retry with its original id', async () => {
+    const { chat, wire, resolve, prepareOmemoRoomText } = setup()
+    const sent = await Promise.all([chat.sendMessage(room, 'first'), chat.sendMessage(room, 'second')])
+    await chat.resendMessage(room, 'first', sent[0], undefined, undefined, undefined, true)
+    expect(resolve).toHaveBeenCalledTimes(3)
+    expect(prepareOmemoRoomText).toHaveBeenCalledTimes(3)
+    expect(wire.map(s => s.attrs.id)).toEqual([...sent, sent[0]])
+    expect(wire.every(s => s.attrs.type === 'groupchat')).toBe(true)
+  })
+
+  it('preserves the caller’s encryption requirement without a room pin', async () => {
+    const { chat, wire, state } = setup()
+    state.pinned = false
+    await expect(chat.sendMessage(room, text, { requireOmemoRoom: true }))
+      .rejects.toMatchObject({ name: 'E2EEEncryptionRequiredError' })
+    expect(wire).toHaveLength(0)
+  })
+
+  it('does not downgrade a protected retry after a pin is removed', async () => {
+    const { chat, wire, state } = setup()
+    state.pinned = false
+    await expect(chat.resendMessage(room, text, 'old', undefined, undefined, undefined, true)).rejects.toMatchObject({ name: 'E2EEEncryptionRequiredError' })
+    expect(wire).toHaveLength(0)
+  })
+})

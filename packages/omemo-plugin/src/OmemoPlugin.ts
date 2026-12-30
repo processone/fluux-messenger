@@ -1,8 +1,11 @@
 // The SDK's protected payload becomes SCE for OMEMO 2 and UTF-8 body text for legacy.
 // Both versions use one account identity and trust store, but their ratchets are separate.
+import { xml } from '@xmpp/client'
 import { serializePayloadEnvelope, parsePayloadEnvelope, E2EEPluginError } from '@fluux/sdk'
 import type {
   E2EEPlugin,
+  OmemoRoomRecipients,
+  OmemoRoomDevices,
   E2EEProtocolDescriptor,
   PluginContext,
   IdentityInfo,
@@ -40,6 +43,7 @@ import { allowsEncryption, surface } from './trust'
 import { isCorrectionMarker, legacyBody, legacyContent, splitLegacyMedia, withoutCorrectionMarker } from './legacyMedia'
 import { buildLegacyEncrypted, legacyReplayKey, parseLegacyEncrypted } from './legacyWire'
 import { failureKey, replayKey } from './replayKey'
+import { boundedMap, ownerCoverage, resolveCoverage, ROOM_CONCURRENCY } from './roomDevices'
 import { SessionFailures } from './sessionFailures'
 
 const VERSIONS = ['omemo2', 'legacy'] as const
@@ -164,7 +168,13 @@ export class OmemoPlugin implements E2EEPlugin {
   private readonly rng: (n: number) => Uint8Array = (n) => crypto.getRandomValues(new Uint8Array(n))
   private readonly now: () => number
 
-  constructor(private readonly options: { rotationGuard?: () => void; now?: () => number; legacyRotation?: boolean } = {}) {
+  constructor(private readonly options: {
+    rotationGuard?: () => void
+    now?: () => number
+    legacyRotation?: boolean
+    /** Allow a single room stanza with both versions during interoperability testing. */
+    experimentalMixedRoomText?: boolean
+  } = {}) {
     this.now = options.now ?? Date.now
   }
 
@@ -367,12 +377,12 @@ export class OmemoPlugin implements E2EEPlugin {
     this.ctx.invalidateAttachmentEligibility?.(own ? null : owner)
   }
 
-  private async refresh(owner: string): Promise<CurrentDevices> {
+  private async refresh(owner: string, bundleLimit = DEVICE_CAP): Promise<CurrentDevices> {
     this.activeLifecycle()
     if (this.routesPaused) {
       throw new E2EEPluginError('transient', 'omemo-device-list-unavailable', 'OMEMO: device discovery is paused')
     }
-    return shareRead(this.reads, owner, () => this.readCurrent(owner))
+    return shareRead(this.reads, owner, () => this.readCurrent(owner, bundleLimit))
   }
 
   private async fetchLists(owner: string): Promise<Record<OmemoProtocol, number[]>> {
@@ -410,7 +420,7 @@ export class OmemoPlugin implements E2EEPlugin {
     return changed
   }
 
-  private async readCurrent(owner: string): Promise<CurrentDevices> {
+  private async readCurrent(owner: string, bundleLimit: number): Promise<CurrentDevices> {
     const watch = this.watch(owner)
     let revision = watch.revision
     const checkCurrent = () => {
@@ -432,7 +442,7 @@ export class OmemoPlugin implements E2EEPlugin {
     const candidates = candidateDevices(ids, DEVICE_CAP, ownDevice)
     const ready = new Map<number, string>()
     const invalid = new Set<number>()
-    const keys = await Promise.all(candidates.map(async (id) => {
+    const keys = await boundedMap(candidates, bundleLimit, async (id) => {
       try {
         const version = listed.devices[id]?.version ?? 'omemo2'
         const bundle = await lookup(version, id)
@@ -448,7 +458,7 @@ export class OmemoPlugin implements E2EEPlugin {
       } catch {
         return null // A bundle is not evidence that the owner removed a device or changed its key.
       }
-    }))
+    })
     const state = await this.trust.update(owner, (snapshot) => {
       checkCurrent()
       let changed = false
@@ -666,14 +676,18 @@ export class OmemoPlugin implements E2EEPlugin {
   // --- encrypt / claim / decrypt (the SCE seam). ---
 
   async openConversation(target: ConversationTarget): Promise<ConversationHandle> {
-    if (target.kind !== 'direct') throw new Error('OMEMO M2a supports 1:1 conversations only')
+    if (target.kind === 'muc') {
+      return { protocolId: this.descriptor.id, state: { room: target.room } }
+    }
     return { protocolId: this.descriptor.id, state: { peer: canonicalOwner(target.peer) } }
   }
 
   async closeConversation(_handle: ConversationHandle): Promise<void> {}
 
   private peerOf(handle: ConversationHandle): string {
-    return (handle.state as { peer: string }).peer
+    const peer = (handle.state as { peer?: string }).peer
+    if (!peer) throw this.malformed('A direct conversation is required')
+    return peer
   }
 
   private async loadRoutingAccount(): Promise<OmemoAccount | undefined> {
@@ -762,6 +776,105 @@ export class OmemoPlugin implements E2EEPlugin {
     const lists = new Map([[peer, current]])
     if (peer !== own) lists.set(own, await this.refresh(own))
     return { own, current, lists }
+  }
+
+  /** Discover every allowed room destination without advancing sessions or recording first use. */
+  async resolveOmemoRoomDevices(members: Extract<OmemoRoomRecipients, { status: 'ready' }>): Promise<OmemoRoomDevices> {
+    return this.discoverRoomDevices(members)
+  }
+
+  async prepareOmemoRoomText(members: Extract<OmemoRoomRecipients, { status: 'ready' }>, body: string) {
+    const lists = new Map<string, CurrentDevices>()
+    const coverage = await this.discoverRoomDevices(members, lists)
+    const blocked = (reason: string) => new E2EEPluginError('transient', 'omemo-room-' + reason, 'Cannot encrypt for the entire room')
+    if (coverage.status === 'blocked') throw blocked(coverage.reason)
+    if (!body || !coverage.isCurrent()) throw blocked('stale')
+    if (!this.options.experimentalMixedRoomText && new Set(coverage.devices.map(d => d.version)).size > 1) {
+      throw blocked('mixed')
+    }
+    const trust = this.trust
+    const acc = await this.ensureAccount()
+    const outbound: Wrapped[] = []
+    for (const version of VERSIONS) {
+      const expected = coverage.devices.filter(d => d.version === version)
+      if (!expected.length) continue
+      const recipients = []
+      for (const jid of new Set(expected.map(d => d.jid))) {
+        if (!coverage.isCurrent()) throw blocked('stale')
+        const deviceIds = await this.recipients(acc, jid, lists.get(jid)!, version)
+        if (deviceIds.length) recipients.push({ jid, deviceIds })
+      }
+      // A session can fail to open, or authorization can drop a key while wrapping.
+      // Compare both stages against the original per-owner device set.
+      const checkKeys = (keys: { jid: string; rid: number }[]) => {
+        const missing = new Set(expected.map(d => d.jid + '/' + d.deviceId))
+        if (!coverage.isCurrent()) throw blocked('stale')
+        if (keys.length !== missing.size ||
+            keys.some(k => !missing.delete(k.jid + '/' + k.rid))) throw blocked('coverage')
+      }
+      checkKeys(recipients.flatMap(({ jid, deviceIds }) => deviceIds.map(rid => ({ jid, rid }))))
+      const text = version === 'legacy' ? body : buildEnvelope([xml('body', { xmlns: 'jabber:client' }, body)], {
+        to: coverage.roomJid, from: coverage.account, timeIso: new Date().toISOString(),
+      }, this.rng).toString()
+      const message = await acc.encrypt(recipients, new TextEncoder().encode(text), {
+        protocol: version, authorize: this.authorizeSend(lists),
+      })
+      await this.filterWrappedKeys(message, lists)
+      checkKeys(message.keys)
+      outbound.push({ version, message })
+    }
+    return {
+      payload: this.outboundPayload(coverage.roomJid, outbound),
+      localDevice: { jid: coverage.account, deviceId: String(acc.publishableDeviceId()), fingerprint: hex(acc.identityFingerprint()) },
+      isCurrent: coverage.isCurrent,
+      onWritten: () => {
+        if (this.trust === trust) for (const { message } of outbound) this.recordHandoff(message, lists)
+      },
+    }
+  }
+
+  private async discoverRoomDevices(members: Extract<OmemoRoomRecipients, { status: 'ready' }>,
+    lists?: Map<string, CurrentDevices>): Promise<OmemoRoomDevices> {
+    const lifecycle = this.lifecycle
+    const epoch = this.publicationEpoch
+    const current = () => !!lifecycle && lifecycle === this.lifecycle && epoch === this.publicationEpoch &&
+      !this.routesPaused && !this.withdrawing && members.isCurrent()
+    if (!current()) return { status: 'blocked', reason: 'stale' }
+    const own = canonicalOwner(this.ctx.account.jid)
+    if (members.account !== own) return { status: 'blocked', reason: 'stale' }
+    try {
+      const acc = await this.loadRoutingAccount()
+      if (!current()) return { status: 'blocked', reason: 'stale' }
+      if (!acc) return { status: 'blocked', reason: 'no-identity' }
+      return await resolveCoverage(members, own, current, async jid => {
+        let list: CurrentDevices
+        try {
+          list = await this.retryDiscovery(() => {
+            if (!current()) throw new E2EEPluginError('transient', 'omemo-device-list-changed', 'Room membership changed')
+            return this.refresh(jid, ROOM_CONCURRENCY)
+          })
+        } catch (error) {
+          if (!(error instanceof E2EEPluginError) || error.code !== 'omemo-device-list-unavailable') throw error
+          return { devices: [], excluded: [], issues: [{ jid, code: 'list-unavailable' }] }
+        }
+        if (!current() || (jid === own && list.ownDevice !== acc.publishableDeviceId())) {
+          throw new E2EEPluginError('transient', 'omemo-device-list-changed', 'OMEMO: room or account changed')
+        }
+        lists?.set(jid, list)
+        const reachable = new Set<number>()
+        if (list.state.ids.filter(id => id !== list.ownDevice).length <= DEVICE_CAP) {
+          for (const version of VERSIONS) {
+            for await (const { id } of this.recipientCandidates(acc, jid, list, version)) {
+              if (!list.invalid.has(id)) reachable.add(id)
+            }
+          }
+        }
+        return { ...ownerCoverage(jid, list.state, list.ownDevice, reachable, DEVICE_CAP), checkCurrent: list.checkCurrent }
+      })
+    } catch (error) {
+      const stale = !current() || (error instanceof E2EEPluginError && error.code === 'omemo-device-list-changed')
+      return { status: 'blocked', reason: stale ? 'stale' : 'unavailable' }
+    }
   }
 
   async checkAttachmentEligibility(
@@ -979,7 +1092,7 @@ export class OmemoPlugin implements E2EEPlugin {
       } catch (err) {
         out.push({
           status: 'unverifiable',
-          senderDevice: { jid: this.peerOf(handle), deviceId: '0' },
+          senderDevice: { jid: it.context?.roomSender ?? this.peerOf(handle), deviceId: '0' },
           securityContext: {
             protocolId: this.descriptor.id,
             trust: 'untrusted',
@@ -1201,7 +1314,13 @@ export class OmemoPlugin implements E2EEPlugin {
     const acc = await this.ensureAccount()
     // For a self-outgoing carbon/MAM replay the ciphertext came from OUR other
     // device, so the session partner is our own JID, not the conversation peer.
-    const conversationPeer = this.peerOf(handle)
+    const room = (handle.state as { room?: string }).room
+    const author = context?.roomSender
+    if (room && (!author || context?.isSelfOutgoing || author.includes('/') || author === room || room.includes('/'))) {
+      throw this.malformed('Inconsistent room sender')
+    }
+    if (!room && author !== undefined) throw this.malformed('Room author on a direct message')
+    const conversationPeer = author ? canonicalOwner(author) : this.peerOf(handle)
     const senderJid = context?.isSelfOutgoing ? canonicalOwner(this.ctx.account.jid) : conversationPeer
 
     const element = dataToElement(payload.stanzaElement)
@@ -1284,7 +1403,7 @@ export class OmemoPlugin implements E2EEPlugin {
     if (live) await this.failures.opened(session)
     // The message can no longer be opened again, so handing it over must not wait for the server.
     if (!archive) void this.republishBundleIfDirty(acc)
-    if (replyDue && !context?.presenceHidden) void this.sendEmptyReply(acc, senderJid, msg.sid, keyFingerprint(senderIdentityKey), version)
+    if (replyDue && !room && !context?.presenceHidden) void this.sendEmptyReply(acc, senderJid, msg.sid, keyFingerprint(senderIdentityKey), version)
     const senderDevice = { jid: senderJid, deviceId: String(msg.sid) }
 
     // 0-length recovered content = key-transport / empty ratchet advance.
@@ -1297,12 +1416,13 @@ export class OmemoPlugin implements E2EEPlugin {
       } catch {
         throw this.malformed('invalid legacy OMEMO text')
       }
-      const plaintext = new TextEncoder().encode(serializePayloadEnvelope(legacyContent(text)))
+      const plaintext = new TextEncoder().encode(serializePayloadEnvelope(
+        room ? [xml('body', { xmlns: 'jabber:client' }, text)] : legacyContent(text)))
       const senderFingerprint = keyFingerprint(senderIdentityKey)
       return { status: 'ok', plaintext, senderDevice, securityContext: {
         ...securityContext, authenticatedDevice: { ...senderDevice, fingerprint: senderFingerprint },
         legacyReplayKey: await replayKeyOf(senderFingerprint),
-        ...await this.textOnlyParticipants(conversationPeer, { jid: senderJid, fingerprint: senderFingerprint }),
+        ...(!room && await this.textOnlyParticipants(conversationPeer, { jid: senderJid, fingerprint: senderFingerprint })),
       } }
     }
 
@@ -1318,7 +1438,11 @@ export class OmemoPlugin implements E2EEPlugin {
     // Present affixes must match who sent this and which conversation it belongs to,
     // so an authenticated message cannot be redirected into another conversation.
     const bare = (jid: string): string => jid.split('/')[0].toLowerCase()
-    const expectedTo = context?.isSelfOutgoing ? conversationPeer : this.ctx.account.jid
+    if (room && (env.to !== room || env.content.length !== 1 || !env.content[0].is('body', 'jabber:client') ||
+        env.content[0].children.some(child => typeof child !== 'string'))) {
+      throw this.malformed('Expected an SCE text addressed to this room')
+    }
+    const expectedTo = room ?? (context?.isSelfOutgoing ? conversationPeer : this.ctx.account.jid)
     if (env.from !== undefined && bare(env.from) !== bare(senderJid)) {
       throw this.malformed('SCE <from> does not match the sender')
     }
@@ -1335,7 +1459,7 @@ export class OmemoPlugin implements E2EEPlugin {
         ...securityContext,
         authenticatedDevice: { ...senderDevice, fingerprint: senderFingerprint },
         legacyReplayKey: await replayKeyOf(senderFingerprint),
-        ...await this.textOnlyParticipants(conversationPeer),
+        ...(!room && await this.textOnlyParticipants(conversationPeer)),
       },
       ...(authoredAt ? { authoredAt } : {}),
     }

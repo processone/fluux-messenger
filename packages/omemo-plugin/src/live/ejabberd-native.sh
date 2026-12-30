@@ -43,6 +43,15 @@ cd "$root"
 mkdir home tmp spool logs
 ln -s "$bottles" bundle
 sed "s/port: 45281/port: $port/" "$config" > ejabberd.yml
+if [[ ${OMEMO_LIVE_MUC:-} = 1 ]]; then
+  sed 's/muc_create: \[deny: all\]/muc_create: [allow: local]/' ejabberd.yml > muc.yml
+  cat >> muc.yml <<'EOF'
+  mod_muc:
+    access_create: muc_create
+    default_room_options: {public: false, anonymous: false, members_only: true, mam: true}
+EOF
+  mv muc.yml ejabberd.yml
+fi
 if [[ ${OMEMO_LIVE_CLAIMS:-} = 1 && ${5:-} != conversations ]]; then
   sed 's/mod_stream_mgmt: {}/mod_stream_mgmt: {resume_timeout: 1}/' ejabberd.yml > claims.yml
   mv claims.yml ejabberd.yml

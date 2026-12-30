@@ -1,3 +1,4 @@
+import { isRoomOmemo, rememberRoomSend, roomOutgoing } from '../e2ee/roomOmemo'
 import { saveOutboxBytes } from './pendingTexts'
 import { withBurstClaim } from './burstRecovery'
 import { badgeMessageKey } from '../../diagnostics/badgeIdentity'
@@ -49,7 +50,7 @@ import type { E2EEManager, EncryptedPayload } from '../e2ee'
 import { E2EEEncryptionRequiredError } from '../e2ee'
 import { WhisperCounterpartGoneError } from '../errors'
 import {
-  decryptStanzaInPlace,
+  decryptStanzaInPlace, deferRoomOmemo,
   dropUnauthenticatedLegacyExtensions,
   deriveConversationContext,
   isPresenceHiddenFrom,
@@ -665,8 +666,14 @@ export class Chat extends BaseModule {
     context: MessageEnvelopeContext,
   ): boolean {
     const manager = this.deps.getE2EEManager?.()
-    if (!manager) return false
-    if (!stanzaHasE2EEClaim(stanza, manager)) return false
+    if (!manager || !stanzaHasE2EEClaim(stanza, manager)) {
+      if (isRoomOmemo(stanza)) {
+        const room = getBareJid(stanza.attrs.from ?? '')
+        this.deps.flushRoomOccupants?.(room)
+        deferRoomOmemo(stanza, room, 'live', { roomStore: this.deps.stores?.room, historicalDelivery: !!context.delayEl }, manager)
+      }
+      return false
+    }
     const pending = this.decryptAndReprocess(manager, stanza, context)
     this.liveDecrypts.add(pending)
     const settle = () => { this.liveDecrypts.delete(pending) }
@@ -713,7 +720,9 @@ export class Chat extends BaseModule {
     const finish = this.correctionReceipts.begin(stanza)
     const recover = holdInboundRecovery(stanza)
     try {
+      if (isRoomOmemo(stanza)) this.deps.flushRoomOccupants?.(peer)
       await decryptStanzaInPlace(stanza, manager, peer, 'live', {
+        roomStore: this.deps.stores?.room,
         isSelfOutgoing, historicalDelivery: !!delayed, presenceHidden, entityKind: this.badgeEntityKind(stanza),
       })
       if (!scope.isCurrent() || jid !== this.deps.getCurrentJid() || manager !== this.deps.getE2EEManager?.()) return
@@ -1062,10 +1071,104 @@ export class Chat extends BaseModule {
    * ```
    */
   async sendMessage(to: string, body: string, options?: SendMessageOptions): Promise<string> {
+    if (options?.requireOmemoRoom || this.isOmemoRoom(to)) {
+      if (options?.attachment || options?.replyTo || options?.forwarded || options?.references?.length) {
+        throw new E2EEEncryptionRequiredError(this.roomTarget(to))
+      }
+      return this.sendRoomText(to, body, generateUUID(), options?.onSent)
+    }
     if (options?.attachment || options?.replyTo || options?.forwarded || options?.references?.length) {
       return this.sendChatMessage(to, body, options)
     }
     return this.queueDesktopText(to, check => this.sendChatMessage(to, body, options, undefined, check))
+  }
+
+  private notifySent(onSent: SendMessageOptions['onSent'], encrypted: boolean): void {
+    // The stanza has left: a failing observer must not make the send look retryable. A void
+    // callback may still be async, and the log sink may throw, so neither is awaited or trusted.
+    const reportObserverFailure = (err: unknown) => {
+      try {
+        logWarn(`onSent observer failed after the message was written: ${err instanceof Error ? err.message : String(err)}`)
+      } catch { /* diagnostics must not reject a written send */ }
+    }
+    try {
+      const pending: unknown = onSent?.({ encrypted })
+      Promise.resolve(pending).catch(reportObserverFailure)
+    } catch (err) {
+      reportObserverFailure(err)
+    }
+  }
+
+  private readonly roomWrites = new Map<string, Promise<string>>()
+
+  private roomTarget(to: string) {
+    return { kind: 'muc' as const, room: getBareJid(to), participants: [] }
+  }
+
+  private isOmemoRoom(to: string): boolean {
+    return this.deps.getE2EEManager?.()?.getPinnedStrategy?.(this.roomTarget(to)) === 'omemo:2'
+  }
+
+  private async sendRoomText(to: string, body: string, id: string, onSent?: SendMessageOptions['onSent'],
+    beforeWrite?: () => void): Promise<string> {
+    const target = this.roomTarget(to)
+    const blocked = () => new E2EEEncryptionRequiredError(target)
+    const manager = this.deps.getE2EEManager?.()
+    const plugin = manager?.getPlugin('omemo:2')
+    const resolve = this.deps.resolveOmemoRecipients
+    if (!body || !id || to !== target.room || !manager || !plugin?.prepareOmemoRoomText || !resolve ||
+        !this.isOmemoRoom(to) || manager.isForcedPlaintext(target)) throw blocked()
+    const session = this.captureQuery()
+    const current = () => session.isCurrent() && manager.getPlugin('omemo:2') === plugin &&
+      this.isOmemoRoom(to) && !manager.isForcedPlaintext(target)
+    const write = async (refresh: boolean): Promise<string> => {
+      if (!current()) throw blocked()
+      const members = await resolve(to)
+      if (!current()) throw blocked()
+      if (members.status === 'blocked') {
+        if (refresh && members.reason === 'stale') return write(false)
+        throw blocked()
+      }
+      if (members.roomJid !== to || members.account !== manager.getAccountJid()) throw blocked()
+      let prepared
+      try {
+        prepared = await plugin.prepareOmemoRoomText!(members, body)
+      } catch (error) {
+        const code = (error as { code?: string } | null)?.code
+        if (refresh && (!members.isCurrent() || code === 'omemo-room-stale' ||
+            code === 'omemo-device-list-changed')) return write(false)
+        throw error
+      }
+      if (!members.isCurrent() || !prepared.isCurrent()) {
+        if (refresh) return write(false)
+        throw blocked()
+      }
+      // Never restart a write once it has been handed to the transport.
+      const children = [createOriginIdElement(id)]
+      appendEncryptedPayload(children, prepared.payload)
+      const message = xml('message', { to, type: 'groupchat', id }, ...children)
+      let cancelEcho: (() => void) | undefined
+      try {
+        await this.deps.sendStanza(message, () => {
+          beforeWrite?.()
+          if (!current() || !members.isCurrent() || !prepared.isCurrent()) throw blocked()
+          cancelEcho = rememberRoomSend(manager, message, body, prepared.localDevice)
+        })
+      } catch (error) {
+        cancelEcho?.()
+        throw error
+      }
+      this.notifySent(prepared.onWritten, true)
+      this.notifySent(onSent, true)
+      return id
+    }
+    // Reserve the turn before discovery. Each attempt obtains a fresh membership snapshot.
+    const start = () => write(true)
+    const pending = (this.roomWrites.get(to) ?? Promise.resolve()).then(start, start)
+    this.roomWrites.set(to, pending)
+    try { return await pending } finally {
+      if (this.roomWrites.get(to) === pending) this.roomWrites.delete(to)
+    }
   }
 
   private async queueDesktopText<T>(to: string, write: (check?: () => void) => Promise<T>): Promise<T> {
@@ -1210,7 +1313,7 @@ export class Chat extends BaseModule {
     }
 
     // E2EE hook: for 1:1 recipients, attempt to encrypt and rewrite the
-    // outgoing children. MUC encryption is a later phase. Pass the
+    // outgoing children. Pinned rooms use sendRoomText above. Pass the
     // allowlist so XEP-0066 OOB + XEP-0446 file-metadata move inside the
     // encrypted `<payload/>` when E2EE is active (XEP-0420 §9-aligned
     // policy).
@@ -1284,19 +1387,7 @@ export class Chat extends BaseModule {
     } else {
       await this.deps.sendStanza(message)
     }
-    // The stanza has left: a failing observer must not make the send look retryable. A void
-    // callback may still be async, and the log sink may throw, so neither is awaited or trusted.
-    const reportObserverFailure = (err: unknown) => {
-      try {
-        logWarn(`onSent observer failed after the message was written: ${err instanceof Error ? err.message : String(err)}`)
-      } catch { /* diagnostics must not reject a written send */ }
-    }
-    try {
-      const pending: unknown = options?.onSent?.({ encrypted: !!outgoingSecurityContext })
-      Promise.resolve(pending).catch(reportObserverFailure)
-    } catch (err) {
-      reportObserverFailure(err)
-    }
+    this.notifySent(options?.onSent, !!outgoingSecurityContext)
     if (followup && !session?.isAccountCurrent()) return id
 
     if (type === 'chat') {
@@ -1409,6 +1500,11 @@ export class Chat extends BaseModule {
     beforeWrite?: () => void,
     requestReceipt = false,
   ): Promise<void> {
+    if (this.isOmemoRoom(to) || (wasEncrypted && this.conversationKind(to) === 'groupchat')) {
+      if (attachment || storedReferences?.length || storedForwarded) throw new E2EEEncryptionRequiredError(this.roomTarget(to))
+      await this.sendRoomText(to, body, messageId, undefined, beforeWrite)
+      return
+    }
     // Before the first await: the caller has just cleared the error, so this record now stands for it.
     const finishRetry = this.deps.beginMessageRetry?.(getBareJid(to), messageId)
     let sent = false
@@ -2990,7 +3086,7 @@ export class Chat extends BaseModule {
     const room = this.getRoomWithOccupants(roomJid)
     if (!room) return null
 
-    const isOutgoing = isSentCarbon || isOwnRoomMessage(nick, stanza.getChild('occupant-id', NS_OCCUPANT_ID)?.attrs.id, roomSelf(room))
+    const isOutgoing = roomOutgoing(stanza) ?? (isSentCarbon || isOwnRoomMessage(nick, stanza.getChild('occupant-id', NS_OCCUPANT_ID)?.attrs.id, roomSelf(room)))
     const roomAuthoredAt = readStashedAuthoredAt(stanza)
     const replay = this.joinHistoryOrders.get(stanza)
     const joinHistoryOrder: JoinHistoryOrder | undefined = replay && roomAuthoredAt && +roomAuthoredAt !== replay.delayTime
