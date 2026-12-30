@@ -1,4 +1,4 @@
-import {mkdir,cp,readdir,writeFile} from 'node:fs/promises'
+import {mkdir,cp,readdir,writeFile,readFile} from 'node:fs/promises'
 import {join,resolve} from 'node:path'
 import {execFileSync} from 'node:child_process'
 import {randomBytes} from 'node:crypto'
@@ -7,16 +7,26 @@ import {nativeUI} from './native-ui.mjs'
 import {setupRollbackFailure,readinessFailure} from './native-result.mjs'
 import {privateProcess,hostedCommand,requireHostedDesktop} from './hosted-command.mjs'
 
-export function driverReadinessFailure(result) {
+const driverSignals=[
+  ['config-invalid',/error: -\[ProofUITests\.ProofUITests testNativeCommands\] : failed - proof-driver-failure=config-invalid(?:\s|$)/],
+  ['exchange-failed',/error: -\[ProofUITests\.ProofUITests testNativeCommands\] : failed - proof-driver-failure=exchange-failed(?:\s|$)/],
+  ['runner-exited-before-start',/test runner exited before starting test execution/i],
+  ['runner-never-bootstrapped',/operation never finished bootstrapping/i],
+  ['runner-connection-timeout',/test runner hung before establishing connection/i],
+  ['automation-mode-timeout',/timed out while enabling automation mode/i],
+  ['ui-testing-initialization',/failed to initialize for UI testing/i],
+]
+
+export function driverReadinessFailure(result,log='') {
   const error=readinessFailure('driver-exit')
-  Object.assign(error,{proofProcess:true,exitCode:result.code,signal:result.signal,spawnFailed:result.spawnFailed===true,errorCode:result.errorCode})
+  Object.assign(error,{proofProcess:true,exitCode:result.code,signal:result.signal,spawnFailed:result.spawnFailed===true,errorCode:result.errorCode,driverDiagnostic:log===null?'log-unavailable':driverSignals.find(([,pattern])=>pattern.test(log))?.[0]??'unclassified'})
   return error
 }
 
-export async function waitForDriverReadiness(controlled,child) {
+export async function waitForDriverReadiness(controlled,child,log) {
   let timer
   try {
-    await Promise.race([controlled.connected(),child.exited.then(result=>{throw driverReadinessFailure(result)}),new Promise((_,reject)=>{timer=setTimeout(()=>reject(readinessFailure('driver-timeout')),120_000)})])
+    await Promise.race([controlled.connected(),child.exited.then(async result=>{let text='';if(log)try{text=await readFile(log,'utf8')}catch{text=null};throw driverReadinessFailure(result,text)}),new Promise((_,reject)=>{timer=setTimeout(()=>reject(readinessFailure('driver-timeout')),120_000)})])
   } finally {clearTimeout(timer)}
 }
 
@@ -54,7 +64,7 @@ export async function hostedRuntime({root,application,evidence,record,rendererPo
       await writeFile(configuration,JSON.stringify(settings),{flag:'wx',mode:0o600})
       child=await privateProcess('powershell.exe',['-NoProfile','-NonInteractive','-File',resolve('scripts/native-tests/desktop-updates/windows-ui.ps1'),'-Configuration',configuration],{log:join(root,'driver-private.log'),env:{...process.env,WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS:`--remote-debugging-address=127.0.0.1 --remote-debugging-port=${rendererPort}`}})
     }
-    await waitForDriverReadiness(controlled,child)
+    await waitForDriverReadiness(controlled,child,join(root,'driver-private.log'))
     return {
       captures,bridge:controlled,ui:nativeUI(controlled,{record,timeout:120_000}),
       async close(){try{await controlled.issue({op:'finish'});await child.wait()}finally{await controlled.close();await child.close()}},

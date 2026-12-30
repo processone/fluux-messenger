@@ -313,6 +313,7 @@ jobs:
           ffmpeg -version
           ffprobe -version
       - name: Unit and publication protocol checks
+        if: matrix.os != 'macos-15'
         run: npm run test:desktop-updates
       - name: Build one-key legacy, bridge, preview and final candidates without production credentials
         run: node scripts/build-disposable-update-candidates.mjs

@@ -70,6 +70,7 @@ export function nativeFailure(error,depth=0) {
   }
   const reason=Object.hasOwn(readinessReasons,error.readinessReason)&&readinessReasons[error.readinessReason]
   if(reason)Object.assign(value,reason,{reasonCode:error.readinessReason})
+  if(error.readinessReason==='driver-exit'&&['config-invalid','exchange-failed','runner-exited-before-start','runner-never-bootstrapped','runner-connection-timeout','automation-mode-timeout','ui-testing-initialization','unclassified','log-unavailable'].includes(error.driverDiagnostic))value.driverDiagnostic=error.driverDiagnostic
   if(error.restorationIncomplete===true)value.restorationIncomplete=true
   if(error instanceof AggregateError)value.errors=error.errors.map(item=>nativeFailure(item,depth+1))
   if(error.cause)value.cause=nativeFailure(error.cause,depth+1)

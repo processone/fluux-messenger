@@ -805,6 +805,9 @@ retries. Candidate-build success alone is never a journey pass.
 The macOS driver receives its disposable configuration through the private XCTest
 run description rather than opening a separate configuration file. The run
 description and driver output remain private and are not uploaded as proof.
+The Apple Silicon journey leaves updater unit and publication protocol checks to
+the ordinary CI gate. Its proof job does not save a Rust cache, so a cold or
+incompatible cache still requires compilation.
 The workflow publishes no release or feed and uses no production signing inputs.
 Obtain separate consent before dispatching it. Each selected job has a
 90-minute cancellation trigger, not an all-in elapsed-time bound. The always-run
@@ -968,7 +971,8 @@ are public; arbitrary native exception text remains in private logs. The
 controller uses one safe failure projection for its result, reason and journal.
 Fixed reason codes distinguish driver exit, driver timeout and account readiness
 even after successful cleanup removes the private log. Early driver exits retain
-available process status and signals. Native diagnostic journal entries retain only
+available process status and signals and an allowlisted startup diagnostic, or
+`unclassified` when the private log does not establish one. Native diagnostic journal entries retain only
 selected booleans and nonnegative whole numbers. Returned labels, values and native
 error text stay out of those entries.
 An account deadline requests one read-only state snapshot; Mac accessibility
@@ -984,8 +988,13 @@ Restoration continues after a failed checkpoint write, which can leave the prece
 marker on disk; the failed write makes cleanup fail. Before each instrumented cleanup command
 starts, the controller also atomically records its fixed, non-private label and UTC start time as `cleanupCommand` and
 `cleanupCommandStartedAt`; the journal retains the same markers. These are attempted-start
-markers, not proof that the command actually started or completed. They do not impose a
-deadline. The loop removes these fields and the index after all restoration attempts. Interrupted or failed
+markers, not proof that the command actually started or completed. The markers themselves
+do not impose a deadline. Mac trust removal and certificate deletion each have a 20-second
+command deadline; on timeout the controller attempts to terminate the owned process group
+with noninteractive privilege and records failure even if subsequent restoration continues.
+Certificate lookup has its own 20-second timeout. These bounds do not limit all restoration
+operations or guarantee that a privileged child has stopped. The loop removes these fields
+and the index after all restoration attempts. Interrupted or failed
 writes leave the previous checkpoint intact. An unresolved setup rollback
 remains failed even without a returned resource handle and preserves private
 staging; a pending or failed restoration never qualifies as complete proof.
