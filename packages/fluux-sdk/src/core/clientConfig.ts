@@ -141,4 +141,6 @@ export interface XMPPClientConfig {
   prepareAccountEncryption?: (account: string) => Promise<void>
   /** Enforce account policy on direct sends before the account manager is ready. */
   assertPlaintextWithoutE2EE?: (account: string, peer: string) => void
+  /** Synchronous host policy, including while plugins are unavailable. */
+  requiresRoomOmemo?: (account: string, room: string) => boolean
 }

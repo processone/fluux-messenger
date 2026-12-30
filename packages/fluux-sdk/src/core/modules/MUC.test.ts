@@ -1678,6 +1678,20 @@ describe('MUC Module', () => {
   })
 
   describe('queryRoomFeatures', () => {
+    it('offers OMEMO only for hidden, members-only, non-anonymous rooms', async () => {
+      const room = 'team@conference.example.org'
+      const features = ['muc_hidden', 'muc_membersonly', 'muc_nonanonymous']
+      const query = () => createMockElement('iq', { type: 'result', from: room }, [{
+        name: 'query', attrs: { xmlns: 'http://jabber.org/protocol/disco#info' },
+        children: features.map(value => ({ name: 'feature', attrs: { var: value } })),
+      }])
+      mockSendIQ.mockResolvedValueOnce(query())
+      expect((await muc.queryRoomFeatures(room))?.omemoEligible).toBe(true)
+      features.shift()
+      mockSendIQ.mockResolvedValueOnce(query())
+      expect((await muc.queryRoomFeatures(room))?.omemoEligible).toBeFalsy()
+    })
+
     it('returns supportsMAM: true when room advertises MAM feature', async () => {
       const response = createMockElement('iq', { type: 'result', from: 'room@conference.example.org' }, [
         {

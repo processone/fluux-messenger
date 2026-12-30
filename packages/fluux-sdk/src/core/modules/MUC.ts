@@ -11,7 +11,7 @@ import { stripNickWhitespace } from '../nick'
 import { generateUUID } from '../../utils/uuid'
 import { getStorageScopeJid } from '../../utils/storageScope'
 import { generateQuickChatSlug } from '../wordlist'
-import { hasStableOccupantIdentity, isNonAnonymousRoom, isPrivateRoom } from '../roomCapabilities'
+import { hasStableOccupantIdentity, isNonAnonymousRoom, isPrivateRoom, supportsOmemoRoom } from '../roomCapabilities'
 import { buildForeignExtensions, parseBookmarkItem } from '../bookmarkItem'
 import { notifyLevelUpdates, savedNotifyLevel, type NotifyLevel, type NotifyLevelFields } from '../notifyLevel'
 import { createOriginIdElement } from './messagingUtils'
@@ -626,7 +626,7 @@ export class MUC extends BaseModule {
       this.deps.emitSDK('room:self-occupant', { roomJid, occupant })
       const target = { kind: 'muc' as const, room: roomJid, participants: [] }
       const manager = this.deps.getE2EEManager?.()
-      if (manager?.getPinnedStrategy(target) === 'omemo:2' && !manager.isForcedPlaintext(target)) {
+      if (manager && (manager.getPinnedStrategy(target) === 'omemo:2' || this.deps.requiresRoomOmemo?.(roomJid)) && !manager.isForcedPlaintext(target)) {
         void this.resolveOmemoRecipients(roomJid)
       }
 
@@ -1105,6 +1105,7 @@ export class MUC extends BaseModule {
       supportsReactions,
       supportsHats,
       isNonAnonymous,
+      omemoEligible: roomFeatures?.omemoEligible,
       isPrivate,
       isIrcGateway,
       supportsModeration,
@@ -1596,7 +1597,8 @@ export class MUC extends BaseModule {
       logInfo(`Room features: ${roomJid} MAM=${supportsMAM} reactions=${supportsReactions} hats=${supportsHats} nonAnon=${isNonAnonymous} private=${isPrivate} moderation=${supportsModeration} irc=${isIrcGateway}`)
 
       const avatarHashes = response.attrs.from === roomJid ? readRoomAvatarHashes(query) : undefined
-      return { supportsMAM, supportsReactions, supportsHats, isNonAnonymous, isPrivate, isIrcGateway, supportsModeration, name, ...(avatarHashes && { avatarHashes }) }
+      return { supportsMAM, supportsReactions, supportsHats, isNonAnonymous, isPrivate,
+        ...(supportsOmemoRoom(features) && { omemoEligible: true }), isIrcGateway, supportsModeration, name, ...(avatarHashes && { avatarHashes }) }
     } catch (err) {
       // Room disco#info not available - that's fine, room may not exist yet
       // or may not support disco queries, or the query timed out
@@ -1626,6 +1628,9 @@ export class MUC extends BaseModule {
     if (features?.avatarHashes && this.joinedRoomDiscovery.get(roomJid) === refresh && request > refresh.applied &&
         current?.joined && !current.isJoining) {
       refresh.applied = request
+      if (!!current.omemoEligible !== !!features.omemoEligible) {
+        this.deps.emitSDK('room:updated', { roomJid, updates: { omemoEligible: !!features.omemoEligible } })
+      }
       this.deps.emit('roomAvatarDiscovered', roomJid, features.avatarHashes)
     }
     return features

@@ -274,6 +274,8 @@ export interface RoomEntity {
   /** True if the room is non-anonymous (`muc_nonanonymous`): every occupant can
    *  see every other occupant's real JID. Drives the real-JID-exposure warning. */
   isNonAnonymous?: boolean
+  /** Last discovery confirmed a hidden, non-anonymous, members-only room. */
+  omemoEligible?: boolean
   /** True if the room is deliberately private — members-only or hidden
    *  (`muc_membersonly`/`muc_hidden`). Used to suppress the exposure warning. */
   isPrivate?: boolean
@@ -420,6 +422,7 @@ export interface RoomFeatures {
   supportsHats: boolean
   /** Room is non-anonymous (`muc_nonanonymous`): real JIDs visible to all occupants */
   isNonAnonymous: boolean
+  omemoEligible?: boolean
   /** Room is deliberately private — members-only or hidden (`muc_membersonly`/`muc_hidden`) */
   isPrivate: boolean
   /** Room is an IRC gateway channel (Biboumi et al.), detected via a conference/irc

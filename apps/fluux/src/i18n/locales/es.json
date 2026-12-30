@@ -295,6 +295,10 @@
         "requestsHeading": "Solicitudes"
     },
     "rooms": {
+        "omemoInfo": "Solo texto. El servidor ve los miembros y las horas de envío.",
+        "omemoDisable": "¿Desactivar OMEMO en esta sala en este dispositivo? Los próximos mensajes se enviarán sin cifrar.",
+        "omemoMixed": "Envío en pausa porque los dispositivos requieren distintas versiones de OMEMO.",
+        "omemoIncomplete": "No se pudo confirmar que todos los miembros puedan recibir mensajes cifrados.",
         "moderationSpam": "Spam: ocultar de la conversación",
         "moderationSpamHint": "El motivo Spam oculta por completo los mensajes en Fluux. Con otro motivo o sin motivo, se conserva un aviso de mensaje eliminado.",
         "bulkModerationSender": "Eliminar varios mensajes de {{nick}}…",

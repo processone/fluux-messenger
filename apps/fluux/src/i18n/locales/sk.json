@@ -294,6 +294,10 @@
         "requestsHeading": "Žiadosti"
     },
     "rooms": {
+        "omemoInfo": "Iba text. Server vidí členov a časy odoslania.",
+        "omemoDisable": "Vypnúť OMEMO pre túto miestnosť na tomto zariadení? Ďalšie správy sa odošlú nešifrované.",
+        "omemoMixed": "Odosielanie je pozastavené, pretože zariadenia vyžadujú rôzne verzie OMEMO.",
+        "omemoIncomplete": "Nedá sa potvrdiť, že všetci členovia môžu prijímať šifrované správy.",
         "moderationSpam": "Spam: skryť z konverzácie",
         "moderationSpamHint": "Dôvod Spam správy vo Fluux úplne skryje. Pri inom dôvode alebo bez dôvodu zostane oznámenie o odstránenej správe.",
         "bulkModerationSender": "Odstrániť viacero správ od {{nick}}…",

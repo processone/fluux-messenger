@@ -293,6 +293,10 @@
         "requestsHeading": "Förfrågningar"
     },
     "rooms": {
+        "omemoInfo": "Endast text. Servern ser medlemmar och sändningstider.",
+        "omemoDisable": "Stäng av OMEMO för det här rummet på den här enheten? Nya meddelanden skickas okrypterade.",
+        "omemoMixed": "Sändningen pausades eftersom enheterna kräver olika OMEMO-versioner.",
+        "omemoIncomplete": "Det gick inte att bekräfta att alla medlemmar kan ta emot krypterade meddelanden.",
         "moderationSpam": "Skräppost: dölj i konversationen",
         "moderationSpamHint": "Orsaken Spam döljer meddelanden helt i Fluux. Med en annan orsak eller utan orsak finns en notis kvar om att meddelandet har tagits bort.",
         "bulkModerationSender": "Ta bort flera meddelanden från {{nick}}…",

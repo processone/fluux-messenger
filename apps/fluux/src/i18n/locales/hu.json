@@ -293,6 +293,10 @@
         "requestsHeading": "Kérések"
     },
     "rooms": {
+        "omemoInfo": "Csak szöveg. A kiszolgáló látja a tagokat és a küldés időpontját.",
+        "omemoDisable": "Kikapcsolja az OMEMO-t ehhez a szobához ezen az eszközön? Az új üzenetek titkosítás nélkül lesznek elküldve.",
+        "omemoMixed": "A küldés szünetel, mert az eszközök eltérő OMEMO-verziókat igényelnek.",
+        "omemoIncomplete": "Nem sikerült megerősíteni, hogy minden tag tud titkosított üzeneteket fogadni.",
         "moderationSpam": "Spam: elrejtés a beszélgetésből",
         "moderationSpamHint": "A Spam indok teljesen elrejti az üzeneteket a Fluuxban. Más indok esetén vagy indok nélkül megmarad az üzenet törléséről szóló értesítés.",
         "bulkModerationSender": "{{nick}} több üzenetének törlése…",

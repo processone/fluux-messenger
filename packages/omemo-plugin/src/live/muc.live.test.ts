@@ -163,14 +163,18 @@ it.skipIf(!service)('exposes all MUC affiliations, offline OMEMO devices and arc
 
     await member.stop()
     peers.delete(member)
-    const sdk = new XMPPClient()
+    const sdk = new XMPPClient({ requiresRoomOmemo: (account, jid) => account === 'carol@localhost' && jid === room })
     try {
       await sdk.connect({ jid: 'carol@localhost/sdk', password: 'pw-carol-1', server: service!, skipDiscovery: true })
+      await sdk.rooms.joinRoom(room, 'sdk')
+      await sdk.rooms.joinResult(room)
+      await expect(sdk.messages.sendMessage(room, 'before registration'))
+        .rejects.toMatchObject({ name: 'E2EEEncryptionRequiredError' })
+      await expect(sdk.rooms.sendWhisper(room, 'a', 'private message'))
+        .rejects.toMatchObject({ name: 'E2EEEncryptionRequiredError' })
       const plugin = new OmemoPlugin({ experimentalMixedRoomText: true })
       await sdk.e2ee!.register(plugin)
       await plugin.ensureIdentity()
-      await sdk.rooms.joinRoom(room, 'sdk')
-      await sdk.rooms.joinResult(room)
       const snapshot = await sdk.rooms.resolveOmemoDevices(room)
       expect(snapshot).toMatchObject({
         status: 'ready', account: 'carol@localhost',
@@ -190,7 +194,6 @@ it.skipIf(!service)('exposes all MUC affiliations, offline OMEMO devices and arc
       expect(refreshed).toMatchObject({ status: 'ready', devices: [
         { jid: 'alice@localhost', deviceId: modernId }, { jid: 'bob@localhost', deviceId: legacyId },
       ] })
-      sdk.e2ee!.setPinnedStrategy({ kind: 'muc', room, participants: [] }, 'omemo:2')
       const secret = 'privé 🔐 ' + crypto.randomUUID()
       const copies: Element[] = []
       const rows: RoomMessage[] = []
@@ -201,7 +204,7 @@ it.skipIf(!service)('exposes all MUC affiliations, offline OMEMO devices and arc
       owner.on('stanza', receive)
       moderator.on('stanza', receive)
       try {
-        const id = await sdk.messages.sendMessage(room, secret, { requireOmemoRoom: true })
+        const id = await sdk.messages.sendMessage(room, secret)
         await expect.poll(() => copies.length, { timeout: 5000 }).toBe(2)
         for (const copy of copies) {
           expect(copy.attrs.id).toBe(id)

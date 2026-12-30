@@ -1,3 +1,5 @@
+import { RoomOmemoControl } from './RoomOmemoControl'
+import { requiresRoomOmemo, useRoomOmemoPolicy } from '@/e2ee/roomOmemoPolicy'
 import { iosHaptic } from '@/platform/ios/haptics'
 import { isSpamModerated } from '@/utils/spamModeration'
 import { SpamModerationOption } from './SpamModerationOption'
@@ -166,6 +168,8 @@ const readActiveRoomMessages = () => roomStore.getState().activeMessages()
 const setRoomTargetMessageId = (target: string | MessageRowRef) => roomStore.getState().setTargetMessageId(target)
 const triggerRoomAnimation = (id: string, animation: string, senderName: string) => roomStore.getState().triggerAnimation(id, animation, senderName)
 
+const ProtectedRoom = React.createContext(false)
+
 export function RoomView({ onBack, mainContentRef, composerRef, showOccupants = false, onShowOccupantsChange, onStartChat, onShowProfile, findOnPageRef, onSearchInConversation, onShowSavedInConversation, covered = false, renderMobileOccupants, onCloseMobileOccupants, onRegisterDraftResume }: RoomViewProps) {
   const { t } = useTranslation()
   // Active-room state + messaging/scroll actions. Poll / moderation /
@@ -241,6 +245,9 @@ export function RoomView({ onBack, mainContentRef, composerRef, showOccupants = 
 
   // Poll state — persisted to localStorage via roomStore
   const activeRoomJid = activeRoom?.jid ?? ''
+  const account = getStorageScopeJid()
+  const protection = useRoomOmemoPolicy(account, activeRoomJid)
+  const protectedRoom = protection !== 'off'
   const votedPollIds = useRoomStore((s) => s.getVotedPollIds(activeRoomJid))
   const dismissedPollIds = useRoomStore((s) => s.getDismissedPollIds(activeRoomJid))
   const handleDismissPoll = useCallback((messageId: string) => {
@@ -250,6 +257,7 @@ export function RoomView({ onBack, mainContentRef, composerRef, showOccupants = 
 
   const thread = useConversationThread<RoomMessage>({
     kind: 'room',
+    disableAttachments: protectedRoom,
     id: activeRoom?.jid,
     // The list, find, selection and last row skip ignored and spam rows; the last editable message does not
     displayMessages,
@@ -478,6 +486,7 @@ export function RoomView({ onBack, mainContentRef, composerRef, showOccupants = 
           </>
         }
         list={
+          <ProtectedRoom.Provider value={protectedRoom}>
               <RoomMessageList
                 {...thread.listProps}
                 peerReadMarkers={peerReadMarkers}
@@ -524,6 +533,7 @@ export function RoomView({ onBack, mainContentRef, composerRef, showOccupants = 
               onCatchUpHistory={continueRoomCatchUp}
               isCatchingUp={activeHistoryState?.isLoading}
               />
+          </ProtectedRoom.Provider>
         }
         composer={
           <>
@@ -532,6 +542,9 @@ export function RoomView({ onBack, mainContentRef, composerRef, showOccupants = 
               <RoomVoiceControls room={activeRoom} isConnected={thread.isConnected} allowWhisper={!!whisperTarget}>
                 <RoomMessageInput
                   {...thread.composerProps}
+                  protectionAccount={activeRoom.omemoEligible || protectedRoom ? account : null}
+                  protection={protection}
+                  onShowProfile={onShowProfile}
                   key={activeRoom.jid}
                   onRegisterDraftResume={onRegisterDraftResume}
                   ref={composerHandleRef}
@@ -592,7 +605,7 @@ export function RoomView({ onBack, mainContentRef, composerRef, showOccupants = 
                 ownAvatar={ownAvatar}
                 onClose={handleCloseMembersPanel}
                 onStartChat={onStartChat}
-                onWhisper={enterWhisperMode}
+                onWhisper={protectedRoom ? undefined : enterWhisperMode}
                 onShowProfile={onShowProfile}
               />
             </RegionErrorBoundary>
@@ -641,7 +654,7 @@ export function RoomView({ onBack, mainContentRef, composerRef, showOccupants = 
                 label={t('rooms.sendPrivateMessage')}
               />
             )}
-            {nickMenuTarget !== activeRoom.nickname && (
+            {!protectedRoom && nickMenuTarget !== activeRoom.nickname && (
               <MenuButton
                 onClick={() => { enterWhisperMode(nickMenuTarget!); nickMenu.close() }}
                 icon={<Ear className="size-4" />}
@@ -755,7 +768,7 @@ export function RoomView({ onBack, mainContentRef, composerRef, showOccupants = 
           onClose={onCloseMobileOccupants ?? handleCloseOccupants}
           onStartChat={onStartChat}
           onShowProfile={onShowProfile}
-          onWhisper={(nick) => {
+          onWhisper={protectedRoom ? undefined : (nick) => {
             // iOS focus must stay in the click gesture, after the room is no longer inert.
             flushSync(() => {
               enterWhisperMode(nick)
@@ -1367,6 +1380,7 @@ const RoomMessageBubbleWrapper = memo(function RoomMessageBubbleWrapper({
   highlightTerms,
   isCurrentMatch,
 }: RoomMessageBubbleWrapperProps) {
+  const protectedRoom = React.useContext(ProtectedRoom)
   const { t } = useTranslation()
   const addToast = useToastStore((s) => s.addToast)
 
@@ -1602,7 +1616,11 @@ const RoomMessageBubbleWrapper = memo(function RoomMessageBubbleWrapper({
 
   return (
     <>
+      {protectedRoom && !message.isOutgoing && !message.isPrivate && !message.isRetracted &&
+        !message.securityContext && !message.encryptedPayload && !message.unsupportedEncryption && !message.contentAvailability &&
+        <p className="mx-4 text-xs text-amber-600 dark:text-amber-400">{t('contacts.encryption.glanceNotEncrypted')}</p>}
       <MessageBubble
+        disableMutations={protectedRoom}
         message={message}
         showAvatar={showAvatar}
         isGroupEnd={isGroupEnd}
@@ -1612,7 +1630,7 @@ const RoomMessageBubbleWrapper = memo(function RoomMessageBubbleWrapper({
         showToolbarForSelection={showToolbarForSelection}
         hideToolbar={hideToolbar}
         isLastOutgoing={isLastOutgoing}
-        replyDisabled={replyDisabled}
+        replyDisabled={protectedRoom || replyDisabled}
         isDarkMode={isDarkMode}
         isHovered={isHovered}
         onMouseEnter={() => onMouseEnter?.(rowId)}
@@ -1631,7 +1649,7 @@ const RoomMessageBubbleWrapper = memo(function RoomMessageBubbleWrapper({
         nickExtras={nickExtras}
         readMarkerBadge={readMarkerBadge}
         myReactions={myReactions}
-        onReaction={supportsReactions ? handleReaction : undefined}
+        onReaction={!protectedRoom && supportsReactions ? handleReaction : undefined}
         getReactorName={getReactorName}
         getReactorDetails={(reactorId) => reactorDetails[reactorId]}
         canModerate={canModerateMsg}
@@ -1660,8 +1678,8 @@ const RoomMessageBubbleWrapper = memo(function RoomMessageBubbleWrapper({
         onNickTouchStart={!message.isOutgoing ? handleNickTouchStart : undefined}
         onNickTouchEnd={!message.isOutgoing ? onNickTouchEnd : undefined}
         onReactionPickerChange={(isOpen) => onReactionPickerChange?.(rowId, isOpen)}
-        onPollVote={handlePollVote}
-        onClosePoll={canClosePoll(message, isPollClosed) ? () => closePoll(roomJid, archiveReference(message)) : undefined}
+        onPollVote={protectedRoom ? undefined : handlePollVote}
+        onClosePoll={!protectedRoom && canClosePoll(message, isPollClosed) ? () => closePoll(roomJid, archiveReference(message)) : undefined}
 
         formatTime={formatTime}
         timeFormat={timeFormat}
@@ -1772,10 +1790,13 @@ const RoomMessageBubbleWrapper = memo(function RoomMessageBubbleWrapper({
 })
 
 interface RoomMessageInputProps {
+  protectionAccount?: string | null
+  protection?: ReturnType<typeof useRoomOmemoPolicy>
+  onShowProfile?: (jid: string) => void
   onRegisterDraftResume?: RegisterDraftResume
   roomJid: string
   textareaRef?: React.RefObject<ComposerInputElement | null>
-  sendMessage: (roomJid: string, body: string, options?: { replyTo?: { message: QuotedMessage }; references?: MentionReference[]; attachment?: FileAttachment }) => Promise<string>
+  sendMessage: (roomJid: string, body: string, options?: { requireOmemoRoom?: boolean; replyTo?: { message: QuotedMessage }; references?: MentionReference[]; attachment?: FileAttachment }) => Promise<string>
   sendCorrection: (roomJid: string, messageId: string, newBody: string, attachment?: FileAttachment) => Promise<void>
   retractMessage: (roomJid: string, messageId: string) => Promise<void>
   sendChatState: (roomJid: string, state: ChatStateNotification, onWritten?: () => void) => Promise<void>
@@ -1815,6 +1836,9 @@ export const RoomMessageInput = memo(function RoomMessageInput(props: RoomMessag
 })
 
 const RoomMessageInputContent = memo(function RoomMessageInputContent({
+  protectionAccount,
+  protection = 'off',
+  onShowProfile,
   onRegisterDraftResume,
   roomJid,
   textareaRef,
@@ -1848,6 +1872,10 @@ const RoomMessageInputContent = memo(function RoomMessageInputContent({
   ref,
 }: RoomMessageInputProps & { ref?: React.Ref<MessageComposerHandle> }) {
   detectRenderLoop('RoomMessageInput')
+  const protectedRoom = protection !== 'off'
+  const [roomReady, setRoomReady] = useState(false)
+  const [revision, recheck] = useState(0)
+  const protectionBlocked = protectedRoom && (!roomReady || !!editingMessage || !!replyingTo || !!pendingAttachment || !!whisperTarget)
   const { t, i18n } = useTranslation()
   // Narrow, reference-stable subscriptions: the composer re-renders on entity
   // changes (name/nickname) and occupant COUNT changes (join/leave), but NOT on
@@ -2021,7 +2049,7 @@ const RoomMessageInputContent = memo(function RoomMessageInputContent({
     sendEasterEgg,
   })
   const { resolveInput, classifyInput } = useSlashCommands(commandContext)
-  const commandMenu = useCommandMenu(text, cursorPosition, 'room', commandSelf)
+  const commandMenu = useCommandMenu(protectedRoom ? '' : text, cursorPosition, 'room', commandSelf)
 
   // Collect mention-candidate nicks (occupants + history authors + affiliated
   // members). Read NON-reactively from the store on each render: subscribing to
@@ -2090,6 +2118,7 @@ const RoomMessageInputContent = memo(function RoomMessageInputContent({
 
   // Handle correction
   const handleCorrection = async (messageId: string, newBody: string, attachment?: import('@fluux/sdk').FileAttachment): Promise<boolean> => {
+    if (protectedRoom) return false
     try {
       await sendCorrection(roomJid, editingMessage ? senderReference(editingMessage) : messageId, newBody, attachment)
       return true
@@ -2104,6 +2133,7 @@ const RoomMessageInputContent = memo(function RoomMessageInputContent({
 
   // Handle retraction (when edit removes all content)
   const handleRetract = async (messageId: string): Promise<void> => {
+    if (protectedRoom) return
     try {
       await retractMessage(roomJid, editingMessage ? archiveReference(editingMessage) : messageId)
     } catch (e) {
@@ -2118,6 +2148,24 @@ const RoomMessageInputContent = memo(function RoomMessageInputContent({
   // Handle send
   const handleSend = async (sendText: string): Promise<boolean> => {
     const sendingAccount = getStorageScopeJid()
+    if (protectedRoom) {
+      if (protectionBlocked || !sendingAccount || sendingAccount !== protectionAccount) return false
+      let id: string
+      try {
+        // Never send mention metadata, upload a file or fetch a link preview for protected text.
+        id = await sendMessage(roomJid, sendText, { requireOmemoRoom: true })
+      } catch {
+        addToast('error', t('chat.encryption.omemoNotReady'))
+        return false
+      } finally {
+        setRoomReady(false)
+        recheck(n => n + 1)
+      }
+      onMessageIdSent?.(id)
+      clearFirstNewMessageId(roomJid)
+      return true
+    }
+    if (sendingAccount && requiresRoomOmemo(sendingAccount, roomJid)) return false
     const sendingGeneration = whisperSendGeneration.current
     // Private sends preserve the room/nick route and skip public link previews.
     if (whisperTarget) {
@@ -2226,7 +2274,7 @@ const RoomMessageInputContent = memo(function RoomMessageInputContent({
 
     // Whisper sends return early above, so a private URL never reaches link-preview generation (no room broadcast).
     // Process link preview in background (don't block on it)
-    if (processLinkPreview && sendText) {
+    if (processLinkPreview && sendText && (!sendingAccount || !requiresRoomOmemo(sendingAccount, roomJid))) {
       processLinkPreview(messageId, sendText, roomJid, 'groupchat').catch(console.error)
     }
 
@@ -2237,6 +2285,7 @@ const RoomMessageInputContent = memo(function RoomMessageInputContent({
   }
 
   const handleTypingState = async (state: 'composing' | 'paused') => {
+    if (protectedRoom) return false
     const rooms = roomStore.getState()
     const eligible = state === 'paused' || roomSelectors.runtimeOccupantCountFor(roomJid)(rooms) < MAX_ROOM_SIZE_FOR_TYPING
     const route = decideChatStateRoute(whisperTarget ?? null, eligible)
@@ -2423,7 +2472,10 @@ const RoomMessageInputContent = memo(function RoomMessageInputContent({
         }
       }}
     >
-      {showPollCreator && (
+      {protectionAccount && <RoomOmemoControl key={protectionAccount} account={protectionAccount}
+        room={roomJid} policy={protection} connected={isConnected} revision={revision}
+        onReady={setRoomReady} onShowProfile={onShowProfile} />}
+      {!protectedRoom && showPollCreator && (
         <PollCreator
           onClose={() => setShowPollCreator(false)}
           onCreatePoll={async (title, options, settings, description, deadline, customEmojis) => {
@@ -2485,32 +2537,33 @@ const RoomMessageInputContent = memo(function RoomMessageInputContent({
           return consumeDraft(() => !whisperTarget || whisperDraftGeneration.current === privateGeneration)
         }}
         onSend={(sendText) => trackSend(handleSend(sendText))}
-        onCreatePoll={() => setShowPollCreator(true)}
+        onCreatePoll={protectedRoom ? undefined : () => setShowPollCreator(true)}
         typingConversationId={whisperTarget?.nick}
         onSendTypingState={handleTypingState}
-        typingNotificationsEnabled={shouldSendTypingNotifications}
+        typingNotificationsEnabled={!protectedRoom && shouldSendTypingNotifications}
         renderInput={renderMentionInput}
         aboveInput={aboveInputNode}
         hasExternalOverlay={aboveInputNode !== null}
         resolveInput={resolveInput}
         classifyInput={classifyInput}
-        commandsEnabled={!whisperTarget}
+        commandsEnabled={!protectedRoom && !whisperTarget}
         privateDraft={whisperTarget !== null}
         value={text}
         onValueChange={handleValueChange}
         onSelectionChange={setCursorPosition}
-        onFileSelect={onFileSelect}
+        onFileSelect={protectedRoom ? undefined : onFileSelect}
+        attachmentDisabledReason={protectedRoom ? t('rooms.omemoInfo') : undefined}
         uploadState={uploadState}
-        isUploadSupported={isUploadSupported}
+        isUploadSupported={!protectedRoom && isUploadSupported}
         pendingAttachment={pendingAttachment}
         onRemovePendingAttachment={onRemovePendingAttachment}
-        onChoosePhoto={onChoosePhoto}
+        onChoosePhoto={protectedRoom ? undefined : onChoosePhoto}
         disabled={!isConnected}
-        sendDisabled={whisperCounterpartGone}
+        sendDisabled={whisperCounterpartGone || protectionBlocked}
         sendBadge={whisperTarget
           ? <Ear className={`absolute bottom-2 end-2 size-2.5 ${whisperCounterpartGone ? 'text-fluux-muted' : 'text-fluux-private'}`} />
           : undefined}
-        onEditLastMessage={onEditLastMessage}
+        onEditLastMessage={protectedRoom ? undefined : onEditLastMessage}
       />
     </div>
   )

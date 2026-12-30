@@ -293,6 +293,10 @@
         "requestsHeading": "Pyynnöt"
     },
     "rooms": {
+        "omemoInfo": "Vain tekstiä. Palvelin näkee jäsenet ja lähetysajat.",
+        "omemoDisable": "Poistetaanko OMEMO käytöstä tässä huoneessa tällä laitteella? Uudet viestit lähetetään salaamattomina.",
+        "omemoMixed": "Lähetys keskeytettiin, koska laitteet vaativat eri OMEMO-versioita.",
+        "omemoIncomplete": "Kaikkien jäsenten kykyä vastaanottaa salattuja viestejä ei voitu vahvistaa.",
         "moderationSpam": "Roskaposti: piilota keskustelusta",
         "moderationSpamHint": "Syy Spam piilottaa viestit kokonaan Fluuxissa. Muu syy tai syyn puuttuminen jättää näkyviin ilmoituksen viestin poistamisesta.",
         "bulkModerationSender": "Poista useita käyttäjän {{nick}} viestejä…",

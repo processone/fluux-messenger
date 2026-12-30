@@ -251,7 +251,7 @@ interface MessageComposerProps {
    * Open the verify/trust UI for the current peer. Wired by the 1:1 wrapper
    * (the same handler the header's EncryptionIcon uses). When set, the leading
    * lock and the key-change escalation are interactive; when absent they are
-   * non-interactive reminders. Rooms never set this (group E2EE is disabled).
+   * non-interactive reminders.
    */
   onEncryptionClick?: () => void
   /** Resolve slash-command input. Returns the text to send, or 'consumed' when a command ran. */

@@ -294,6 +294,10 @@
         "requestsHeading": "Pieprasījumi"
     },
     "rooms": {
+        "omemoInfo": "Tikai teksts. Serveris redz dalībniekus un nosūtīšanas laiku.",
+        "omemoDisable": "Izslēgt OMEMO šai istabai šajā ierīcē? Turpmāk ziņas tiks sūtītas nešifrētas.",
+        "omemoMixed": "Sūtīšana apturēta, jo ierīcēm vajadzīgas dažādas OMEMO versijas.",
+        "omemoIncomplete": "Nevarēja apstiprināt, ka visi dalībnieki var saņemt šifrētas ziņas.",
         "moderationSpam": "Surogātpasts: paslēpt sarunā",
         "moderationSpamHint": "Iemesls Spam pilnībā paslēpj ziņas Fluux. Ja norādīts cits iemesls vai tas nav norādīts, paliek paziņojums par izdzēsto ziņu.",
         "bulkModerationSender": "Dzēst vairākas {{nick}} ziņas…",

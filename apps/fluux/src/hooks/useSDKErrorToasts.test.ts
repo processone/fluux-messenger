@@ -46,9 +46,16 @@ describe('useSDKErrorToasts', () => {
   it('should subscribe to the unattended failures on mount', () => {
     renderHook(() => useSDKErrorToasts())
 
-    expect(mockSubscribe).toHaveBeenCalledTimes(2)
+    expect(mockSubscribe).toHaveBeenCalledTimes(3)
     expect(mockSubscribe).toHaveBeenCalledWith('room:invite-error', expect.any(Function))
     expect(mockSubscribe).toHaveBeenCalledWith('room:autojoin-error', expect.any(Function))
+  })
+
+  it('reports unconfirmed encrypted room delivery without showing message content', () => {
+    renderHook(() => useSDKErrorToasts())
+    const callback = mockSubscribe.mock.calls.find(([name]) => name === 'room:omemo-retry-required')![1]
+    callback({ roomJid: 'team@conference.example.com', id: 'm1' })
+    expect(mockAddToast).toHaveBeenCalledWith('error', 'team@conference.example.com · chat.deliveryUnconfirmed')
   })
 
   it('should show error toast when room:invite-error fires', () => {
@@ -111,7 +118,7 @@ describe('useSDKErrorToasts', () => {
     expect(mockUnsubscribe).not.toHaveBeenCalled()
 
     unmount()
-    expect(mockUnsubscribe).toHaveBeenCalledTimes(2)
+    expect(mockUnsubscribe).toHaveBeenCalledTimes(3)
   })
 
   it('should not call addToast before an event fires', () => {

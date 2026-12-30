@@ -38,6 +38,8 @@ import { StorageOutdatedBanner } from './components/StorageOutdatedBanner'
 import { WindowControls } from './components/WindowControls'
 import { ROUTER_USE_TRANSITIONS } from './config/routerTransitions'
 import { DemoTutorialProvider } from './demo/tutorial/DemoTutorialProvider'
+import { ROOM_OMEMO_PREFIX } from './e2ee/roomOmemoPolicy'
+import { ROOM_JID } from './demo/constants'
 import { buildDemoData, buildDemoAnimation } from './demo/demoData'
 import { buildShowcaseData, seedShowcaseSaved, SHOWCASE_SELF_NAME } from './demo/showcase'
 import { DESIGN_ROOM, EMMA } from './demo/showcase/constants'
@@ -86,6 +88,7 @@ if (Number.isFinite(windowParam) && windowParam > 0) {
 // real app or from a previous demo reload.
 const DEMO_STORAGE_PREFIXES = ['fluux:', 'fluux-', 'xmpp-']
 for (const key of Object.keys(localStorage)) {
+  if (key.startsWith(ROOM_OMEMO_PREFIX)) continue
   if (DEMO_STORAGE_PREFIXES.some(prefix => key.startsWith(prefix))) {
     localStorage.removeItem(key)
   }
@@ -136,6 +139,11 @@ const demoAnimation = showcaseScene ? [] : buildDemoAnimation()
 if (params.get('perf') === '1' && params.has('cachedChats')) setDemoStorageScope(demoData.self.jid)
 const demoClient = new DemoClient()
 demoClient.populateDemo(demoData)
+// Exercise the unavailable-plugin state without simulating encryption in the web demo.
+if (params.get('roomOmemo') === '1') {
+  setDemoStorageScope(demoData.self.jid)
+  roomStore.getState().updateRoom(ROOM_JID, { isPrivate: true, isNonAnonymous: true, omemoEligible: true })
+}
 if (showcaseScene) {
   connectionStore.getState().setOwnNickname(SHOWCASE_SELF_NAME)
   seedShowcaseSaved(demoData)

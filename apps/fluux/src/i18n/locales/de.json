@@ -296,6 +296,10 @@
         "requestsHeading": "Anfragen"
     },
     "rooms": {
+        "omemoInfo": "Nur Text. Der Server sieht Mitglieder und Sendezeiten.",
+        "omemoDisable": "OMEMO für diesen Raum auf diesem Gerät ausschalten? Künftige Nachrichten werden im Klartext gesendet.",
+        "omemoMixed": "Senden pausiert, weil die Geräte unterschiedliche OMEMO-Versionen benötigen.",
+        "omemoIncomplete": "Der verschlüsselte Empfang konnte nicht für alle Mitglieder bestätigt werden.",
         "moderationSpam": "Spam: im Gespräch ausblenden",
         "moderationSpamHint": "Der Grund Spam blendet Nachrichten in Fluux vollständig aus. Bei einem anderen oder keinem Grund bleibt ein Hinweis auf die entfernte Nachricht sichtbar.",
         "bulkModerationSender": "Mehrere Nachrichten von {{nick}} entfernen…",

@@ -295,6 +295,10 @@
         "requestsHeading": "Solicitări"
     },
     "rooms": {
+        "omemoInfo": "Doar text. Serverul vede membrii și orele de trimitere.",
+        "omemoDisable": "Dezactivezi OMEMO pentru această cameră pe acest dispozitiv? Următoarele mesaje vor fi trimise necriptat.",
+        "omemoMixed": "Trimiterea este suspendată deoarece dispozitivele necesită versiuni diferite de OMEMO.",
+        "omemoIncomplete": "Nu s-a putut confirma că toți membrii pot primi mesaje criptate.",
         "moderationSpam": "Spam: ascunde din conversație",
         "moderationSpamHint": "Motivul Spam ascunde complet mesajele în Fluux. Cu alt motiv sau fără motiv, rămâne o notificare că mesajul a fost șters.",
         "bulkModerationSender": "Șterge mai multe mesaje de la {{nick}}…",

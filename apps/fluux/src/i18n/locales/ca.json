@@ -295,6 +295,10 @@
         "requestsHeading": "Sol·licituds"
     },
     "rooms": {
+        "omemoInfo": "Només text. El servidor veu els membres i les hores d’enviament.",
+        "omemoDisable": "Voleu desactivar l’OMEMO en aquesta sala en aquest dispositiu? Els missatges següents s’enviaran sense xifrar.",
+        "omemoMixed": "Enviament en pausa perquè els dispositius requereixen versions diferents de l’OMEMO.",
+        "omemoIncomplete": "No s’ha pogut confirmar que tots els membres puguin rebre missatges xifrats.",
         "moderationSpam": "Correu brossa: amaga de la conversa",
         "moderationSpamHint": "El motiu Spam amaga completament els missatges a Fluux. Amb un altre motiu o sense motiu, es conserva un avís de missatge suprimit.",
         "bulkModerationSender": "Suprimeix diversos missatges de {{nick}}…",

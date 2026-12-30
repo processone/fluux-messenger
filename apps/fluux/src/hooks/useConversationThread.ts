@@ -20,6 +20,7 @@ type ThreadMessage = Message | RoomMessage
 export interface ConversationThreadSource<M extends ThreadMessage> {
   /** Which store side the conversation lives on: a 1:1 or group chat, or a room. */
   kind: 'chat' | 'room'
+  disableAttachments?: boolean
   /** The conversation id (the room's address for a room); undefined while none is open. */
   id: string | undefined
   /** Keyboard selection and find on page must follow displayed rows, not hidden messages. */
@@ -67,7 +68,8 @@ export function useConversationThread<M extends ThreadMessage>(source: Conversat
   } = source
 
   const isConnected = useConnectionStore((s) => s.status) === 'online'
-  const { uploadFile, cancelUpload, isUploading, progress, file: uploadingFile, isSupported, error: uploadError, clearError: clearUploadError, maxFileSize } = useFileUpload(id ?? null)
+  const { uploadFile, cancelUpload, isUploading, progress, file: uploadingFile, isSupported: uploadsAvailable, error: uploadError, clearError: clearUploadError, maxFileSize } = useFileUpload(id ?? null)
+  const isSupported = uploadsAvailable && !source.disableAttachments
   const { processMessageForLinkPreview } = useLinkPreview()
   const { resolvedMode } = useMode()
 

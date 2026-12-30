@@ -293,6 +293,10 @@
         "requestsHeading": "Prašymai"
     },
     "rooms": {
+        "omemoInfo": "Tik tekstas. Serveris mato narius ir siuntimo laiką.",
+        "omemoDisable": "Išjungti OMEMO šiam kambariui šiame įrenginyje? Naujos žinutės bus siunčiamos nešifruotos.",
+        "omemoMixed": "Siuntimas pristabdytas, nes įrenginiams reikia skirtingų OMEMO versijų.",
+        "omemoIncomplete": "Nepavyko patvirtinti, kad visi nariai gali gauti šifruotas žinutes.",
         "moderationSpam": "Šlamštas: slėpti pokalbyje",
         "moderationSpamHint": "Priežastis Spam visiškai paslepia žinutes „Fluux“. Nurodžius kitą priežastį arba jos nenurodžius, lieka pranešimas apie pašalintą žinutę.",
         "bulkModerationSender": "Pašalinti kelias {{nick}} žinutes…",

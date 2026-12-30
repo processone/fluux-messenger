@@ -295,6 +295,10 @@
         "requestsHeading": "Prośby"
     },
     "rooms": {
+        "omemoInfo": "Tylko tekst. Serwer widzi członków i czas wysyłania.",
+        "omemoDisable": "Wyłączyć OMEMO dla tego pokoju na tym urządzeniu? Kolejne wiadomości będą wysyłane bez szyfrowania.",
+        "omemoMixed": "Wysyłanie wstrzymano, bo urządzenia wymagają różnych wersji OMEMO.",
+        "omemoIncomplete": "Nie udało się potwierdzić, że wszyscy członkowie mogą odbierać zaszyfrowane wiadomości.",
         "moderationSpam": "Spam: ukryj w rozmowie",
         "moderationSpamHint": "Powód Spam całkowicie ukrywa wiadomości we Fluux. Przy innym powodzie lub bez powodu pozostaje informacja o usunięciu wiadomości.",
         "bulkModerationSender": "Usuń wiele wiadomości od {{nick}}…",

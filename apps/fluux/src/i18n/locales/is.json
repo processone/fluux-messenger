@@ -293,6 +293,10 @@
         "requestsHeading": "Beiðnir"
     },
     "rooms": {
+        "omemoInfo": "Aðeins texti. Þjónninn sér meðlimi og sendingartíma.",
+        "omemoDisable": "Slökkva á OMEMO fyrir þetta herbergi á þessu tæki? Ný skilaboð verða send ódulkóðuð.",
+        "omemoMixed": "Sending stöðvuð því tækin krefjast mismunandi útgáfa af OMEMO.",
+        "omemoIncomplete": "Ekki tókst að staðfesta að allir meðlimir geti tekið við dulkóðuðum skilaboðum.",
         "moderationSpam": "Ruslpóstur: fela í samtali",
         "moderationSpamHint": "Ástæðan Spam felur skilaboð alveg í Fluux. Með annarri ástæðu eða án ástæðu birtist áfram tilkynning um að skilaboðunum hafi verið eytt.",
         "bulkModerationSender": "Eyða mörgum skilaboðum frá {{nick}}…",

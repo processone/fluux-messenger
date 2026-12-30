@@ -293,6 +293,10 @@
         "requestsHeading": "Forespørsler"
     },
     "rooms": {
+        "omemoInfo": "Kun tekst. Serveren ser medlemmer og sendetider.",
+        "omemoDisable": "Slå av OMEMO for dette rommet på denne enheten? Nye meldinger sendes ukryptert.",
+        "omemoMixed": "Sending satt på pause fordi enhetene krever ulike OMEMO-versjoner.",
+        "omemoIncomplete": "Kunne ikke bekrefte at alle medlemmer kan motta krypterte meldinger.",
         "moderationSpam": "Søppelpost: skjul i samtalen",
         "moderationSpamHint": "Grunnen Spam skjuler meldinger helt i Fluux. Med en annen grunn eller uten grunn blir en merknad om at meldingen er slettet stående.",
         "bulkModerationSender": "Slett flere meldinger fra {{nick}}…",
