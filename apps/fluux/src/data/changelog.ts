@@ -53,6 +53,7 @@ export const changelog: ChangelogEntry[] = [
         'Switching chats and rooms is faster in WebKit browsers on Linux.',
         'If macOS refuses keychain access when OMEMO starts, choose Ask macOS again in Settings → Encryption → OMEMO to retry without restarting Fluux. Fluux also retries encrypted messages that arrived from the archive while the keychain was locked.',
         'When you switch chats or rooms, the previous conversation stays visible briefly while the next one loads. Its controls are disabled and its message editor releases keyboard focus during the switch.',
+        'On iPhone, while Fluux is closed, a room set to Mentions only (the default) no longer alerts for a message that neither mentions you nor uses @all. Messages Fluux cannot read, such as encrypted ones, still alert.',
         'On iPhone, Fluux no longer shows a notification for a room message you sent from another device or app, for a push meant for another account, or for a push that arrives after you sign out. The last two used to show a generic “New activity” alert.',
         'Opening a one-to-one chat loads recent messages in a single batch on supported browsers and checks for updates in batches when archive IDs are grouped together',
         'Opening chats and rooms takes less work for messages without reactions or attachments',

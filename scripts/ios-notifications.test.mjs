@@ -17,7 +17,8 @@ function compileNotificationTests(scratch, main, ios = false, realEngine = false
     fileURLToPath(new URL('../apps/fluux/src-tauri/mobile/ios/NotificationService.swift', import.meta.url)),
     ...['SharedNotificationStore.swift', 'SharedBadge.swift', 'NotificationPresentation.swift', 'ConversationDestination.swift', 'NotificationSoundSettings.swift'].map(name =>
       fileURLToPath(new URL(`../apps/fluux/src-tauri/plugins/push/ios/Sources/NotificationAvatars/${name}`, import.meta.url))),
-    fileURLToPath(new URL('../apps/fluux/src-tauri/plugins/push/ios/Sources/ShareSuggestions.swift', import.meta.url)),
+    ...['ShareSuggestions.swift', 'DocumentChannel.swift'].map(name =>
+      fileURLToPath(new URL(`../apps/fluux/src-tauri/plugins/push/ios/Sources/${name}`, import.meta.url))),
     ...['UnreadList.swift', 'WidgetPublication.swift'].map(name =>
       fileURLToPath(new URL(`../apps/fluux/src-tauri/plugins/widgets/ios/Sources/${name}`, import.meta.url))),
     ...['PreviewKeychain.swift', 'PreviewDelivery.swift', 'PreviewLedger.swift', 'PreviewResult.swift', 'PreviewTrace.swift', 'WidgetDiagnostic.swift'].map(name =>
@@ -106,9 +107,9 @@ test('iOS notification conversation grouping', { skip: process.platform !== 'dar
   const scratch = mkdtempSync(join(tmpdir(), 'fluux-notification-test-'))
   try {
     const binary = compileNotificationTests(scratch, 'NotificationServiceTests.swift')
-    for (const scenario of ['room-first', 'room-participants', 'signed-out', 'account-guard', 'filtering', 'stalled-mirror-cleanup', 'widget-reload', 'uncovered-body', 'skip-journal', 'transport-export', 'account-switch', 'server-plaintext', 'direct', 'room', 'existing', 'missing', 'mirror', 'intents', 'suggestion-launch', 'conversations', 'muc-nick', 'quiet-room']) {
+    for (const scenario of ['room-first', 'room-participants', 'signed-out', 'account-guard', 'filtering', 'stalled-mirror-cleanup', 'widget-reload', 'uncovered-body', 'skip-journal', 'transport-export', 'account-switch', 'server-plaintext', 'direct', 'room', 'existing', 'missing', 'mirror', 'intents', 'suggestion-launch', 'conversations', 'muc-nick', 'quiet-room', 'mentions-only']) {
       await t.test(scenario, () => {
-        const output = execFileSync(binary, [scenario], { timeout: 60000 }).toString()
+        const output = execFileSync(binary, scenario === 'mentions-only' ? [scenario, fileURLToPath(new URL('../tests/fixtures/mention-detection.json', import.meta.url))] : [scenario], { timeout: 60000 }).toString()
         assert.match(output, /passed/)
         if (scenario === 'room-first') console.log(output.trim())
       })

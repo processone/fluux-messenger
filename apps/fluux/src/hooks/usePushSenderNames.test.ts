@@ -45,7 +45,7 @@ vi.mock('@tauri-apps/api/core', () => ({ invoke: (...args: unknown[]) => mockInv
 import { clearAppleConversationMirror } from '@/platform/apple/conversationMirror'
 import { pushSenderNames, usePushSenderNames } from './usePushSenderNames'
 
-type Named = { jid: string; name: string; notifyOffPersistent?: boolean; notifyOff?: boolean; notifyAll?: boolean; avatar?: string; avatarHash?: string; joined?: boolean; nickname?: string; occupants?: Map<string, { nick: string }> }
+type Named = { jid: string; name: string; notifyOffPersistent?: boolean; notifyOff?: boolean; notifyAll?: boolean; notifyAllPersistent?: boolean; avatar?: string; avatarHash?: string; joined?: boolean; nickname?: string; occupants?: Map<string, { nick: string }> }
 const roster = (...contacts: Named[]) => ({ accountJid: 'me@example.com', isLoaded: true, contacts: new Map(contacts.map((c) => [c.jid, c])) })
 const rooms = (...list: Named[]) => ({ rooms: new Map(list.map((r) => [r.jid, r])) })
 
@@ -85,6 +85,7 @@ describe('usePushSenderNames', () => {
     } })
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ blob: async () => ({ size: 3, arrayBuffer: async () => new Uint8Array([1, 2, 3]).buffer }) }))
     restorePlatform = setPlatformForTesting({ shell: 'mobile', os: 'ios' })
+    vi.stubGlobal('__fluuxDocument', 'page-1')
   })
 
   afterEach(() => {
@@ -93,24 +94,40 @@ describe('usePushSenderNames', () => {
     vi.unstubAllGlobals()
   })
 
-  const shared = () => mockInvoke.mock.calls
-    .filter(([command]) => command === 'plugin:push|set_sender_names')
-    .map(([, args]) => {
-      const { conversations: _conversations, ...names } = (args as { names: Record<string, unknown> }).names
-      return names
-    })
-
-  it('logout clears ownership without waiting for a stalled native acknowledgement', async () => {
+  const nameWrites = () => mockInvoke.mock.calls.filter(([command]) => command === 'plugin:push|set_sender_names')
+  const shared = () => nameWrites().map(([, args]) => {
+    const { conversations: _conversations, document: _document, ...names } = (args as { names: Record<string, unknown> }).names
+    return names
+  })
+  /** The page identity each names write carries to the native side, which refuses a write without the current one. */
+  const identities = () => nameWrites().map(([, args]) => (args as { names: { document?: string } }).names.document)
+  /** Holds the next names write unacknowledged and returns the function that acknowledges it. */
+  const holdNextWrite = () => {
     let release!: () => void
-    mockInvoke.mockImplementationOnce(() => new Promise<void>(resolve => { release = resolve }))
+    let held = false
+    mockInvoke.mockImplementation((command: string) => {
+      if (!held && command === 'plugin:push|set_sender_names') {
+        held = true
+        return new Promise<void>(resolve => { release = resolve })
+      }
+      return Promise.resolve({ written: true })
+    })
+    return () => release()
+  }
+
+  it('logout wipe follows the pending write it must not overtake, then a final wipe repeats it', async () => {
+    // Intent: a stale snapshot cannot arrive after the logout marker, so the wipe starts once the pending write is acknowledged.
+    const release = holdNextWrite()
     const hook = renderHook(() => usePushSenderNames())
     await vi.advanceTimersByTimeAsync(1000)
     expect(shared()).toHaveLength(1)
-    await clearAppleConversationMirror()
-    expect(shared().at(-1)).toEqual({ account: null, contacts: {}, rooms: {}, avatars: {}, signedOut: true })
-    release()
+    const cleared = clearAppleConversationMirror()
     await vi.advanceTimersByTimeAsync(0)
-    // The prompt wipe is followed by a final wipe after the stalled write acknowledges.
+    expect(shared()).toHaveLength(1)
+    release()
+    await cleared
+    expect(shared().at(-1)).toEqual({ account: null, contacts: {}, rooms: {}, avatars: {}, signedOut: true })
+    await vi.advanceTimersByTimeAsync(0)
     expect(shared()).toHaveLength(3)
     expect(shared().at(-1)).toMatchObject({ account: null })
     hook.unmount()
@@ -123,9 +140,9 @@ describe('usePushSenderNames', () => {
 
     await vi.advanceTimersByTimeAsync(1000)
 
-    expect(mockInvoke).toHaveBeenCalledTimes(1)
+    expect(nameWrites()).toHaveLength(1)
     expect(mockInvoke).toHaveBeenCalledWith('plugin:push|set_sender_names', {
-      names: { account: 'me@example.com', avatars: {}, contacts: { 'alice@example.com': 'Alice' }, rooms: { 'team@muc.example.com': 'Team' }, conversations: [{ account: 'me@example.com', id: 'team@muc.example.com', name: 'Team', kind: 'groupchat' }] },
+      names: { account: 'me@example.com', document: 'page-1', avatars: {}, contacts: { 'alice@example.com': 'Alice' }, rooms: { 'team@muc.example.com': 'Team' }, conversations: [{ account: 'me@example.com', id: 'team@muc.example.com', name: 'Team', kind: 'groupchat' }] },
     })
   })
 
@@ -147,6 +164,114 @@ describe('usePushSenderNames', () => {
     expect(shared().at(-1)).not.toHaveProperty('quietRooms')
   })
 
+  const occupied = (nick = 'Me') => ({ joined: true, nickname: nick, occupants: new Map([[nick, { nick }], ['Alice', { nick: 'Alice' }]]) })
+
+  it('shares each named room at Mentions only whose own nick is confirmed, so the extension can drop pushes that do not name the user', async () => {
+    // Intent: a Mentions-only room is listed for the extension. Whether a push then alerts is decided by the extension, tested apart.
+    renderHook(() => usePushSenderNames())
+    rosterState.set(roster())
+    roomState.set(rooms(
+      { jid: 'plain@muc.example.com', name: 'Plain', ...occupied() },
+      { jid: 'explicit@muc.example.com', name: 'Explicit', notifyAll: false, ...occupied() },
+      { jid: 'all@muc.example.com', name: 'All', notifyAllPersistent: true, ...occupied() },
+      { jid: 'session-all@muc.example.com', name: 'Session all', notifyAll: true, ...occupied() },
+      { jid: 'off@muc.example.com', name: 'Off', notifyOffPersistent: true, ...occupied() },
+      { jid: 'unnamed@muc.example.com', name: ' ', ...occupied() },
+      { jid: 'unconfirmed@muc.example.com', name: 'Unconfirmed' },
+    ))
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(shared().at(-1)).toMatchObject({
+      mentionsOnlyRooms: ['explicit@muc.example.com', 'plain@muc.example.com'],
+      quietRooms: ['off@muc.example.com'],
+    })
+  })
+
+  it('stops listing a room whose nick changed without confirmed presence, but keeps one that is only suspended', async () => {
+    // Intent: a mention of the new nick must not meet the previous nick the extension remembers.
+    renderHook(() => usePushSenderNames())
+    rosterState.set(roster())
+    roomState.set(rooms({ jid: 'team@muc.example.com', name: 'Team', ...occupied() }))
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(shared().at(-1)).toMatchObject({ mentionsOnlyRooms: ['team@muc.example.com'] })
+
+    roomState.set(rooms({ jid: 'team@muc.example.com', name: 'Team', ...occupied(), joined: false }))
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(shared().at(-1)).toMatchObject({ mentionsOnlyRooms: ['team@muc.example.com'] })
+
+    roomState.set(rooms({ jid: 'team@muc.example.com', name: 'Team', ...occupied(), joined: false, nickname: 'Newnick' }))
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(shared().at(-1)).not.toHaveProperty('mentionsOnlyRooms')
+  })
+
+  it('stops filtering a room at once when the user chooses All messages', async () => {
+    // Intent: locking the phone right after choosing All messages must not leave plain pushes dropped.
+    renderHook(() => usePushSenderNames())
+    rosterState.set(roster())
+    roomState.set(rooms({ jid: 'team@muc.example.com', name: 'Team', ...occupied() },
+      { jid: 'other@muc.example.com', name: 'Other', ...occupied() }))
+    await vi.advanceTimersByTimeAsync(1000)
+    const before = shared().length
+
+    roomState.set(rooms({ jid: 'team@muc.example.com', name: 'Team', notifyAll: true, ...occupied() },
+      { jid: 'other@muc.example.com', name: 'Other', ...occupied() }))
+    await vi.advanceTimersByTimeAsync(0)
+    expect(shared()).toHaveLength(before + 1)
+    expect(shared().at(-1)).toMatchObject({ mentionsOnlyRooms: ['other@muc.example.com'] })
+  })
+
+  it('revokes filtering for a room chosen as All messages as soon as its first share is acknowledged', async () => {
+    // Intent: the native side may already hold a room's Mentions-only entry before it acknowledges the write.
+    const release = holdNextWrite()
+    renderHook(() => usePushSenderNames())
+    rosterState.set(roster())
+    roomState.set(rooms({ jid: 'team@muc.example.com', name: 'Team', ...occupied() }))
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(shared()).toHaveLength(1)
+    expect(shared()[0]).toMatchObject({ mentionsOnlyRooms: ['team@muc.example.com'] })
+
+    roomState.set(rooms({ jid: 'team@muc.example.com', name: 'Team', notifyAll: true, ...occupied() }))
+    await vi.advanceTimersByTimeAsync(0)
+    expect(shared()).toHaveLength(1)
+    release()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(shared()).toHaveLength(2)
+    expect(shared()[1]).not.toHaveProperty('mentionsOnlyRooms')
+  })
+
+  it('submits names writes one at a time in the order they were made', async () => {
+    // Intent: a held write must not reach the App Group after the All-messages revocation or the logout marker.
+    const release = holdNextWrite()
+    renderHook(() => usePushSenderNames())
+    rosterState.set(roster())
+    roomState.set(rooms({ jid: 'team@muc.example.com', name: 'Team', ...occupied() }))
+    await vi.advanceTimersByTimeAsync(1000)
+    roomState.set(rooms({ jid: 'team@muc.example.com', name: 'Team', notifyAll: true, ...occupied() }))
+    await vi.advanceTimersByTimeAsync(0)
+    expect(shared()).toHaveLength(1)
+    release()
+    await vi.advanceTimersByTimeAsync(0)
+    await clearAppleConversationMirror()
+    expect(shared().map(names => names.account === null ? 'logout' : 'mentionsOnlyRooms' in names ? 'filtered' : 'revoked'))
+      .toEqual(['filtered', 'revoked', 'logout'])
+    expect(identities()).toEqual(['page-1', 'page-1', 'page-1'])
+  })
+
+  it('does not send a stopped session\'s queued snapshot', async () => {
+    // Intent: the owner is checked when the send starts, so a revocation queued behind a held write is not
+    // published after the session was stopped.
+    const release = holdNextWrite()
+    const hook = renderHook(() => usePushSenderNames())
+    rosterState.set(roster())
+    roomState.set(rooms({ jid: 'team@muc.example.com', name: 'Team', ...occupied() }))
+    await vi.advanceTimersByTimeAsync(1000)
+    roomState.set(rooms({ jid: 'team@muc.example.com', name: 'Team', notifyAll: true, ...occupied() }))
+    await vi.advanceTimersByTimeAsync(0)
+    hook.unmount()
+    release()
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(shared()).toHaveLength(1)
+  })
+
   it('writes again only when a name changes', async () => {
     renderHook(() => usePushSenderNames())
     rosterState.set(roster({ jid: 'alice@example.com', name: 'Alice' }))
@@ -154,7 +279,7 @@ describe('usePushSenderNames', () => {
 
     rosterState.set(roster({ jid: 'alice@example.com', name: 'Alice' }))
     await vi.advanceTimersByTimeAsync(1000)
-    expect(mockInvoke).toHaveBeenCalledTimes(1)
+    expect(nameWrites()).toHaveLength(1)
 
     rosterState.set(roster({ jid: 'alice@example.com', name: 'Alice Martin' }))
     await vi.advanceTimersByTimeAsync(1000)
@@ -172,7 +297,7 @@ describe('usePushSenderNames', () => {
       await vi.advanceTimersByTimeAsync(400)
     }
 
-    expect(mockInvoke).toHaveBeenCalledTimes(1)
+    expect(nameWrites()).toHaveLength(1)
   })
 
   it('preserves only an uninitialized snapshot and clears on an empty roster response', async () => {

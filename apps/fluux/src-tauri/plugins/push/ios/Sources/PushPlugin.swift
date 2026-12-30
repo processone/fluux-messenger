@@ -29,6 +29,16 @@ class PushPlugin: Plugin {
     private let probe = ProcessInfo.processInfo.environment["FLUUX_PUSH_PROBE"] == "1"
 
     private let mirrorQueue = DispatchQueue(label: "fluux.notification-mirror")
+    private let activeDocument = ActiveDocument()
+    private var documentChannel: DocumentChannel?
+    /// Set by Rust's `configureOrigin` before the web view exists; read once when the channel is made.
+    private var developmentOrigin: String?
+
+    @objc public func configureOrigin(_ invoke: Invoke) {
+        struct Arguments: Decodable { let developmentOrigin: String? }
+        developmentOrigin = try? invoke.parseArgs(Arguments.self).developmentOrigin
+        invoke.resolve()
+    }
 
     private var diagnosticTimer: Timer?
     private var widgetDiagnosticObserver: NSObjectProtocol?
@@ -62,6 +72,9 @@ class PushPlugin: Plugin {
 
     override func load(webview: WKWebView) {
         PushPlugin.shared = self
+        let channel = DocumentChannel(activeDocument, owner: webview, developmentOrigin: developmentOrigin)
+        documentChannel = channel
+        channel.install(on: webview)
         PushPlugin.installDelegateCallbacks()
         notificationDelegate = RemoteNotificationDelegate(wrapping: UNUserNotificationCenter.current().delegate)
         UNUserNotificationCenter.current().delegate = notificationDelegate
@@ -101,10 +114,21 @@ class PushPlugin: Plugin {
                 do {
                     guard let root = NotificationMirror.root else { throw PushError.sharedContainerUnavailable }
                     let accountChanged = SharedNames.load(root: root).account != names.account || names.account == nil
-                    if accountChanged { self.widgetReads.clear(); self.widgetBadgeWrites.clear() }
-                    ShareSuggestions.update(names, root: root) { error in
-                        if let error { invoke.reject(error.localizedDescription) } else { invoke.resolve() }
+                    // The app sends its next names write only after this one is acknowledged, so the acknowledgement
+                    // follows the saved names and never a share-suggestion callback that may stall.
+                    var acknowledged = false
+                    ShareSuggestions.update(names, root: root, document: self.activeDocument, published: {
+                        acknowledged = true
+                        invoke.resolve()
+                    }) { error in
+                        guard let error else { return }
+                        if !acknowledged { invoke.reject(error.localizedDescription); return }
+                        // The write was acknowledged as published; failing to clear old system suggestions is reported apart from it.
+                        let failure = error as NSError
+                        PreviewTrace.note("share suggestion cleanup failed: \(failure.domain) \(failure.code)")
                     }
+                    guard acknowledged else { return }
+                    if accountChanged { self.widgetReads.clear(); self.widgetBadgeWrites.clear() }
                     // After publishing: a journal session belongs to the names it was opened under.
                     NotificationDiagnostic.published(root: root, account: names.account, changed: accountChanged)
                     if accountChanged { DispatchQueue.main.async { NotificationDiagnosticShare.clear() } }

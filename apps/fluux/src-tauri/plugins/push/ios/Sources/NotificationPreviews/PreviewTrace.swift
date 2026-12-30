@@ -9,7 +9,7 @@ enum PreviewDecision: String, Codable {
     /// A drop hands iOS empty content. `ownRoomMessage` and `quietRoom` stay only for entries an earlier build
     /// recorded; their pushes are dropped now. `wrongAccount` now means the mirror cannot confirm the signed-in
     /// account (neutral alert).
-    case droppedOwnRoomMessage, droppedOtherAccount, droppedSignedOut, droppedQuietRoom
+    case droppedOwnRoomMessage, droppedOtherAccount, droppedSignedOut, droppedQuietRoom, droppedNotMentioned
     case previewsOff, senderNotCovered, snapshotChanged, noSession, ledgerUnavailable
     case previewsHidden, capabilityChanged, windowUnavailable, archiveUnavailable
     case deadline, systemExpiry, preview, noEngineResult, nothingNew, appShown, appDuplicate

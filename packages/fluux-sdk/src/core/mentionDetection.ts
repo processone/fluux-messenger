@@ -36,6 +36,11 @@ export function checkForMention(body: string, nickname: string): boolean {
   return false
 }
 
+/** True when the body addresses everyone with `@all`; `\b` is ASCII-only, as the iPhone extension's twin must match. */
+export function mentionsAll(body: string): boolean {
+  return /@all\b/i.test(body)
+}
+
 /**
  * Find all mention ranges in a message body for the given nickname.
  * Returns begin/end positions suitable for rendering highlights.

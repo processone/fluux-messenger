@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
-import { chatStore, isMessageFromIgnoredUser, isReplyToIgnoredUser, connectionStore, roomStore, rosterStore, checkForMention, isNotificationMessageUnread, shouldNotifyConversation, shouldNotifyRoom, resolveNotifyLevel, resolveNotificationMessage, usePresence, useConnectionStatus, getBareJid, getLocalPart, subscribeSettledReads, isMessageRow, messageRowRef } from '@fluux/sdk'
+import { chatStore, isMessageFromIgnoredUser, isReplyToIgnoredUser, connectionStore, roomStore, rosterStore, checkForMention, mentionsAll, isNotificationMessageUnread, shouldNotifyConversation, shouldNotifyRoom, resolveNotifyLevel, resolveNotificationMessage, usePresence, useConnectionStatus, getBareJid, getLocalPart, subscribeSettledReads, isMessageRow, messageRowRef } from '@fluux/sdk'
 import type { Conversation, Message, MessageRowRef, Room, RoomMessage } from '@fluux/sdk'
 import { messageRowReceipt } from '@/components/conversation/messageRowIdentity'
 import { ignoreStore } from '@fluux/sdk/stores'
@@ -304,7 +304,7 @@ export function useDesktopNotifications(): void {
       const ignored = ignoreStore.getState().getIgnoredForRoom(entity.jid)
       if (isMessageFromIgnoredUser(ignored, message, entity.nickToJidCache) ||
         isReplyToIgnoredUser(ignored, message.replyTo, entity.nickToJidCache)) return undefined
-      const isMention = message.isMentionAll || checkForMention(message.body, entity.nickname) || /@all\b/i.test(message.body)
+      const isMention = message.isMentionAll || checkForMention(message.body, entity.nickname) || mentionsAll(message.body)
       const current = { ...message, isMention }
       if (!shouldNotifyRoom(current, { isActive: entity.jid === state.activeRoomJid, windowVisible }, resolveNotifyLevel(entity)).shouldNotify) return undefined
       return { kind: 'room', entity, message: current, sourceRow: message }
