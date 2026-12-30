@@ -5,6 +5,10 @@ import Intents
 import CoreGraphics
 import ImageIO
 import UniformTypeIdentifiers
+#if os(macOS)
+import AppKit
+import WebKit
+#endif
 
 @main struct CheckNotifications {
     static func check(from: Any? = nil, existing: String = "", expected: String) {
@@ -876,15 +880,16 @@ import UniformTypeIdentifiers
     }
 
 
-    /// FLM-1970: own room messages, another account's pushes and pushes after logout hand iOS empty content
-    /// (Off rooms: `quietRoom`); every case where the mirror cannot say who is signed in, and the deadline, keep
-    /// delivering today's alert.
+    /// What iOS shows nothing for: the fields this suite checks are all absent, a zero badge included.
+    static func isEmpty(_ c: UNNotificationContent) -> Bool {
+        c.title.isEmpty && c.subtitle.isEmpty && c.body.isEmpty && c.userInfo.isEmpty && c.sound == nil
+            && c.badge == nil && c.threadIdentifier.isEmpty && c.attachments.isEmpty
+    }
+
+    /// FLM-1970: the three ticked cases hand iOS empty content; every case where the mirror cannot say who is
+    /// signed in, and the deadline, keep delivering today's alert.
     static func filtering() throws {
         let account = "me@example.com", other = "tybalt@capulet.example", room = "team@muc.example.com"
-        func isEmpty(_ c: UNNotificationContent) -> Bool {
-            c.title.isEmpty && c.subtitle.isEmpty && c.body.isEmpty && c.userInfo.isEmpty && c.sound == nil
-                && c.badge == nil && c.threadIdentifier.isEmpty && c.attachments.isEmpty
-        }
         func scratch() throws -> URL {
             let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
             try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
@@ -1001,6 +1006,365 @@ import UniformTypeIdentifiers
         print("filtering passed")
     }
 
+    /// FLM-2115: the app orders its names writes on the acknowledgement, so the production writer reports the
+    /// names as published once they are saved, even while a share-suggestion callback never returns. A save that
+    /// fails is reported as an error and never as published. After a successful save, a failed share-suggestion
+    /// deletion or a failed avatar cleanup leaves the write published, and the first still reaches the completion.
+    static func namesAcknowledgement() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: root.path); try? FileManager.default.removeItem(at: root) }
+        let account = "me@example.com", room = "team@muc.example.com"
+        struct Result { var published = false; var completed = false; var error: Error? }
+        func write(in root: URL, filtered: Bool = true, signedOut: Bool = false, stalls: Bool = false, deleteAll: @escaping (@escaping (Error?) -> Void) -> Void = { $0(nil) }) -> Result {
+            var payload: [String: Any] = ["contacts": [:], "rooms": signedOut ? [:] : [room: "Team"], "avatars": [:],
+                                          "account": signedOut ? NSNull() : account]
+            if signedOut { payload["signedOut"] = true } else if filtered { payload["mentionsOnlyRooms"] = [room] }
+            let names = try! JSONDecoder().decode(SharedNames.self, from: JSONSerialization.data(withJSONObject: payload))
+            var result = Result()
+            let done = DispatchSemaphore(value: 0)
+            ShareSuggestions.update(names, root: root, deleteAll: deleteAll, delete: { $1(nil) }, accountChanged: {},
+                                    published: { result.published = true }) { error in result.completed = true; result.error = error; done.signal() }
+            // A stalled suggestion step never completes; the others finish well within the wait.
+            _ = done.wait(timeout: .now() + (stalls ? 0.5 : 10))
+            return result
+        }
+        struct Refused: Error {}
+        let refused = write(in: root, deleteAll: { $0(Refused()) })
+        precondition(refused.published && refused.completed && refused.error is Refused,
+                     "a failed suggestion deletion is reported to the completion without undoing the published write")
+
+        // The suggestion queue is serial: this stalls every later suggestion step, never the acknowledgement.
+        let stalled = write(in: root, stalls: true, deleteAll: { _ in })
+        precondition(stalled.published && !stalled.completed, "published is reported while the suggestion callback stalls")
+        precondition(SharedNames.load(root: root).mentionsOnlyRooms == [room], "the names were saved by then")
+
+        // Removing an unreferenced avatar can fail; the names are published all the same. This update changes the
+        // saved filter, so a published result that kept the old names would show.
+        let avatars = root.appendingPathComponent("Avatars", isDirectory: true)
+        try FileManager.default.createDirectory(at: avatars, withIntermediateDirectories: true)
+        try Data("x".utf8).write(to: avatars.appendingPathComponent("stale.jpg"))
+        try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: avatars.path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: avatars.path) }
+        let cleaned = write(in: root, filtered: false, stalls: true)
+        precondition(cleaned.published && SharedNames.load(root: root).mentionsOnlyRooms.isEmpty,
+                     "a failed avatar cleanup does not make published names look unpublished")
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: avatars.path)
+
+        let loggedOut = write(in: root, signedOut: true, stalls: true, deleteAll: { _ in })
+        precondition(loggedOut.published && NotificationMirror.isSignedOut(root: root), "a logout is acknowledged without the suggestion callback")
+
+        // A save that fails: a folder that cannot take the names file.
+        let locked = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: locked, withIntermediateDirectories: true)
+        try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: locked.path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: locked.path); try? FileManager.default.removeItem(at: locked) }
+        let failed = write(in: locked)
+        precondition(!failed.published && failed.completed && failed.error != nil, "a failed save is an error, never published")
+    }
+
+    /// FLM-2115: only the page registered last may write names, so a command still in flight from a replaced page
+    /// restores neither a removed filter nor the signed-in state after a logout. Registration reaches the plugin
+    /// through the web view's message channel in page-lifecycle order, and a names write cannot register: a
+    /// payload from a replaced page that says it claims the mirror is refused all the same. The writer is the
+    /// production one and payloads are decoded from the JSON the app sends.
+    static func staleDocuments() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let gate = ActiveDocument()
+        let account = "me@example.com", room = "team@muc.example.com"
+        struct Result { var published = false; var error: Error? }
+        func write(_ document: String?, filtered: Bool = false, signedOut: Bool = false, claiming: Bool = false) -> Result {
+            var payload: [String: Any] = ["contacts": [:], "rooms": signedOut ? [:] : [room: "Team"], "avatars": [:],
+                                          "account": signedOut ? NSNull() : account]
+            if filtered { payload["mentionsOnlyRooms"] = [room] }
+            if signedOut { payload["signedOut"] = true }
+            if let document { payload["document"] = document }
+            if claiming { payload["claim"] = true }
+            let names = try! JSONDecoder().decode(SharedNames.self, from: JSONSerialization.data(withJSONObject: payload))
+            var result = Result()
+            let done = DispatchSemaphore(value: 0)
+            ShareSuggestions.update(names, root: root, document: gate, deleteAll: { $0(nil) }, delete: { $1(nil) },
+                                    accountChanged: {}, published: { result.published = true }) { error in result.error = error; done.signal() }
+            precondition(done.wait(timeout: .now() + 10) == .success, "update completes")
+            return result
+        }
+        precondition(write("page-1", filtered: true).error is StaleDocument, "a page that never registered is refused")
+        precondition(SharedNames.load(root: root).account == nil, "and changes nothing")
+        gate.register("page-1")
+        precondition(write("page-1", filtered: true).published && SharedNames.load(root: root).mentionsOnlyRooms == [room])
+        gate.register("page-2")
+        precondition(write("page-2").published && SharedNames.load(root: root).mentionsOnlyRooms.isEmpty)
+        for claiming in [false, true] {
+            let late = write("page-1", filtered: true, claiming: claiming)
+            precondition(!late.published && late.error is StaleDocument, "the replaced page's late write is refused (claiming: \(claiming))")
+            precondition(SharedNames.load(root: root).mentionsOnlyRooms.isEmpty, "it does not restore the filter")
+        }
+        precondition(write("page-2", signedOut: true).published && NotificationMirror.isSignedOut(root: root))
+        precondition(write("page-1", filtered: true, claiming: true).error is StaleDocument)
+        precondition(NotificationMirror.isSignedOut(root: root) && SharedNames.load(root: root).account == nil,
+                     "a late signed-in write cannot clear the logout marker")
+        precondition(write("page-2", filtered: true).published && SharedNames.load(root: root).account == account,
+                     "the current page can write again")
+        // A write that names no document is never admitted, before any page was reported or after.
+        let unregistered = write(nil, filtered: true)
+        precondition(!unregistered.published && unregistered.error is StaleDocument, "a write without a document is refused")
+        precondition(write("page-2").published && SharedNames.load(root: root).mentionsOnlyRooms.isEmpty)
+        precondition(write(nil, filtered: true).error is StaleDocument && SharedNames.load(root: root).mentionsOnlyRooms.isEmpty,
+                     "it does not restore a filter saved off")
+        precondition(write("page-2", signedOut: true).published && NotificationMirror.isSignedOut(root: root))
+        precondition(write(nil, filtered: true).error is StaleDocument && NotificationMirror.isSignedOut(root: root)
+                     && SharedNames.load(root: root).account == nil, "nor a logout")
+        precondition(ActiveDocument().registered == nil && !ActiveDocument().admit(try! JSONDecoder().decode(
+            SharedNames.self, from: JSONSerialization.data(withJSONObject: ["contacts": [:], "rooms": [:], "avatars": [:]]))),
+                     "before any page, nothing is admitted")
+    }
+
+    #if os(macOS)
+    /// Intent (FLM-2115): page ownership follows the real web view, for the bundled app and a live-reload server
+    /// alike. The production `DocumentChannel` is installed on a real `WKWebView`; each main-frame document gets
+    /// its identity from WebKit before its own code runs, a reload replaces the page, and the production writer
+    /// then refuses the retired page's late write and keeps the new page's saved state. A frame inside a page
+    /// and a message from another web view do not take ownership. This proves the production handler and writer
+    /// on a macOS web view navigated from page to page; the iPhone's own reload is covered by the real-phone proof.
+    static func reloadedPages() throws {
+        _ = NSApplication.shared
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let gate = ActiveDocument()
+        let account = "me@example.com", room = "team@muc.example.com"
+        /// Serves the pages the way the app's schemes do: `tauri` for the bundle, `other` standing for the
+        /// live-reload server's different origin.
+        final class Pages: NSObject, WKURLSchemeHandler {
+            var html: [String: String] = [:]
+            func webView(_ webView: WKWebView, start task: WKURLSchemeTask) {
+                let body = Data((html[task.request.url?.absoluteString ?? ""] ?? "").utf8)
+                task.didReceive(URLResponse(url: task.request.url!, mimeType: "text/html", expectedContentLength: body.count, textEncodingName: "utf-8"))
+                task.didReceive(body)
+                task.didFinish()
+            }
+            func webView(_ webView: WKWebView, stop task: WKURLSchemeTask) {}
+        }
+        let pages = Pages()
+        func makeView() -> WKWebView {
+            let configuration = WKWebViewConfiguration()
+            for scheme in ["tauri", "other"] { configuration.setURLSchemeHandler(pages, forURLScheme: scheme) }
+            return WKWebView(frame: .zero, configuration: configuration)
+        }
+        let view = makeView()
+        DocumentChannel(gate, owner: view, developmentOrigin: "http://127.0.0.1:1420").install(on: view)
+        func spin(_ until: () -> Bool, _ what: String) {
+            let limit = Date().addingTimeInterval(20)
+            while !until() && Date() < limit { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
+            precondition(until(), what)
+        }
+        func evaluate(_ web: WKWebView, _ script: String) -> String {
+            var value = ""
+            var answered = false
+            web.evaluateJavaScript(script) { result, _ in value = result as? String ?? ""; answered = true }
+            spin({ answered }, "the page answers")
+            return value
+        }
+        /// Loads a new document and returns the identity its first inline script saw, which only an injection at
+        /// document start can provide. `server` shows the page from an http origin, as a live-reload server does.
+        func load(_ name: String, in web: WKWebView = view, scheme: String = "tauri", server: String? = nil, body: String = "") -> String {
+            let html = "<html><head><title>\(name)</title><script>window.__seen = window.__fluuxDocument || ''</script></head><body>\(body)</body></html>"
+            if let server {
+                web.loadHTMLString(html, baseURL: URL(string: server))
+            } else {
+                let url = "\(scheme)://localhost/\(name)"
+                pages.html[url] = html
+                web.load(URLRequest(url: URL(string: url)!))
+            }
+            spin({ evaluate(web, "document.title") == name }, "page \(name) loads")
+            let seen = evaluate(web, "window.__seen")
+            precondition(seen == evaluate(web, "window.__fluuxDocument || ''"), "the identity existed before the page's own code ran")
+            return seen
+        }
+        /// Lets a page's message reach the plugin, for the cases where it must not register.
+        func idle() { RunLoop.main.run(until: Date().addingTimeInterval(0.5)) }
+        func write(_ document: String, filtered: Bool, signedOut: Bool = false, into target: ActiveDocument? = nil, at base: URL? = nil) -> Bool {
+            var payload: [String: Any] = ["contacts": [:], "rooms": signedOut ? [:] : [room: "Team"], "avatars": [:],
+                                          "account": signedOut ? NSNull() : account, "document": document]
+            if filtered { payload["mentionsOnlyRooms"] = [room] }
+            if signedOut { payload["signedOut"] = true }
+            let names = try! JSONDecoder().decode(SharedNames.self, from: JSONSerialization.data(withJSONObject: payload))
+            var published = false
+            let finished = DispatchSemaphore(value: 0)
+            ShareSuggestions.update(names, root: base ?? root, document: target ?? gate, deleteAll: { $0(nil) }, delete: { $1(nil) },
+                                    accountChanged: {}, published: { published = true }) { _ in finished.signal() }
+            precondition(finished.wait(timeout: .now() + 10) == .success, "the write completes")
+            return published
+        }
+        func registered(_ id: String) { spin({ gate.registered == id }, "the plugin records \(id)") }
+        let pageA = load("page-A")
+        precondition(!pageA.isEmpty, "a document is given an identity before its own code runs")
+        registered(pageA)
+        precondition(write(pageA, filtered: true) && SharedNames.load(root: root).mentionsOnlyRooms == [room])
+        // The reload lands on a live-reload server's http origin.
+        let pageB = load("page-B", server: "http://127.0.0.1:1420")
+        precondition(!pageB.isEmpty && pageB != pageA)
+        registered(pageB)
+        precondition(write(pageB, filtered: false) && SharedNames.load(root: root).mentionsOnlyRooms.isEmpty)
+        precondition(!write(pageA, filtered: true) && SharedNames.load(root: root).mentionsOnlyRooms.isEmpty,
+                     "the retired page's late write does not bring the filter back")
+        precondition(write(pageB, filtered: false, signedOut: true) && NotificationMirror.isSignedOut(root: root))
+        precondition(!write(pageA, filtered: true) && NotificationMirror.isSignedOut(root: root), "nor undo the logout")
+        // A document outside the app's own origins cannot take the mirror, even when it is the web view's main frame.
+        for (name, server) in [("page-other-site", "http://example.com"), ("page-other-port", "http://127.0.0.1:9999")] {
+            let stranger = load(name, server: server)
+            precondition(!stranger.isEmpty)
+            idle()
+            precondition(gate.registered == pageB, "\(name) does not take ownership")
+        }
+        precondition(!write(load("page-private", scheme: "other"), filtered: true) && gate.registered == pageB, "another scheme does not either")
+        let pageC = load("page-C", server: "http://127.0.0.1:1420", body: "<iframe srcdoc=\"<p>inner</p>\"></iframe>")
+        registered(pageC)
+        precondition(evaluate(view, "String(frames[0].__fluuxDocument)") == "undefined", "a frame inside the page gets no identity")
+        let outsider = makeView()
+        DocumentChannel(gate, owner: view, developmentOrigin: "http://127.0.0.1:1420").install(on: outsider)
+        let foreign = load("page-D", in: outsider)
+        idle()
+        precondition(!foreign.isEmpty && gate.registered == pageC, "a message from another web view does not take ownership")
+        // A stranger shown first cannot claim the configured server, which still registers and saves afterwards.
+        let firstGate = ActiveDocument()
+        let firstView = makeView()
+        DocumentChannel(firstGate, owner: firstView, developmentOrigin: "http://127.0.0.1:1420").install(on: firstView)
+        let first = load("page-stranger-first", in: firstView, server: "http://example.com")
+        precondition(!first.isEmpty)
+        idle()
+        precondition(firstGate.registered == nil, "a stranger seen first does not take ownership")
+        let real = load("page-real", in: firstView, server: "http://127.0.0.1:1420")
+        spin({ firstGate.registered == real }, "the configured server's page registers after a stranger")
+        let freshRoot = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: freshRoot, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: freshRoot) }
+        precondition(write(real, filtered: true, into: firstGate, at: freshRoot)
+                     && SharedNames.load(root: freshRoot).mentionsOnlyRooms == [room], "and its save reaches the mirror")
+        let release = AppOrigin(developmentOrigin: nil)
+        precondition(release.trusts(scheme: "tauri", host: "localhost", port: 0) && !release.trusts(scheme: "http", host: "127.0.0.1", port: 1420),
+                     "a release build trusts only the bundled app")
+    }
+    #endif
+
+    /// Intent (FLM-2115): in a Mentions-only room the extension drops a readable push that neither names the own
+    /// room nick by the app's rule nor contains @all, and keeps every push it cannot judge. The mention examples
+    /// are `tests/fixtures/mention-detection.json`, which the SDK's tests read too.
+    static func mentionsOnly(fixture: String) throws {
+        struct Case: Decodable { let id: String; let nick: String; let body: String; let mention: Bool; let all: Bool }
+        struct Fixture: Decodable { let cases: [Case] }
+        let cases = try JSONDecoder().decode(Fixture.self, from: Data(contentsOf: URL(fileURLWithPath: fixture))).cases
+        precondition(cases.count > 10)
+        for c in cases {
+            precondition(RoomMention.mentionsNick(c.body, nick: c.nick) == c.mention, "\(c.id): mention")
+            precondition(RoomMention.mentionsAll(c.body) == c.all, "\(c.id): all")
+        }
+
+        let account = "me@example.com", room = "team@muc.example.com"
+        var names = SharedNames(contacts: ["alice@example.com": "Alice"], rooms: [room: "Team", "quiet@muc.example.com": "Quiet", "loud@muc.example.com": "Loud"], account: account)
+        names.roomParticipants = [room: SharedRoomParticipants(ownNick: "Me", nicks: ["Alice", "Me"]),
+                                  "quiet@muc.example.com": SharedRoomParticipants(ownNick: "Me", nicks: ["Me"]),
+                                  "loud@muc.example.com": SharedRoomParticipants(ownNick: "Me", nicks: ["Me"])]
+        names.mentionsOnlyRooms = [room]
+        names.quietRooms = ["quiet@muc.example.com"]
+        let french = try JSONSerialization.data(withJSONObject: ["account": account, "words": [
+            "activity": "Nouvelle activité", "reaction": "r", "edit": "e", "retraction": "d", "messages": "m"]])
+        let seeded = SharedBadge(unread: [room], events: 2, notifyAllRooms: [], account: account)
+        var badgeBefore: SharedBadge?
+        var badgeAfter: SharedBadge?
+        /// Every decision recorded for the push, widget entries included.
+        var allDecisions: [String] = []
+        func push(_ body: String, from: String = room, encrypted: Bool? = nil, names: SharedNames = names, snapshot: Data? = nil) throws -> (UNNotificationContent, [String]) {
+            let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+            defer { try? FileManager.default.removeItem(at: root) }
+            let journal = try NotificationDiagnostic(root: root)
+            try journal.activate()
+            try seeded.writeIfChanged(root: root)
+            badgeBefore = SharedBadge.load(root: root)
+            let content = UNMutableNotificationContent()
+            content.body = body
+            content.sound = .default
+            content.userInfo = ["from": from, "muc_nick": "Alice", "to": account]
+            if let encrypted { content.userInfo["encrypted"] = encrypted }
+            let service = NotificationService()
+            service.loadNames = { names }
+            service.readSnapshot = { snapshot }
+            service.ledgerRoot = { root }
+            var delivered: [UNNotificationContent] = []
+            service.didReceive(UNNotificationRequest(identifier: "mentions-only", content: content, trigger: nil)) { delivered.append($0) }
+            precondition(delivered.count == 1, "exactly one hand-off")
+            let raw = try JSONSerialization.jsonObject(with: journal.export()) as! [[String: Any]]
+            allDecisions = raw.map { $0["decision"] as! String }
+            badgeAfter = SharedBadge.load(root: root)
+            return (delivered[0], allDecisions.filter { !$0.hasPrefix("widget") })
+        }
+        func dropped(_ body: String, _ why: String, encrypted: Bool? = nil) throws {
+            let (result, decisions) = try push(body, encrypted: encrypted)
+            precondition(isEmpty(result), "\(why): a drop is fully empty content")
+            precondition(decisions == ["received", "droppedNotMentioned"] && allDecisions == decisions, "\(why): \(allDecisions)")
+            precondition(badgeBefore != nil && badgeAfter == badgeBefore, "\(why): a drop leaves the badge and widget list alone")
+        }
+        func kept(_ body: String, _ why: String, from: String = room, encrypted: Bool? = nil, names: SharedNames = names,
+                  snapshot: Data? = nil, neutral: Bool = false) throws {
+            let (result, decisions) = try push(body, from: from, encrypted: encrypted, names: names, snapshot: snapshot)
+            precondition(!isEmpty(result) && !decisions.contains { $0.hasPrefix("dropped") }, "\(why): \(decisions)")
+            if !neutral {
+                precondition(result.title == (names.rooms[from] ?? names.contacts[from]) && result.interruptionLevel != .passive && result.sound != nil,
+                             "\(why): a kept push shows the room's active alert, not a neutral or passive one")
+            }
+        }
+
+        let zeroBadge = UNMutableNotificationContent()
+        zeroBadge.badge = 0
+        precondition(!isEmpty(zeroBadge), "a drop that returns a badge of zero is not empty")
+        try staleDocuments()
+        #if os(macOS)
+        try reloadedPages()
+        #endif
+        // The suggestion queue is shared and this one stalls it on purpose, so it runs after the others.
+        try namesAcknowledgement()
+
+        // The five pushes of the real-iPhone proof.
+        try kept("@Me lunch?", "@nick")
+        try kept("me: lunch?", "nick at the start")
+        try kept("@all standup moved", "@all")
+        try dropped("Anyone up for lunch?", "a plain message")
+        try kept("[OpenPGP-encrypted message]", "an encrypted placeholder")
+        // The account's own generic wording, in another language than the device's, is a placeholder too.
+        try kept("Nouvelle activité", "the account's localized placeholder", snapshot: french)
+        // The whole text counts, quoted lines included.
+        try kept("> @Me said hi\nsure", "a mention in a quoted line")
+        try dropped("> hello\nsure", "a quote without a mention")
+        // Text it cannot judge keeps alerting.
+        try kept("Anyone up for lunch?", "encrypted flag", encrypted: true)
+        try kept("  \n ", "blank text")
+        try kept("New message", "generic text")
+        try kept("This message is encrypted", "legacy placeholder")
+        var unknownNick = names; unknownNick.roomParticipants = [:]
+        try kept("Anyone up for lunch?", "unknown own nick", names: unknownNick)
+        var unlisted = names; unlisted.mentionsOnlyRooms = []
+        try kept("Anyone up for lunch?", "room not listed at Mentions only", names: unlisted)
+        try kept("Anyone up for lunch?", "room at All messages", from: "loud@muc.example.com")
+        try kept("Anyone up for lunch?", "a contact", from: "alice@example.com")
+        // An Off room is dropped by its own rule and never judged by its mentions.
+        let (off, offDecisions) = try push("Anyone up for lunch?", from: "quiet@muc.example.com")
+        precondition(isEmpty(off) && offDecisions == ["received", "droppedQuietRoom"], "\(offDecisions)")
+        var offAlsoListed = names; offAlsoListed.mentionsOnlyRooms = [room, "quiet@muc.example.com"]
+        let (offListed, listedDecisions) = try push("Anyone up for lunch?", from: "quiet@muc.example.com", names: offAlsoListed)
+        precondition(isEmpty(offListed) && listedDecisions == ["received", "droppedQuietRoom"], "Off wins over a stale Mentions-only entry")
+        // Publishing the mirror keeps only listed rooms, and never a room that is Off.
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        var input = names; input.mentionsOnlyRooms = [room, "gone@muc.example.com", "quiet@muc.example.com"]
+        try NotificationMirror.writeNames(input, root: root)
+        precondition(SharedNames.load(root: root).mentionsOnlyRooms == [room])
+        print("mentions-only passed")
+    }
+
     static func main() {
         switch CommandLine.arguments[1] {
         case "room-first":
@@ -1013,6 +1377,8 @@ import UniformTypeIdentifiers
             try! roomParticipants()
         case "filtering":
             try! filtering()
+        case "mentions-only":
+            try! mentionsOnly(fixture: CommandLine.arguments[2])
         case "account-guard":
             accountGuard()
         case "widget-reload":

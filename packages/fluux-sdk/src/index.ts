@@ -773,7 +773,7 @@ export type { ProxyAdapter, ProxyStartResult, ConnectionSecurity, TlsAlgorithm, 
 export { shortcodeToEmoji, convertShortcodes } from './core/emoji'
 
 // Mention detection utilities (for clients detecting IRC-style mentions)
-export { checkForMention, findMentionRanges, findIrcPrefixRange } from './core/mentionDetection'
+export { checkForMention, mentionsAll, findMentionRanges, findIrcPrefixRange } from './core/mentionDetection'
 
 // =============================================================================
 // INDEXEDDB MESSAGE / AVATAR CACHE

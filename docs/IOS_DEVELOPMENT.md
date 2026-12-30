@@ -733,7 +733,8 @@ capability); profiles created afterwards include it. The demo identifier
 build's extension entitlements.
 
 An unentitled build still installs and still shows every push, including the ones the extension asked to
-drop, so `npm run tauri:ios:install` and `npm run tauri:ios:testflight` refuse a build whose extension
+drop (own-room messages, other-account and signed-out pushes, Off-room pushes and, while Fluux is closed, readable non-mention messages in
+Mentions-only rooms), so `npm run tauri:ios:install` and `npm run tauri:ios:testflight` refuse a build whose extension
 signature or embedded provisioning profile lacks the key. To qualify a drop on a device, install a development
 build and send crafted sandbox pushes with `scripts/apns-test.mjs`, passing a payload file as its last argument
 (it always sends `apns-push-type: alert`; without a file it sends a plain alert that never reaches the extension).
@@ -744,12 +745,28 @@ Every payload needs `"aps": {"alert": {"title": "x", "body": "hello"}, "mutable-
 | Own room message | `"from": "team@muc.example.com", "muc_nick": "<your nick there>", "to": "me@example.com"` | Nothing shown, `droppedOwnRoomMessage` |
 | Another account | `"from": "alice@example.com", "to": "someone-else@example.com"` | Nothing shown, `droppedOtherAccount` |
 | After logout | `"from": "alice@example.com"`, sent after signing out | Nothing shown, `droppedSignedOut` |
+| Mentions-only room, plain text | `"from": "team@muc.example.com", "muc_nick": "alice", "to": "me@example.com"`, body `Anyone for lunch?` | Nothing shown, `droppedNotMentioned` |
+| Mentions-only room, mention | Same, body `@<your nick> lunch?`, `<your nick>: lunch?` or `@all lunch?` | Normal alert |
+| Mentions-only room, encrypted | Same, body `[OpenPGP-encrypted message]` | Normal alert |
 | Room set to Off | `"from": "<a room set to Off>", "muc_nick": "Alice", "to": "me@example.com"`, after the app ran with that level | Nothing shown, `droppedQuietRoom` |
 | Control | `"from": "alice@example.com", "to": "me@example.com"` | Normal alert |
 | Before first unlock | Any payload, after a restart and before unlocking | Neutral `Fluux` alert, no drop |
 
-Read `droppedOwnRoomMessage`, `droppedOtherAccount`, `droppedSignedOut` and `droppedQuietRoom` in the notification
-diagnostic.
+The room cases need the room at Mentions only on the signed-in device, joined at least once this session so the mirror
+lists it with your confirmed nick there. The list is rebuilt from the app: choosing All messages or Off removes the room at
+once, and a nick changed while the room is not joined removes it until the room is joined again.
+The app's web view gives each page an identity at document start and the plugin refuses a names write from any page but
+the latest, so a reload, including a live-reload one, cannot bring back a removed filter or undo a logout.
+
+Crafted pushes bypass the push gateway, so also send one real room message to the signed-in account's Mentions-only room
+through the development gateway (`pushdev.fluux.io`) while Fluux is closed, once without and once with a mention of your
+nick. The plain message must show nothing and record `droppedNotMentioned`; the mention must alert. If the plain one
+still shows and the diagnostic holds the paired `droppedNotMentioned` decision while the crafted plain control above is
+dropped, check the gateway's `apns-push-type: alert` header and the extension's filtering entitlement. Without that
+decision the extension did not judge the push as a drop: first check that it received an eligible payload (the room
+at Mentions only, its nick confirmed this session, readable text), and do not read the missing decision as iOS
+ignoring a drop.
+Read `droppedOwnRoomMessage`, `droppedOtherAccount`, `droppedSignedOut`, `droppedQuietRoom` and `droppedNotMentioned` in the notification diagnostic.
 
 ### Notification recipient ownership
 
@@ -759,8 +776,8 @@ custom `to` field is not a usable JID. When `to` names another account while the
 one, and after an explicit logout (the `NotificationSignedOut` marker), it drops the push instead; the
 entitlement above is required. The optional field accepts a bare/full JID and lets
 the extension suppress mismatched pushes; it is not required for rich presentation.
-Signed-in delivery without `to` retains sender, body, grouping, sound and routing, except for the own-room and
-Off-room drops under [Notification filtering entitlement](#notification-filtering-entitlement).
+Signed-in delivery without `to` retains sender, body, grouping, sound and routing, except for the own-room, Off-room and
+Mentions-only drops under [Notification filtering entitlement](#notification-filtering-entitlement).
 Neutral alerts omit sender, message body, attachments, routing data, sound and badge.
 Logout writes the signed-out marker with the revoked names and revokes mirror ownership before any system suggestion-deletion callbacks,
 and the extension rechecks ownership at handoff.

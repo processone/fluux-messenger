@@ -1,5 +1,7 @@
 import { describe, it, expect } from 'vitest'
-import { checkForMention, findMentionRanges, findIrcPrefixRange } from './mentionDetection'
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
+import { checkForMention, mentionsAll, findMentionRanges, findIrcPrefixRange } from './mentionDetection'
 
 describe('checkForMention', () => {
   describe('@nick pattern (anywhere in message)', () => {
@@ -220,5 +222,18 @@ describe('findIrcPrefixRange', () => {
 
   it('returns null for empty known nicks', () => {
     expect(findIrcPrefixRange('Holger: hey', new Set())).toBeNull()
+  })
+})
+
+// Intent: the iPhone notification extension drops a Mentions-only room push by this exact rule.
+// The Swift tests (scripts/native-tests/NotificationServiceTests.swift) read the same file.
+describe('shared mention fixture', () => {
+  const fixture = JSON.parse(
+    readFileSync(resolve(process.cwd(), '../../tests/fixtures/mention-detection.json'), 'utf8'),
+  ) as { cases: { id: string; nick: string; body: string; mention: boolean; all: boolean }[] }
+
+  it.each(fixture.cases.map(c => [c.id, c] as const))('%s', (_id, c) => {
+    expect(checkForMention(c.body, c.nick)).toBe(c.mention)
+    expect(mentionsAll(c.body)).toBe(c.all)
   })
 })

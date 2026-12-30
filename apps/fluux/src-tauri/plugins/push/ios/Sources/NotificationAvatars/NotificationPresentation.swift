@@ -25,6 +25,50 @@ struct SenderTitle {
     }
 }
 
+/// Twin of `checkForMention` and `mentionsAll` in the SDK (`mentionDetection.ts`); only their tests
+/// (the SDK vitest and the Swift `mentions-only` scenario) share `tests/fixtures/mention-detection.json`. A match here keeps the alert, so a difference
+/// between the engines may only err toward matching.
+enum RoomMention {
+    /// Minimum nick length for a bare `nick ` at the start (UTF-16 units, as in JavaScript).
+    static let bareNickMinLength = 5
+
+    static func mentions(_ body: String, nick: String) -> Bool {
+        guard !body.isEmpty else { return false }
+        return mentionsNick(body, nick: nick) || mentionsAll(body)
+    }
+
+    /// JavaScript's `\s`, which differs from ICU's: it includes U+FEFF and leaves out U+0085.
+    private static let space = "\\t\\n\\x0B\\f\\r \\u00A0\\u1680\\u2000-\\u200A\\u2028\\u2029\\u202F\\u205F\\u3000\\uFEFF"
+
+    static func mentionsNick(_ body: String, nick: String) -> Bool {
+        guard !nick.isEmpty, !body.isEmpty else { return false }
+        let escaped = NSRegularExpression.escapedPattern(for: nick)
+        // `\z` is the end of input only, as JavaScript's `$` is.
+        if matches("@\(escaped)(?=[\(space).,;:!?)\"'\\]|]|\\z)", in: body) { return true }
+        if matches("^\(escaped)[,:]", in: body) { return true }
+        return nick.utf16.count >= bareNickMinLength && matches("^\(escaped)[\(space)]", in: body)
+    }
+
+    /// `@all` not followed by an ASCII word character, which is JavaScript's `\b` after a letter. The successor is
+    /// read case-sensitively: ICU would fold U+212A (Kelvin sign) to `k` and miss a mention the SDK finds.
+    static func mentionsAll(_ body: String) -> Bool {
+        guard let regex = try? NSRegularExpression(pattern: "@all", options: [.caseInsensitive]) else { return false }
+        let text = body as NSString
+        return regex.matches(in: body, range: NSRange(location: 0, length: text.length)).contains { match in
+            let end = match.range.location + match.range.length
+            guard end < text.length else { return true }
+            let next = text.character(at: end)
+            let isWord = (48...57).contains(next) || (65...90).contains(next) || (97...122).contains(next) || next == 95
+            return !isWord
+        }
+    }
+
+    private static func matches(_ pattern: String, in body: String) -> Bool {
+        guard let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) else { return false }
+        return regex.firstMatch(in: body, range: NSRange(body.startIndex..., in: body)) != nil
+    }
+}
+
 /// Builds communication metadata without changing the APNs payload or conversation routing.
 enum NotificationPresentation {
     static func belongsToSignedInAccount(_ content: UNNotificationContent, names: SharedNames) -> Bool {
@@ -36,13 +80,14 @@ enum NotificationPresentation {
 
     /// Why a push is handed back empty. The entitlement turns empty content into no notification;
     /// without it the push shows anyway, so nothing here may depend on the drop succeeding.
-    enum Drop: Equatable { case ownRoomMessage, otherAccount, signedOut, quietRoom }
+    enum Drop: Equatable { case ownRoomMessage, otherAccount, signedOut, quietRoom, notMentioned }
 
     /// XMPP addresses are case-insensitive, so a `to` that differs from the mirrored account only in letter case
     /// is the same account and keeps today's alert.
     /// A drop needs a readable fact, never an absence: `SharedNames.load` returns an empty mirror for a
     /// missing or unreadable file too. `signedOut` comes from the explicit logout marker alone.
-    static func drop(for content: UNNotificationContent, names: SharedNames, signedOut: Bool) -> Drop? {
+    static func drop(for content: UNNotificationContent, names: SharedNames, signedOut: Bool,
+                     activity: @autoclosure () -> String = PreviewWords.localized.activity) -> Drop? {
         guard let account = names.account, bareJid(account) == account else {
             return names.account == nil && signedOut ? .signedOut : nil
         }
@@ -50,7 +95,28 @@ enum NotificationPresentation {
            let bare = bareJid(recipient), bare.lowercased() != account.lowercased() { return .otherAccount }
         guard belongsToSignedInAccount(content, names: names) else { return nil }
         if isOwnRoomMessage(content, names: names) { return .ownRoomMessage }
-        return isQuietRoomMessage(content, names: names) ? .quietRoom : nil
+        if isQuietRoomMessage(content, names: names) { return .quietRoom }
+        return isUnmentionedRoomMessage(content, names: names, activity: activity()) ? .notMentioned : nil
+    }
+
+    /// Bodies the gateway or app writes in place of a message's text. They say nothing about a mention.
+    private static let genericBodies: Set<String> = ["New message", "New activity"]
+
+    /// A readable push from a room at Mentions only whose text names neither the user's room nick (by the
+    /// app's rule) nor everyone. The text is the whole push body, quoted lines included, so a doubtful case
+    /// alerts. Anything this cannot judge answers false: encrypted, generic or blank text, an unknown own nick,
+    /// a room the mirror does not list at Mentions only, and a room at All messages.
+    /// `activity` is the generic wording the push would be shown with: the signed-in account's published wording,
+    /// which can differ from the device language.
+    static func isUnmentionedRoomMessage(_ content: UNNotificationContent, names: SharedNames,
+                                         activity: @autoclosure () -> String = PreviewWords.localized.activity) -> Bool {
+        guard let from = sender(of: content.userInfo, names: names), let bare = bareJid(from),
+              names.rooms[bare] != nil, names.mentionsOnlyRooms.contains(bare), !names.quietRooms.contains(bare),
+              let nick = names.roomParticipants[bare]?.ownNick, !nick.isEmpty else { return false }
+        let text = NotificationContent.transportBody(content.body, encrypted: content.userInfo["encrypted"] as? Bool, activity: activity())
+        guard text.transport == .preservedText,
+              !genericBodies.union([PreviewWords.localized.activity]).contains(content.body.trimmingCharacters(in: .whitespacesAndNewlines)) else { return false }
+        return !RoomMention.mentions(content.body, nick: nick)
     }
 
     /// The sender as `from`, with a known room's occupant nick taken from `muc_nick` when the

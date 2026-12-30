@@ -13,6 +13,8 @@ pub struct SenderNames {
     room_participants: std::collections::HashMap<String, RoomParticipants>,
     #[serde(default, rename = "quietRooms")]
     quiet_rooms: Vec<String>,
+    #[serde(default, rename = "mentionsOnlyRooms")]
+    mentions_only_rooms: Vec<String>,
     pub account: Option<String>,
     #[serde(default, rename = "preserveIfEmpty")]
     preserve_if_empty: bool,
@@ -20,6 +22,10 @@ pub struct SenderNames {
     /// showing a neutral alert, which it cannot do for an empty mirror alone.
     #[serde(default, rename = "signedOut", skip_serializing_if = "std::ops::Not::not")]
     signed_out: bool,
+    /// Identifies the page that sent the write; the native side refuses one from a page that is no longer the
+    /// last to register through the web view's message channel.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    document: Option<String>,
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -64,6 +70,32 @@ mod tests {
         .unwrap();
         let forwarded = serde_json::to_value(names).unwrap();
         assert_eq!(forwarded["quietRooms"], serde_json::json!(["team@muc.example.com"]));
+    }
+
+    #[test]
+    fn bridge_preserves_mentions_only_rooms() {
+        let names: SenderNames = serde_json::from_value(serde_json::json!({
+            "contacts": {}, "rooms": { "team@muc.example.com": "Team" },
+            "account": "me@example.com", "mentionsOnlyRooms": ["team@muc.example.com"]
+        }))
+        .unwrap();
+        let forwarded = serde_json::to_value(names).unwrap();
+        assert_eq!(forwarded["mentionsOnlyRooms"], serde_json::json!(["team@muc.example.com"]));
+    }
+
+    #[test]
+    fn bridge_forwards_the_page_identity_only_when_set() {
+        let tagged: SenderNames = serde_json::from_value(serde_json::json!({
+            "contacts": {}, "rooms": {}, "account": null, "document": "page-1"
+        }))
+        .unwrap();
+        let forwarded = serde_json::to_value(tagged).unwrap();
+        assert_eq!(forwarded["document"], serde_json::json!("page-1"));
+        let plain: SenderNames = serde_json::from_value(serde_json::json!({
+            "contacts": {}, "rooms": {}, "account": null
+        }))
+        .unwrap();
+        assert!(serde_json::to_value(plain).unwrap().get("document").is_none());
     }
 
     #[test]

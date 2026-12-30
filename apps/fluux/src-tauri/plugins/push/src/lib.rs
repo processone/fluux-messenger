@@ -361,6 +361,17 @@ mod platform {
             ])
             .setup(|app, api| {
                 let handle = api.register_ios_plugin(init_plugin_push)?;
+                // A bundled launch needs no call: the native side trusts only the bundle until told a server.
+                // The origin cannot live in static plugin config, because the CLI rewrites only `devUrl` to the
+                // device-reachable address; the web view is created after setup, so this lands before its first document.
+                if tauri::is_dev() {
+                    if let Some(origin) = app.config().build.dev_url.as_ref().map(|url| url.origin().ascii_serialization()) {
+                        handle.run_mobile_plugin::<()>(
+                            "configureOrigin",
+                            serde_json::json!({ "developmentOrigin": origin }),
+                        )?;
+                    }
+                }
                 app.manage(Push(handle));
                 Ok(())
             })

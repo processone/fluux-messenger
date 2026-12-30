@@ -52,6 +52,37 @@ struct SharedRoomParticipants: Codable {
     let nicks: [String]
 }
 
+/// Tells which page of the app may write names. A Tauri command outlives the page that sent it, so one still in
+/// flight when the page reloads can reach the plugin after the new page's revocation or logout. The web view
+/// reports each main-frame document through its own message channel, ordered by the page lifecycle and not by
+/// Tauri's per-command tasks, and a names write is admitted only from the document reported last. Writes reach
+/// this type from the iPhone plugin only; one that names no document is never admitted.
+/// Registered from the main thread and read from the mirror queue.
+final class ActiveDocument {
+    private let lock = NSLock()
+    private var current: String?
+
+    var registered: String? {
+        lock.lock(); defer { lock.unlock() }
+        return current
+    }
+
+    func register(_ document: String) {
+        lock.lock(); defer { lock.unlock() }
+        current = document
+    }
+
+    func admit(_ names: SharedNames) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        guard let document = names.document else { return false }
+        return document == current
+    }
+}
+
+struct StaleDocument: Error, LocalizedError {
+    var errorDescription: String? { "The names write came from a page that was replaced" }
+}
+
 /// App Group schema shared by the push plugin, notification extension and App Intents.
 struct SharedNames: Codable {
     var contacts: [String: String] = [:]
@@ -60,6 +91,9 @@ struct SharedNames: Codable {
     var roomParticipants: [String: SharedRoomParticipants] = [:]
     /// Rooms whose notification level is Off: the extension drops their pushes, so they are never shown or counted.
     var quietRooms: [String] = []
+    /// Rooms whose notification level is Mentions only. A room missing from both lists is not known to be at
+    /// that level, so its pushes keep alerting.
+    var mentionsOnlyRooms: [String] = []
     var conversations: [ShortcutConversation] = []
     var account: String?
     /// Set by the names writer: changes with the account and is never derived from it.
@@ -68,6 +102,8 @@ struct SharedNames: Codable {
     /// Input only, from an explicit logout. It is never stored in the names file: the extension reads
     /// `NotificationMirror.isSignedOut` instead, because an unreadable names file also loads as empty.
     var signedOut = false
+    /// Input only: the page that sent this write.
+    var document: String?
 
     init(contacts: [String: String] = [:], rooms: [String: String] = [:],
          avatars: [String: String] = [:], account: String? = nil) {
@@ -77,7 +113,7 @@ struct SharedNames: Codable {
         self.account = account
     }
 
-    enum CodingKeys: String, CodingKey { case contacts, rooms, avatars, roomParticipants, quietRooms, conversations, account, publication, preserveIfEmpty, signedOut }
+    enum CodingKeys: String, CodingKey { case contacts, rooms, avatars, roomParticipants, quietRooms, mentionsOnlyRooms, conversations, account, publication, preserveIfEmpty, signedOut, document }
 
     init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
@@ -87,10 +123,12 @@ struct SharedNames: Codable {
         avatars = try values.decodeIfPresent([String: String].self, forKey: .avatars) ?? [:]
         roomParticipants = try values.decodeIfPresent([String: SharedRoomParticipants].self, forKey: .roomParticipants) ?? [:]
         quietRooms = try values.decodeIfPresent([String].self, forKey: .quietRooms) ?? []
+        mentionsOnlyRooms = try values.decodeIfPresent([String].self, forKey: .mentionsOnlyRooms) ?? []
         account = try values.decodeIfPresent(String.self, forKey: .account)
         publication = try values.decodeIfPresent(String.self, forKey: .publication)
         preserveIfEmpty = try values.decodeIfPresent(Bool.self, forKey: .preserveIfEmpty) ?? false
         signedOut = try values.decodeIfPresent(Bool.self, forKey: .signedOut) ?? false
+        document = try values.decodeIfPresent(String.self, forKey: .document)
     }
 
     func encode(to encoder: Encoder) throws {
@@ -101,6 +139,7 @@ struct SharedNames: Codable {
         try values.encode(avatars, forKey: .avatars)
         try values.encode(roomParticipants, forKey: .roomParticipants)
         try values.encode(quietRooms, forKey: .quietRooms)
+        try values.encode(mentionsOnlyRooms, forKey: .mentionsOnlyRooms)
         try values.encodeIfPresent(account, forKey: .account)
         try values.encodeIfPresent(publication, forKey: .publication)
     }
@@ -195,6 +234,7 @@ enum NotificationMirror {
             }
             names.avatars = input.avatars.filter { validHash($0.value) }
             names.quietRooms = input.quietRooms.filter { input.rooms[$0] != nil }
+            names.mentionsOnlyRooms = input.mentionsOnlyRooms.filter { input.rooms[$0] != nil && !input.quietRooms.contains($0) }
             // A suspended connection has no live occupancy; retain the last snapshot for retained rooms.
             let previous = old.account == input.account ? old.roomParticipants : [:]
             names.roomParticipants = previous.merging(input.roomParticipants) { _, current in current }
@@ -210,7 +250,9 @@ enum NotificationMirror {
                                              options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
         let retained = Set(names.avatars.values.map { $0 + ".jpg" })
         for url in (try? files.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)) ?? [] {
-            if !retained.contains(url.lastPathComponent) { try files.removeItem(at: url) }
+            // The names are already published; a leftover image is unreferenced, so a failed removal must not
+            // make the write look like it failed.
+            if !retained.contains(url.lastPathComponent) { try? files.removeItem(at: url) }
         }
         confirm()
     }

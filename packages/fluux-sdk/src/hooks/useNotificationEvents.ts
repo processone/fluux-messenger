@@ -8,7 +8,7 @@ import type { Conversation, Message, Room, RoomMessage } from '../core/types'
 import { isNoLocalStore } from '../core/types/message-internal'
 import { isSpamModerated } from '../utils/moderation'
 import { getBareJid } from '../core/jid'
-import { checkForMention } from '../core/mentionDetection'
+import { checkForMention, mentionsAll } from '../core/mentionDetection'
 import { notifyLevelForArrival, resolveNotifyLevel } from '../core/notifyLevel'
 import { findNotificationMessage, isNotificationMessageReady, isNotificationMessageUnread, resolveNotificationMessage } from '../utils/notificationMessage'
 import { subscribeMessageCacheUpdates } from '../utils/messageCacheUpdates'
@@ -200,7 +200,7 @@ export function useNotificationEvents(handlers: NotificationEventHandlers): void
       if (!room.joined || message.isRetracted || !isNotificationMessageUnread(message, room.readPointer) ||
         !isVisibleRoomMessage(room, message, state.messages.get(room.jid))) return
       // Mentions sealed inside a payload become observable only after recovery.
-      const isMention = message.isMentionAll || checkForMention(message.body, room.nickname) || /@all\b/i.test(message.body)
+      const isMention = message.isMentionAll || checkForMention(message.body, room.nickname) || mentionsAll(message.body)
       const recovered = { ...message, isMention }
       const result = shouldNotifyRoom(recovered, {
         isActive: room.jid === state.activeRoomJid,
