@@ -287,6 +287,8 @@
             },
             "trustButton": "Diesem Schlüssel vertrauen",
             "resetSession": "Sitzung zurücksetzen",
+            "confirmRepair": "Sitzung reparieren",
+            "repairPrompt": "Direkt mit diesem Gerät Schlüssel austauschen und eine neue Sitzung starten? Bisher unlesbare Nachrichten bleiben unlesbar.",
             "resetSessionDone": "Neue Sitzung gestartet. Nachrichten, die sich zuvor nicht öffnen ließen, bleiben unlesbar.",
             "resetSessionFailed": "Die Sitzung konnte nicht zurückgesetzt werden. Prüfen Sie Ihre Verbindung und versuchen Sie es erneut.",
             "acceptDowngradeButton": "Ältere OMEMO-Version zulassen",

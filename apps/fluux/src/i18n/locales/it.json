@@ -287,6 +287,8 @@
             },
             "trustButton": "Fidati di questa chiave",
             "resetSession": "Reimposta sessione",
+            "confirmRepair": "Ripara sessione",
+            "repairPrompt": "Scambiare le chiavi direttamente con questo dispositivo per avviare una nuova sessione? I messaggi illeggibili rimarranno tali.",
             "resetSessionDone": "Nuova sessione avviata. I messaggi che non è stato possibile aprire restano illeggibili.",
             "resetSessionFailed": "Impossibile reimpostare la sessione. Controlla la connessione e riprova.",
             "acceptDowngradeButton": "Consenti la versione precedente di OMEMO",

@@ -284,6 +284,8 @@
             },
             "trustButton": "Treysta þessum lykli",
             "resetSession": "Endurstilla lotu",
+            "confirmRepair": "Gera við lotu",
+            "repairPrompt": "Skiptast á lyklum beint við þetta tæki til að hefja nýja lotu? Ólæsileg skilaboð verða áfram ólæsileg.",
             "resetSessionDone": "Ný lota er hafin. Skilaboð sem ekki var hægt að opna áður verða áfram ólæsileg.",
             "resetSessionFailed": "Ekki tókst að endurstilla lotuna. Athugaðu tenginguna og reyndu aftur.",
             "acceptDowngradeButton": "Leyfa eldri útgáfu OMEMO",

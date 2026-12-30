@@ -285,6 +285,8 @@
             },
             "trustButton": "Trust this key",
             "resetSession": "Reset session",
+            "confirmRepair": "Repair session",
+            "repairPrompt": "Send a direct key exchange to this device to start a new session? Previously unreadable messages will remain unreadable.",
             "resetSessionDone": "New session started. Messages that could not be opened before stay unreadable.",
             "resetSessionFailed": "Couldn't reset the session. Check your connection and try again.",
             "acceptDowngradeButton": "Allow the older OMEMO version",

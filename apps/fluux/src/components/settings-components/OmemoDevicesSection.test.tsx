@@ -227,6 +227,8 @@ describe('OmemoDevicesSection', () => {
     const button = await screen.findByRole('button', { name: 'contacts.encryption.resetSession' })
     expect(screen.getByTestId('omemo-list-omemo2')).toContainElement(button)
     fireEvent.click(button)
+    expect(plugin.resetSession).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByText('contacts.encryption.confirmRepair'))
     await waitFor(() => expect(useToastStore.getState().toasts).toMatchObject([{ type: 'success', message: 'contacts.encryption.resetSessionDone' }]))
     expect(plugin.resetSession.mock.calls).toEqual([['me@example.com', '333']])
   })

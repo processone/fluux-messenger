@@ -721,13 +721,15 @@ export class Chat extends BaseModule {
     const recover = holdInboundRecovery(stanza)
     try {
       const current = () => scope.isCurrent() && jid === this.deps.getCurrentJid() && manager === this.deps.getE2EEManager?.()
+      const nick = getResource(stanza.attrs.from ?? '')
       if (isRoomOmemo(stanza)) this.deps.flushRoomOccupants?.(peer)
       await decryptStanzaInPlace(stanza, manager, peer, 'live', {
         roomStore: this.deps.stores?.room,
         isSelfOutgoing, historicalDelivery: !!delayed, presenceHidden, entityKind: this.badgeEntityKind(stanza),
+        canRepairDirectSession: () => current() &&
+          !isPresenceHiddenFrom({ peer, isSelfOutgoing }, ownBareJid, this.deps.stores?.roster),
         canRepairRoomSession: author => {
           const joined = this.deps.stores?.room.getRoom(peer)
-          const nick = getResource(stanza.attrs.from ?? '')
           return current() && !!joined?.joined && !!nick && getBareJid(joined.occupants.get(nick)?.jid ?? '') === author &&
             !isPresenceHiddenFrom({ peer: author, isSelfOutgoing: false }, ownBareJid, this.deps.stores?.roster)
         },

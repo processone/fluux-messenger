@@ -645,10 +645,10 @@ describe('Chat E2EE wiring', () => {
     })
 
     it.each([
-      { sender: 'a contact who may see our presence', subscription: 'from', repaired: 1 },
-      { sender: 'a contact who may not', subscription: 'to', repaired: 0 },
-      { sender: 'a stranger', subscription: undefined, repaired: 0 },
-    ])('repairs a missing session only for a sender allowed to see our presence: $sender', async ({ subscription, repaired }) => {
+      { sender: 'a contact who may see our presence', subscription: 'from' },
+      { sender: 'a contact who may not', subscription: 'to' },
+      { sender: 'a stranger', subscription: undefined },
+    ])('never repairs a missing session before consent: $sender', async ({ subscription }) => {
       const decrypt = vi.spyOn(manager, 'decryptInbound').mockResolvedValue({
         status: 'broken-session', senderDevice: { jid: 'bob@example.com', deviceId: '1' },
         securityContext: { protocolId: 'dummy', trust: 'untrusted' },
@@ -663,7 +663,7 @@ describe('Chat E2EE wiring', () => {
         ...captured[0].children.filter((c) => typeof c === 'string' || c.name !== 'active')))
       await vi.waitFor(() => expect(decrypt).toHaveBeenCalledTimes(1))
       await new Promise((r) => setTimeout(r, 0))
-      expect(repair).toHaveBeenCalledTimes(repaired)
+      expect(repair).not.toHaveBeenCalled()
     })
 
     it('hides our presence while there is no roster to ask', async () => {

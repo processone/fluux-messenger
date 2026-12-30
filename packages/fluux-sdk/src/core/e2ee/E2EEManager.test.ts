@@ -1529,7 +1529,9 @@ describe('E2EEManager — repairSession', () => {
     ;(plugin as E2EEPlugin).repairSession = repair
     await mgr.register(plugin)
 
-    const ok = await mgr.repairSession(target)
+    expect(await mgr.repairSession(target)).toBe(false)
+    expect(repair).not.toHaveBeenCalled()
+    const ok = await mgr.repairSession(target, undefined, undefined, { userConfirmed: true })
 
     expect(ok).toBe(true)
     expect(repair).toHaveBeenCalledTimes(1)
@@ -1557,7 +1559,7 @@ describe('E2EEManager — repairSession', () => {
     })
     await mgr.register(plugin)
 
-    expect(await mgr.repairSession(target)).toBe(false)
+    expect(await mgr.repairSession(target, undefined, undefined, { userConfirmed: true })).toBe(false)
     expect(calls.some((c) => c.level === 'warn' && c.message.includes('repairSession failed'))).toBe(true)
     expect(plugin.closedHandles).toBe(1) // handle still closed on failure
   })

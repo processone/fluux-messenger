@@ -286,6 +286,8 @@
             },
             "trustButton": "Zaupaj temu ključu",
             "resetSession": "Ponastavi sejo",
+            "confirmRepair": "Popravi sejo",
+            "repairPrompt": "Želite neposredno izmenjati ključe s to napravo in začeti novo sejo? Neberljiva sporočila bodo ostala neberljiva.",
             "resetSessionDone": "Začeta je nova seja. Sporočila, ki jih prej ni bilo mogoče odpreti, ostanejo neberljiva.",
             "resetSessionFailed": "Seje ni bilo mogoče ponastaviti. Preverite povezavo in poskusite znova.",
             "acceptDowngradeButton": "Dovoli starejšo različico OMEMO",

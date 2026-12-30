@@ -284,6 +284,8 @@
             },
             "trustButton": "信任此密钥",
             "resetSession": "重置会话",
+            "confirmRepair": "修复会话",
+            "repairPrompt": "是否直接与此设备交换密钥以启动新会话？之前无法读取的消息仍将无法读取。",
             "resetSessionDone": "已开始新会话。之前无法打开的消息仍然无法读取。",
             "resetSessionFailed": "无法重置会话。请检查网络连接后重试。",
             "acceptDowngradeButton": "允许使用旧版 OMEMO",

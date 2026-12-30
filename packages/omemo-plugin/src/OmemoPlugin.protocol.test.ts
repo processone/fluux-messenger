@@ -423,10 +423,10 @@ describe('session repair', () => {
       attemptedTransport = stanza
       throw new Error('connection lost before send')
     }
-    await expect(alice.p.repairSession(aHandle, 'bob@x', broken.senderDevice)).rejects.toThrow('ratchet write failed')
+    await expect(alice.p.repairSession(aHandle, 'bob@x', broken.senderDevice, { userConfirmed: true })).rejects.toThrow('ratchet write failed')
     expect(attemptedTransport).toBeUndefined()
     storage.put = put
-    await expect(alice.p.repairSession(aHandle, 'bob@x', broken.senderDevice)).rejects.toThrow('connection lost before send')
+    await expect(alice.p.repairSession(aHandle, 'bob@x', broken.senderDevice, { userConfirmed: true })).rejects.toThrow('connection lost before send')
     expect(await aliceStore.listSessions('bob@x', bob.deviceId)).toHaveLength(1)
     await expect(alice.p.decrypt(aHandle, claim(alice.p, missing), {})).rejects.toMatchObject({ code: 'malformed-data' })
     expect(await aliceStore.listSessions('bob@x', sibling.deviceId)).toEqual(siblingSessions)
@@ -435,7 +435,7 @@ describe('session repair', () => {
     const siblingAfterSend = await aliceStore.listSessions('bob@x', sibling.deviceId)
     const sent: unknown[] = []
     alice.c.ctx.xmpp.sendStanza = async (stanza) => { sent.push(stanza) }
-    await alice.p.repairSession(aHandle, 'bob@x', broken.senderDevice)
+    await alice.p.repairSession(aHandle, 'bob@x', broken.senderDevice, { userConfirmed: true })
     expect(sent).toEqual([attemptedTransport])
     const stanza = sent[0] as { children: Array<{ name: string; children: Array<{ name: string }> }> }
     const encrypted = stanza.children[0]

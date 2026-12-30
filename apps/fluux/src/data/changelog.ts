@@ -44,7 +44,7 @@ export const changelog: ChangelogEntry[] = [
     }, {
       type: 'fixed',
       items: [
-        'After losing a local OMEMO 2 session, Fluux can automatically restore encryption for new private room messages from contacts who can see your presence.',
+        'In chats and private rooms, Fluux detects broken OMEMO and OMEMO 2 sessions and asks before starting a new session with the affected device. Earlier unreadable messages stay unreadable.',
       ],
     }],
   },

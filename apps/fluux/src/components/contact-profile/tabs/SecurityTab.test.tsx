@@ -67,6 +67,8 @@ describe('SecurityTab key list', () => {
       renderTab(encrypted([{ protocolId: 'omemo:2', displayName: 'OMEMO', inUse: true, identities: [device, identity({ id: '8' })] }]), noop, onResetSession)
       const button = screen.getByRole('button', { name: 'contacts.encryption.resetSession' })
       fireEvent.click(button)
+      expect(onResetSession).not.toHaveBeenCalled()
+      fireEvent.click(screen.getByText('contacts.encryption.confirmRepair'))
       expect(button).toBeDisabled()
       fireEvent.click(button)
       expect(onResetSession.mock.calls).toEqual([['omemo:2', device]])

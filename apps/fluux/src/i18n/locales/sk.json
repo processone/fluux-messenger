@@ -285,6 +285,8 @@
             },
             "trustButton": "Dôverovať tomuto kľúču",
             "resetSession": "Obnoviť reláciu",
+            "confirmRepair": "Opraviť reláciu",
+            "repairPrompt": "Vymeniť si kľúče priamo s týmto zariadením a začať novú reláciu? Nečitateľné správy zostanú nečitateľné.",
             "resetSessionDone": "Začala sa nová relácia. Správy, ktoré sa predtým nedali otvoriť, zostanú nečitateľné.",
             "resetSessionFailed": "Reláciu sa nepodarilo obnoviť. Skontrolujte pripojenie a skúste to znova.",
             "acceptDowngradeButton": "Povoliť staršiu verziu OMEMO",

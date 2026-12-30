@@ -286,6 +286,8 @@
             },
             "trustButton": "Confia en aquesta clau",
             "resetSession": "Reinicia la sessió",
+            "confirmRepair": "Repara la sessió",
+            "repairPrompt": "Vols intercanviar claus directament amb aquest dispositiu per iniciar una sessió nova? Els missatges il·legibles ho continuaran sent.",
             "resetSessionDone": "S’ha iniciat una sessió nova. Els missatges que no s’havien pogut obrir continuaran il·legibles.",
             "resetSessionFailed": "No s’ha pogut reiniciar la sessió. Comproveu la connexió i torneu-ho a provar.",
             "acceptDowngradeButton": "Permet la versió antiga d’OMEMO",

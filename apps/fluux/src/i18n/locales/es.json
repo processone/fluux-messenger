@@ -286,6 +286,8 @@
             },
             "trustButton": "Confiar en esta clave",
             "resetSession": "Restablecer sesión",
+            "confirmRepair": "Reparar sesión",
+            "repairPrompt": "¿Intercambiar claves directamente con este dispositivo para iniciar una nueva sesión? Los mensajes ilegibles seguirán siéndolo.",
             "resetSessionDone": "Se ha iniciado una sesión nueva. Los mensajes que no se pudieron abrir antes seguirán siendo ilegibles.",
             "resetSessionFailed": "No se pudo restablecer la sesión. Comprueba tu conexión e inténtalo de nuevo.",
             "acceptDowngradeButton": "Permitir la versión anterior de OMEMO",

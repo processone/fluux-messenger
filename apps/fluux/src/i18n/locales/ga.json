@@ -284,6 +284,8 @@
             },
             "trustButton": "Iontaoibh a bheith agat as an eochair seo",
             "resetSession": "Athshocraigh an seisiún",
+            "confirmRepair": "Deisigh an seisiún",
+            "repairPrompt": "An malartófar eochracha go díreach leis an ngléas seo chun seisiún nua a thosú? Fanfaidh na teachtaireachtaí doléite mar atá.",
             "resetSessionDone": "Tosaíodh seisiún nua. Fanfaidh na teachtaireachtaí nárbh fhéidir a oscailt roimhe seo doléite.",
             "resetSessionFailed": "Níorbh fhéidir an seisiún a athshocrú. Seiceáil do cheangal agus bain triail eile as.",
             "acceptDowngradeButton": "Ceadaigh an seanleagan de OMEMO",

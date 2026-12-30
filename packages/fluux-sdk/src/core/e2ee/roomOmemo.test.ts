@@ -11,9 +11,9 @@ import { NS_MUC_USER, NS_STANZA_ID } from '../namespaces'
 
 const room = 'team@conference.example.org'
 const author = 'author@example.org'
-function setup() {
+function setup(version = 'omemo2') {
   const stanza = xml('message', { from: room + '/nick', type: 'groupchat', id: 'm' },
-    xml('body', {}, 'public fallback'), xml('encrypted', { xmlns: 'urn:xmpp:omemo:2' }, 'sealed'),
+    xml('body', {}, 'public fallback'), xml('encrypted', { xmlns: version === 'legacy' ? 'eu.siacs.conversations.axolotl' : 'urn:xmpp:omemo:2' }, 'sealed'),
     xml('stanza-id', { xmlns: NS_STANZA_ID, by: room, id: 'archive' }))
   const plugin = { descriptor: { id: 'omemo:2' } }
   const decrypt = vi.fn(async () => ({
@@ -88,25 +88,28 @@ it('restores a previously authenticated room row by archive ID without reopening
   }
 })
 
-it('requests direct OMEMO 2 repair only for a live author who may see our presence', async () => {
+it.each(['legacy', 'omemo2'])('offers %s repair only for a live author and waits for confirmation', async version => {
   const stores = createMockStores()
   const joined = createMockRoom(room, { joined: true })
   joined.omemoEligible = true
   joined.occupants.set('nick', { nick: 'nick', jid: author, affiliation: 'member', role: 'participant' })
   stores.room.getRoom.mockReturnValue(joined)
-  const { manager } = setup()
-  const senderDevice = { jid: author, deviceId: '7', version: 'omemo2' }
+  const { manager } = setup(version)
+  const senderDevice = { jid: author, deviceId: '7', version }
+  const offer = vi.fn()
+  Object.assign(manager, { sessionRepairs: { offer } })
   manager.decryptInbound = manager.decryptArchive = vi.fn().mockResolvedValue({
     status: 'broken-session', senderDevice, securityContext: { protocolId: 'omemo:2', trust: 'untrusted' },
   })
   manager.repairSession = vi.fn().mockResolvedValue(true)
   manager.getDiagnosticLogger = vi.fn().mockReturnValue({ warn: vi.fn() })
   const options = { roomStore: stores.room, canRepairRoomSession: (jid: string) => jid === author }
-  const archive = setup().stanza
+  const archive = setup(version).stanza
   archive.children.push(xml('x', { xmlns: NS_MUC_USER }, xml('item', { jid: author })))
   await decryptStanzaInPlace(archive, manager, room, 'archive', options)
-  await decryptStanzaInPlace(setup().stanza, manager, room, 'live', { ...options, canRepairRoomSession: () => false })
+  await decryptStanzaInPlace(setup(version).stanza, manager, room, 'live', { ...options, canRepairRoomSession: () => false })
+  expect(offer).not.toHaveBeenCalled()
+  await decryptStanzaInPlace(setup(version).stanza, manager, room, 'live', options)
   expect(manager.repairSession).not.toHaveBeenCalled()
-  await decryptStanzaInPlace(setup().stanza, manager, room, 'live', options)
-  expect(manager.repairSession).toHaveBeenCalledExactlyOnceWith({ kind: 'direct', peer: author }, senderDevice, 'omemo:2')
+  expect(offer).toHaveBeenCalledExactlyOnceWith(room, senderDevice, expect.any(Function))
 })

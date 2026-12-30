@@ -286,6 +286,8 @@
             },
             "trustButton": "Ufaj temu kluczowi",
             "resetSession": "Zresetuj sesję",
+            "confirmRepair": "Napraw sesję",
+            "repairPrompt": "Wymienić klucze bezpośrednio z tym urządzeniem, aby rozpocząć nową sesję? Nieczytelne wiadomości pozostaną nieczytelne.",
             "resetSessionDone": "Rozpoczęto nową sesję. Wiadomości, których nie udało się wcześniej otworzyć, pozostaną nieczytelne.",
             "resetSessionFailed": "Nie udało się zresetować sesji. Sprawdź połączenie i spróbuj ponownie.",
             "acceptDowngradeButton": "Zezwól na starszą wersję OMEMO",
