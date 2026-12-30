@@ -1,3 +1,5 @@
+import { storageKeys } from '@/utils/nativeLocalStorage'
+import { ROOM_OMEMO_PREFIX } from './roomOmemoPolicy'
 import { create } from 'zustand'
 import type { E2EEManager } from '@fluux/sdk'
 
@@ -7,7 +9,8 @@ type Protocol = typeof OMEMO_ID | typeof PGP_ID
 interface Selection { current: Protocol; previous?: Protocol }
 
 const isProtocol = (value: unknown): value is Protocol => value === OMEMO_ID || value === PGP_ID
-const storageKey = (account: string, peer: string) => `fluux:encryption-method:${JSON.stringify([account, peer])}`
+const METHOD_PREFIX = 'fluux:encryption-method:'
+const storageKey = (account: string, peer: string) => `${METHOD_PREFIX}${JSON.stringify([account, peer])}`
 
 function load(key: string): Selection | undefined {
   try {
@@ -20,6 +23,18 @@ function load(key: string): Selection | undefined {
 }
 
 const useSelections = create<{ selections: Record<string, Selection | undefined> }>(() => ({ selections: {} }))
+
+// Account and target form a JSON tuple. Include the separator to match only this account.
+export function clearEncryptionSelections(account: string): void {
+  const tuple = `[${JSON.stringify(account)},`
+  const matches = (key: string) => key.startsWith(METHOD_PREFIX + tuple) || key.startsWith(ROOM_OMEMO_PREFIX + tuple)
+  for (const key of storageKeys(localStorage)) {
+    if (matches(key)) localStorage.removeItem(key)
+  }
+  useSelections.setState(({ selections }) => ({
+    selections: Object.fromEntries(Object.entries(selections).filter(([key]) => !matches(key))),
+  }))
+}
 
 function save(key: string, selection: Selection) {
   try { localStorage.setItem(key, JSON.stringify(selection)) } catch { /* The notice still works for this session. */ }

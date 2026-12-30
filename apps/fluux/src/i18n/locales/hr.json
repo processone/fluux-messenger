@@ -1224,7 +1224,7 @@
                     "localFileExplanation": "Ključ je pohranjen u datoteci koju štite dozvole datoteka u Linuxu, a ne u sistemskom privjesku ključeva."
                 },
                 "eraseAction": "Izbriši lokalne OMEMO podatke",
-                "eraseWarning": "OMEMO ključevi, sesije i odluke o povjerenju ovog računa bit će trajno izbrisani s uređaja. Možda ćete izgubiti pristup nepročitanim porukama.",
+                "eraseWarning": "OMEMO ključevi, sesije i odluke o povjerenju ovog računa bit će trajno izbrisani s uređaja. Poruke šifrirane samo za ovaj uređaj mogu postati trajno nečitljive.",
                 "erased": "Lokalni OMEMO podaci ovog računa su izbrisani.",
                 "eraseFailed": "Nije moguće izbrisati lokalne OMEMO podatke ovog računa."
             },
@@ -1581,6 +1581,9 @@
         "logOut": "Odjava",
         "logoutConfirm": "Jeste li sigurni da se želite odspojiti?",
         "disconnect": "Odspoji",
+        "omemoCacheWarning": "Nakon brisanja predmemorije neke šifrirane poruke mogu postati trajno nečitljive na ovom uređaju. Ključevi OMEMO ostaju spremljeni.",
+        "removeOmemoDevice": "Ukloni ovaj uređaj i s popisa OMEMO na poslužitelju i izbriši njegove ključeve",
+        "omemoLogoutFailed": "Uklanjanje podataka OMEMO nije dovršeno. Provjerite vezu i pokušajte ponovno.",
         "cleanLocalData": "Obriši lokalne podatke (poruke, predmemorija)"
     },
     "changelog": {

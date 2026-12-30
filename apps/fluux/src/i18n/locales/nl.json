@@ -1222,7 +1222,7 @@
                     "localFileExplanation": "De sleutel staat in een bestand dat wordt beschermd door Linux-bestandsrechten, niet in de systeemsleutelbos."
                 },
                 "eraseAction": "Lokale OMEMO-gegevens wissen",
-                "eraseWarning": "Hiermee verwijder je de OMEMO-sleutels, sessies en vertrouwensbeslissingen van dit account definitief van dit apparaat. Ongelezen berichten zijn mogelijk niet meer toegankelijk.",
+                "eraseWarning": "Hiermee verwijder je de OMEMO-sleutels, sessies en vertrouwensbeslissingen van dit account definitief van dit apparaat. Berichten die alleen voor dit apparaat zijn versleuteld, kunnen voorgoed onleesbaar worden.",
                 "erased": "De lokale OMEMO-gegevens van dit account zijn gewist.",
                 "eraseFailed": "Kon de lokale OMEMO-gegevens van dit account niet wissen."
             },
@@ -1579,6 +1579,9 @@
         "logOut": "Uitloggen",
         "logoutConfirm": "Weet je zeker dat je wilt verbreken?",
         "disconnect": "Verbreken",
+        "omemoCacheWarning": "Na het wissen van de cache kunnen sommige versleutelde berichten op dit apparaat voorgoed onleesbaar zijn. Je OMEMO-sleutels blijven bewaard.",
+        "removeOmemoDevice": "Verwijder dit apparaat ook uit de OMEMO-lijsten op de server en wis de sleutels ervan",
+        "omemoLogoutFailed": "OMEMO is niet volledig verwijderd. Controleer je verbinding en probeer het opnieuw.",
         "cleanLocalData": "Lokale gegevens wissen (berichten, cache)"
     },
     "changelog": {

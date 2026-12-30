@@ -1057,7 +1057,7 @@
                     "localFileExplanation": "키는 운영 체제 키링이 아닌 Linux 파일 권한으로 보호되는 파일에 저장됩니다."
                 },
                 "eraseAction": "로컬 OMEMO 데이터 지우기",
-                "eraseWarning": "이 기기에 저장된 이 계정의 OMEMO 키, 세션, 신뢰 결정이 영구 삭제됩니다. 읽지 않은 메시지에 접근할 수 없게 될 수 있습니다.",
+                "eraseWarning": "이 기기에 저장된 이 계정의 OMEMO 키, 세션, 신뢰 결정이 영구 삭제됩니다. 이 기기 전용으로 암호화된 메시지를 영구적으로 읽지 못할 수 있습니다.",
                 "erased": "이 계정의 로컬 OMEMO 데이터를 지웠습니다.",
                 "eraseFailed": "이 계정의 로컬 OMEMO 데이터를 지울 수 없습니다."
             },
@@ -1579,6 +1579,9 @@
         "logOut": "로그아웃",
         "logoutConfirm": "연결을 끊으시겠습니까?",
         "disconnect": "연결 끊기",
+        "omemoCacheWarning": "캐시를 지우면 이 기기에서 일부 암호화된 메시지를 영구적으로 읽지 못할 수 있습니다. OMEMO 키는 유지됩니다.",
+        "removeOmemoDevice": "서버의 OMEMO 목록에서도 이 기기를 제거하고 기기 키 삭제",
+        "omemoLogoutFailed": "OMEMO 데이터를 모두 삭제하지 못했습니다. 연결을 확인하고 다시 시도하세요.",
         "cleanLocalData": "로컬 데이터 지우기 (메시지, 캐시)"
     },
     "changelog": {

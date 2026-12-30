@@ -1226,7 +1226,7 @@
                     "localFileExplanation": "Cheia este stocată într-un fișier protejat de permisiunile Linux, nu în inelul de chei al sistemului."
                 },
                 "eraseAction": "Șterge datele OMEMO locale",
-                "eraseWarning": "Cheile, sesiunile și deciziile de încredere OMEMO pentru acest cont vor fi șterse definitiv de pe dispozitiv. Poți pierde accesul la mesajele necitite.",
+                "eraseWarning": "Cheile, sesiunile și deciziile de încredere OMEMO pentru acest cont vor fi șterse definitiv de pe dispozitiv. Mesajele criptate doar pentru acest dispozitiv ar putea deveni definitiv ilizibile.",
                 "erased": "Datele OMEMO locale ale contului au fost șterse.",
                 "eraseFailed": "Datele OMEMO locale ale contului nu au putut fi șterse."
             },
@@ -1583,6 +1583,9 @@
         "logOut": "Deconectare",
         "logoutConfirm": "Ești sigur că vrei să te deconectezi?",
         "disconnect": "Deconectează",
+        "omemoCacheWarning": "După golirea memoriei cache, unele mesaje criptate ar putea deveni definitiv ilizibile pe acest dispozitiv. Cheile OMEMO se păstrează.",
+        "removeOmemoDevice": "Elimină dispozitivul și din listele OMEMO de pe server și șterge-i cheile",
+        "omemoLogoutFailed": "Eliminarea datelor OMEMO este incompletă. Verifică conexiunea și încearcă din nou.",
         "cleanLocalData": "Șterge datele locale (mesaje, cache)"
     },
     "changelog": {

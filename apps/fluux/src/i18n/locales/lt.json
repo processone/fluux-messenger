@@ -1226,7 +1226,7 @@
                     "localFileExplanation": "Raktas saugomas faile, kurį saugo „Linux“ failų prieigos teisės, o ne sistemos raktinė."
                 },
                 "eraseAction": "Ištrinti vietinius OMEMO duomenis",
-                "eraseWarning": "Šiame įrenginyje visam laikui bus ištrinti šios paskyros OMEMO raktai, seansai ir pasitikėjimo sprendimai. Galite nebegalėti perskaityti neskaitytų žinučių.",
+                "eraseWarning": "Šiame įrenginyje visam laikui bus ištrinti šios paskyros OMEMO raktai, seansai ir pasitikėjimo sprendimai. Tik šiam įrenginiui šifruotų žinučių gali nebepavykti perskaityti.",
                 "erased": "Šios paskyros vietiniai OMEMO duomenys ištrinti.",
                 "eraseFailed": "Nepavyko ištrinti šios paskyros vietinių OMEMO duomenų."
             },
@@ -1583,6 +1583,9 @@
         "logOut": "Atsijungti",
         "logoutConfirm": "Ar tikrai norite atsijungti?",
         "disconnect": "Atsijungti",
+        "omemoCacheWarning": "Išvalius podėlį, kai kurių šifruotų žinučių šiame įrenginyje gali nebepavykti perskaityti. OMEMO raktai bus išsaugoti.",
+        "removeOmemoDevice": "Taip pat pašalinti įrenginį iš serverio OMEMO sąrašų ir ištrinti jo raktus",
+        "omemoLogoutFailed": "Nepavyko pašalinti visų OMEMO duomenų. Patikrinkite ryšį ir bandykite dar kartą.",
         "cleanLocalData": "Išvalyti vietinius duomenis (žinutes, talpyklą)"
     },
     "changelog": {

@@ -37,7 +37,7 @@ import {
   Bookmark,
   CircleArrowUp,
 } from 'lucide-react'
-import { PartialLogoutCleanupError, performLogout } from '@/utils/performLogout'
+import { OmemoLogoutError, PartialLogoutCleanupError, performLogout } from '@/utils/performLogout'
 
 // Import extracted sidebar components
 import {
@@ -483,8 +483,15 @@ export function Sidebar({ savedOpener, mobileRailOnly = false, slideOver, onSele
             zoneRef={accountRef}
             onOpenProfile={() => navigateToSettings('profile')}
             onOpenAbout={() => openSettingsCategory('about')}
-            onLogout={(shouldCleanLocalData) =>
-              performLogout({ disconnect, push: client.push, jid, shouldCleanLocalData }).catch(error => {
+            onLogout={(shouldCleanLocalData, removeDevice) =>
+              performLogout({
+                disconnect, push: client.push, jid, shouldCleanLocalData,
+                removeOmemoDevice: removeDevice ? client : undefined,
+              }).catch(error => {
+                if (error instanceof OmemoLogoutError) {
+                  useToastStore.getState().addToast('error', t('menu.omemoLogoutFailed'), 0)
+                  return
+                }
                 if (error instanceof AndroidPushInvalidationError) {
                   useToastStore.getState().addToast('error', t('settings.androidPush.logoutBlocked'), 0)
                   return

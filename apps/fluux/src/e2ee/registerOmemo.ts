@@ -1,4 +1,4 @@
-import { connectionStore, E2EEPluginError, getBareJid } from '@fluux/sdk'
+import { connectionStore, E2EEPluginError, getBareJid, getStorageScopeJid } from '@fluux/sdk'
 import type { XMPPClient } from '@fluux/sdk/core'
 import type { OmemoPlugin } from '@fluux/omemo-plugin'
 import { platform } from '@/platform'
@@ -6,7 +6,7 @@ import { useEncryptionSettingsStore } from '@/stores/encryptionSettingsStore'
 import { roomProtocol } from './roomOmemoPolicy'
 import { getOmemoAvailability } from './omemoAvailability'
 import { OMEMO_ID } from './omemoProtocolPreference'
-import { knownSealedAccountIdentity } from './sealedAccountIdentity'
+import { knownSealedAccountIdentity, resolveSealedAccountIdentity } from './sealedAccountIdentity'
 
 export { OMEMO_ID } from './omemoProtocolPreference'
 
@@ -167,12 +167,37 @@ export function registerOmemo(client: XMPPClient): Promise<void> {
   return attempt.operation
 }
 
-export async function turnOffOmemo(client: XMPPClient): Promise<void> {
+// Logout must withdraw both versions even if an earlier attempt already disabled OMEMO.
+// Unlike the local-only Settings action, never discard keys after a failed withdrawal.
+export async function eraseOmemoForLogout(client: XMPPClient, account: string, current: () => boolean): Promise<void> {
+  const manager = client.e2ee
+  if (!manager || manager.getAccountJid() !== account) throw new Error('Missing OMEMO account')
+  const checkSession = () => {
+    if (!current() || !belongsToSession(client, manager) || getStorageScopeJid() !== account) {
+      throw new Error('Account changed during OMEMO logout')
+    }
+  }
+  checkSession()
+  const release = pauseOmemoPublicationForErasure(account, manager)
+  try {
+    const { eraseSealedAccount } = await import('./TauriKeychainStorageBackend')
+    await resolveSealedAccountIdentity(account)
+    checkSession()
+    await turnOffOmemo(client, checkSession)
+    checkSession()
+    await eraseSealedAccount(account, checkSession)
+  } finally {
+    release()
+    resumeOmemoMaintenance(client)
+  }
+}
+
+export async function turnOffOmemo(client: XMPPClient, guard?: () => void): Promise<void> {
   const manager = client.e2ee
   if (!manager || platform().shell !== 'desktop') {
     throw new E2EEPluginError('transient', 'omemo-offline', 'Connect to withdraw this OMEMO device')
   }
-  const checkAccount = accountGuard(client, manager)
+  const checkAccount = guard ?? accountGuard(client, manager)
   withdrawing.add(manager)
   pauseOmemoMaintenance(manager)
   try {

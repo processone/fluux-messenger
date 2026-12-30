@@ -1222,7 +1222,7 @@
                     "localFileExplanation": "Nyckeln lagras i en fil som skyddas av Linux-filbehörigheter, inte i systemets nyckelring."
                 },
                 "eraseAction": "Radera lokala OMEMO-data",
-                "eraseWarning": "Kontots OMEMO-nycklar, sessioner och tillitsbeslut raderas permanent från enheten. Du kan förlora åtkomsten till olästa meddelanden.",
+                "eraseWarning": "Kontots OMEMO-nycklar, sessioner och tillitsbeslut raderas permanent från enheten. Meddelanden som enbart krypterats för den här enheten kan bli permanent oläsliga.",
                 "erased": "Kontots lokala OMEMO-data raderades.",
                 "eraseFailed": "Det gick inte att radera kontots lokala OMEMO-data."
             },
@@ -1579,6 +1579,9 @@
         "logOut": "Logga ut",
         "logoutConfirm": "Är du säker på att du vill koppla från?",
         "disconnect": "Koppla från",
+        "omemoCacheWarning": "Om du tömmer cacheminnet kan vissa krypterade meddelanden bli permanent oläsliga på enheten. Dina OMEMO-nycklar behålls.",
+        "removeOmemoDevice": "Ta även bort enheten från serverns OMEMO-listor och radera dess nycklar",
+        "omemoLogoutFailed": "Borttagningen av OMEMO slutfördes inte. Kontrollera anslutningen och försök igen.",
         "cleanLocalData": "Rensa lokal data (meddelanden, cache)"
     },
     "changelog": {

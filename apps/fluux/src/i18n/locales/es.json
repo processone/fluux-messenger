@@ -1226,7 +1226,7 @@
                     "localFileExplanation": "La clave se guarda en un archivo protegido por los permisos de Linux, no en el depósito de claves del sistema."
                 },
                 "eraseAction": "Borrar datos OMEMO locales",
-                "eraseWarning": "Se borrarán de forma permanente las claves, las sesiones y las decisiones de confianza OMEMO de esta cuenta en este dispositivo. Podrías perder acceso a mensajes no leídos.",
+                "eraseWarning": "Se borrarán de forma permanente las claves, las sesiones y las decisiones de confianza OMEMO de esta cuenta en este dispositivo. Los mensajes cifrados solo para este dispositivo podrían quedar ilegibles para siempre.",
                 "erased": "Se borraron los datos OMEMO locales de esta cuenta.",
                 "eraseFailed": "No se pudieron borrar los datos OMEMO locales de esta cuenta."
             },
@@ -1583,6 +1583,9 @@
         "logOut": "Cerrar sesión",
         "logoutConfirm": "Estas seguro de que quieres desconectarte?",
         "disconnect": "Desconectar",
+        "omemoCacheWarning": "Al borrar la caché, algunos mensajes cifrados podrían quedar ilegibles para siempre en este dispositivo. Se conservarán tus claves OMEMO.",
+        "removeOmemoDevice": "Retirar también este dispositivo de las listas OMEMO del servidor y borrar sus claves",
+        "omemoLogoutFailed": "No se completó la eliminación de OMEMO. Comprueba la conexión e inténtalo de nuevo.",
         "cleanLocalData": "Borrar datos locales (mensajes, caché)"
     },
     "changelog": {

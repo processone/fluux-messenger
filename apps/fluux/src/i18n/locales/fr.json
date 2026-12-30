@@ -1258,7 +1258,7 @@
                     "localFileExplanation": "La clé est stockée dans un fichier protégé par les permissions de Linux, et non dans le trousseau du système."
                 },
                 "eraseAction": "Effacer les données OMEMO locales",
-                "eraseWarning": "Cette action efface définitivement les clés, sessions et décisions de confiance OMEMO de ce compte sur cet appareil. Vous pourriez perdre l’accès à des messages non lus.",
+                "eraseWarning": "Cette action efface définitivement les clés, sessions et décisions de confiance OMEMO de ce compte sur cet appareil. Les messages chiffrés uniquement pour cet appareil pourront devenir définitivement illisibles.",
                 "erased": "Les données OMEMO locales de ce compte ont été effacées.",
                 "eraseFailed": "Impossible d’effacer les données OMEMO locales de ce compte."
             },
@@ -1583,6 +1583,9 @@
         "logOut": "Déconnexion",
         "logoutConfirm": "Voulez-vous vraiment vous déconnecter ?",
         "disconnect": "Déconnecter",
+        "omemoCacheWarning": "Après la suppression du cache, certains messages chiffrés pourront devenir définitivement illisibles sur cet appareil. Vos clés OMEMO seront conservées.",
+        "removeOmemoDevice": "Retirer aussi cet appareil des listes OMEMO du serveur et effacer ses clés",
+        "omemoLogoutFailed": "La suppression des données OMEMO est incomplète. Vérifiez votre connexion et réessayez.",
         "cleanLocalData": "Effacer les données locales (messages, cache)"
     },
     "changelog": {

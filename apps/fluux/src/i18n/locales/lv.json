@@ -1225,7 +1225,7 @@
                     "localFileExplanation": "Atslēga glabājas failā, ko aizsargā Linux failu piekļuves atļaujas, nevis sistēmas atslēgu saišķis."
                 },
                 "eraseAction": "Dzēst lokālos OMEMO datus",
-                "eraseWarning": "Šī konta OMEMO atslēgas, sesijas un uzticēšanās lēmumi ierīcē tiks neatgriezeniski dzēsti. Varat zaudēt piekļuvi nelasītām ziņām.",
+                "eraseWarning": "Šī konta OMEMO atslēgas, sesijas un uzticēšanās lēmumi ierīcē tiks neatgriezeniski dzēsti. Tikai šai ierīcei šifrētās ziņas var kļūt neatgriezeniski nelasāmas.",
                 "erased": "Šī konta lokālie OMEMO dati ir dzēsti.",
                 "eraseFailed": "Neizdevās dzēst šī konta lokālos OMEMO datus."
             },
@@ -1582,6 +1582,9 @@
         "logOut": "Iziet",
         "logoutConfirm": "Vai tiešām vēlaties atvienoties?",
         "disconnect": "Atvienoties",
+        "omemoCacheWarning": "Pēc kešatmiņas notīrīšanas dažas šifrētas ziņas šajā ierīcē var kļūt neatgriezeniski nelasāmas. OMEMO atslēgas tiks saglabātas.",
+        "removeOmemoDevice": "Noņemt šo ierīci arī no servera OMEMO sarakstiem un dzēst tās atslēgas",
+        "omemoLogoutFailed": "Neizdevās noņemt visus OMEMO datus. Pārbaudiet savienojumu un mēģiniet vēlreiz.",
         "cleanLocalData": "Dzēst lokālos datus (ziņojumi, kešatmiņa)"
     },
     "changelog": {

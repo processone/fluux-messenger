@@ -1222,7 +1222,7 @@
                     "localFileExplanation": "A kulcsot nem a rendszerkulcstartó, hanem egy Linux-fájlengedélyekkel védett fájl tárolja."
                 },
                 "eraseAction": "Helyi OMEMO-adatok törlése",
-                "eraseWarning": "A fiók OMEMO-kulcsai, munkamenetei és bizalmi döntései végleg törlődnek erről az eszközről. Az olvasatlan üzenetek elérhetetlenné válhatnak.",
+                "eraseWarning": "A fiók OMEMO-kulcsai, munkamenetei és bizalmi döntései végleg törlődnek erről az eszközről. A csak ehhez az eszközhöz titkosított üzenetek végleg olvashatatlanná válhatnak.",
                 "erased": "A fiók helyi OMEMO-adatai törlődtek.",
                 "eraseFailed": "Nem sikerült törölni a fiók helyi OMEMO-adatait."
             },
@@ -1579,6 +1579,9 @@
         "logOut": "Kijelentkezés",
         "logoutConfirm": "Biztosan szeretne lecsatlakozni?",
         "disconnect": "Lecsatlakozás",
+        "omemoCacheWarning": "A gyorsítótár törlése után egyes titkosított üzenetek végleg olvashatatlanná válhatnak ezen az eszközön. Az OMEMO-kulcsok megmaradnak.",
+        "removeOmemoDevice": "Az eszköz eltávolítása a kiszolgáló OMEMO-listáiról és a kulcsainak törlése is",
+        "omemoLogoutFailed": "Az OMEMO-adatok eltávolítása nem fejeződött be. Ellenőrizd a kapcsolatot és próbáld újra.",
         "cleanLocalData": "Helyi adatok törlése (üzenetek, gyorsítótár)"
     },
     "changelog": {

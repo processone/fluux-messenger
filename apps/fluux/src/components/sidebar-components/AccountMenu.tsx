@@ -2,6 +2,7 @@ import React, { useState, useRef, useEffect, useLayoutEffect, useCallback } from
 import { useTranslation } from 'react-i18next'
 import { useClickOutside, useIsMobileWeb, useAnchoredMenu } from '@/hooks'
 import { useCloseOnEscape } from '@/hooks/useCloseOnEscape'
+import { platform } from '@/platform'
 import { useModalStore } from '@/stores/modalStore'
 import { useAdvancedModeStore } from '@/stores/advancedModeStore'
 import { usePresence, useConsole, useXMPP, getLocalPart, type PresenceStatus } from '@fluux/sdk'
@@ -60,7 +61,7 @@ function flyoutSide(menu: DOMRect, rtl: boolean): 'left' | 'right' | null {
 const ITEM_SELECTOR = '[data-account-item]:not(:disabled)'
 
 interface AccountMenuProps {
-  onLogout: (shouldCleanLocalData: boolean) => void | Promise<void>
+  onLogout: (shouldCleanLocalData: boolean, removeOmemoDevice: boolean) => void | Promise<void>
   onOpenProfile: () => void
   onOpenAbout: () => void
   /** Tab-cycling zone ref (the account row is the fourth keyboard area). */
@@ -182,7 +183,11 @@ export function AccountMenu({ onLogout, onOpenProfile, onOpenAbout, zoneRef }: A
   const focusFlyoutOnOpen = useRef(false)
   // Bumped on resize so the measurements below run again.
   const [viewport, setViewport] = useState(0)
+  const [eraseFor, setEraseFor] = useState<string | null>(null)
+  const desktop = platform().shell === 'desktop'
   const [cleanLocalData, setCleanLocalData] = useState(() => localStorage.getItem('xmpp-remember-me') !== 'true')
+  const removeDevice = desktop && cleanLocalData && !!jid && eraseFor === jid
+
   const wrapperRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLInputElement>(null)
   const sheetBodyRef = useRef<HTMLDivElement>(null)
@@ -566,7 +571,7 @@ export function AccountMenu({ onLogout, onOpenProfile, onOpenAbout, zoneRef }: A
         type="button"
         role="menuitem"
         data-account-item
-        onClick={run(() => setShowLogoutConfirm(true))}
+        onClick={run(() => { setEraseFor(null); setShowLogoutConfirm(true) })}
         className={`focus-ring-inset w-full px-3 ${rowPad} flex items-center gap-3 text-start text-fluux-error hover:bg-fluux-red hover:text-white focus-visible:bg-fluux-hover transition-colors`}
       >
         <LogOut className="size-4 flex-shrink-0" aria-hidden="true" />
@@ -672,7 +677,7 @@ export function AccountMenu({ onLogout, onOpenProfile, onOpenAbout, zoneRef }: A
       </BottomSheet>
 
       {showLogoutConfirm && (
-        <ModalOverlay onClose={() => setShowLogoutConfirm(false)} width="max-w-xs" panelClassName="overflow-hidden">
+        <ModalOverlay onClose={() => setShowLogoutConfirm(false)} width={desktop ? "max-w-sm" : "max-w-xs"} panelClassName="overflow-y-auto">
           {({ close: closeConfirm }) => (
             <div className="p-6 text-center">
               <LogOut className="size-12 mx-auto mb-4 text-fluux-muted" />
@@ -682,12 +687,34 @@ export function AccountMenu({ onLogout, onOpenProfile, onOpenAbout, zoneRef }: A
                 <input
                   type="checkbox"
                   checked={cleanLocalData}
-                  onChange={(e) => setCleanLocalData(e.target.checked)}
+                  onChange={(e) => {
+                    setCleanLocalData(e.target.checked)
+                    setEraseFor(null)
+                  }}
+                  aria-describedby={desktop && cleanLocalData ? 'logout-omemo-warning' : undefined}
                   className="size-4 rounded border border-fluux-border bg-fluux-bg
                              checked:bg-fluux-brand checked:border-fluux-brand"
                 />
                 {t('menu.cleanLocalData')}
               </label>
+              {desktop && cleanLocalData && (
+                <div className="-mt-3 mb-5 space-y-3 text-start text-sm">
+                  <label className="flex items-start gap-2 text-fluux-text cursor-pointer">
+                    <input
+                      type="checkbox"
+                      className="mt-0.5 size-4 shrink-0 rounded accent-fluux-red"
+                      checked={removeDevice}
+                      disabled={!jid || status !== 'online'}
+                      aria-describedby="logout-omemo-warning"
+                      onChange={(e) => setEraseFor(e.target.checked ? jid : null)}
+                    />
+                    {t('menu.removeOmemoDevice')}
+                  </label>
+                  <p id="logout-omemo-warning" role="status" className="text-fluux-muted">
+                    {removeDevice ? t('settings.encryption.omemo.eraseWarning') : t('menu.omemoCacheWarning')}
+                  </p>
+                </div>
+              )}
               <div className="flex gap-3">
                 <button
                   type="button"
@@ -700,9 +727,10 @@ export function AccountMenu({ onLogout, onOpenProfile, onOpenAbout, zoneRef }: A
                   type="button"
                   onClick={() => {
                     setShowLogoutConfirm(false)
-                    void onLogout(cleanLocalData)
+                    void onLogout(cleanLocalData, removeDevice)
                   }}
-                  className="flex-1 px-4 py-2 text-white bg-fluux-red rounded hover:bg-fluux-red/80 transition-colors"
+                  disabled={removeDevice && status !== 'online'}
+                  className="flex-1 px-4 py-2 text-white disabled:opacity-50 bg-fluux-red rounded hover:bg-fluux-red/80 transition-colors"
                 >
                   {t('menu.disconnect')}
                 </button>

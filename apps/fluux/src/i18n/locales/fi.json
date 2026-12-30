@@ -1222,7 +1222,7 @@
                     "localFileExplanation": "Avain tallennetaan Linuxin tiedosto-oikeuksien suojaamaan tiedostoon, ei järjestelmän avainnippuun."
                 },
                 "eraseAction": "Poista paikalliset OMEMO-tiedot",
-                "eraseWarning": "Tämän tilin OMEMO-avaimet, istunnot ja luottamuspäätökset poistetaan laitteelta pysyvästi. Lukemattomat viestit voivat jäädä lukematta.",
+                "eraseWarning": "Tämän tilin OMEMO-avaimet, istunnot ja luottamuspäätökset poistetaan laitteelta pysyvästi. Vain tälle laitteelle salattuja viestejä ei ehkä voi enää koskaan lukea.",
                 "erased": "Tämän tilin paikalliset OMEMO-tiedot poistettiin.",
                 "eraseFailed": "Tämän tilin paikallisia OMEMO-tietoja ei voitu poistaa."
             },
@@ -1579,6 +1579,9 @@
         "logOut": "Kirjaudu ulos",
         "logoutConfirm": "Haluatko varmasti katkaista yhteyden?",
         "disconnect": "Katkaise yhteys",
+        "omemoCacheWarning": "Välimuistin tyhjentäminen voi estää joidenkin salattujen viestien lukemisen pysyvästi tällä laitteella. OMEMO-avaimet säilyvät.",
+        "removeOmemoDevice": "Poista laite myös palvelimen OMEMO-luetteloista ja poista sen avaimet",
+        "omemoLogoutFailed": "OMEMO-tietojen poisto jäi kesken. Tarkista yhteys ja yritä uudelleen.",
         "cleanLocalData": "Tyhjennä paikalliset tiedot (viestit, välimuisti)"
     },
     "changelog": {

@@ -1,4 +1,8 @@
 import { prepareSearchLogout, chatStore, roomStore, connectionStore, getBareJid, getStorageScopeJid } from '@fluux/sdk'
+import type { XMPPClient } from '@fluux/sdk/core'
+import { clearEncryptionSelections } from '@/e2ee/omemoProtocolPreference'
+import { forgetOmemoOptIn } from '@/stores/encryptionSettingsStore'
+import { forgetPlaintextOverrides } from '@/stores/conversationPlaintextOverrideStore'
 import { clearSession } from '@/utils/sessionStorage'
 import { deleteCredentials } from '@/utils/keychain'
 import { clearLocalData, clearAutoReconnectCredentials } from '@/utils/clearLocalData'
@@ -18,9 +22,13 @@ export interface PerformLogoutDeps {
   push?: PushRegistrar
   /** Capture the account before disconnect and session removal so cleanup stays scoped. */
   jid: string | null
-  /** When true, wipe all local account data; otherwise keep messages/cache. */
+  /** Only supplied after separate consent to withdraw this device and erase its keys. */
+  removeOmemoDevice?: XMPPClient
+  /** Clear this account's messages and cache. */
   shouldCleanLocalData: boolean
 }
+
+export class OmemoLogoutError extends Error {}
 
 export class PartialLogoutCleanupError extends Error {
   constructor(cause: unknown) {
@@ -42,7 +50,7 @@ export class PartialLogoutCleanupError extends Error {
  * trap the user in ChatLayout: the reactive `disconnected` status (set by
  * `disconnect()`) routes to LoginScreen regardless of cleanup progress.
  */
-export async function performLogout({ disconnect, push, jid, shouldCleanLocalData }: PerformLogoutDeps): Promise<void> {
+export async function performLogout({ disconnect, push, jid, shouldCleanLocalData, removeOmemoDevice }: PerformLogoutDeps): Promise<void> {
   if (logoutPreparation.getState()) return
   // 1. Record logout intent FIRST — see module docstring. Must precede any await.
   markLoggedOut()
@@ -54,6 +62,7 @@ export async function performLogout({ disconnect, push, jid, shouldCleanLocalDat
   }
   // Navigation links still waiting for this account must not replay for the next one.
   clearQueuedDeepLinks()
+  let preferenceFailure: Error | undefined
   let disconnecting: Promise<void>
   let forgetting: Promise<void> | undefined
   const host = platform()
@@ -64,6 +73,17 @@ export async function performLogout({ disconnect, push, jid, shouldCleanLocalDat
     // Resolve that refusal before committing an irreversible local wipe.
     if (androidPush) {
       await endPushSession(push)
+      if (!logoutStillCurrent()) return
+    }
+    if (removeOmemoDevice) {
+      try {
+        if (!shouldCleanLocalData || !scope || host.shell !== 'desktop') throw new Error('Invalid OMEMO logout')
+        const { eraseOmemoForLogout } = await import('@/e2ee/registerOmemo')
+        await eraseOmemoForLogout(removeOmemoDevice, scope, logoutStillCurrent)
+      } catch (cause) {
+        if (logoutStillCurrent() && connectionStore.getState().status === 'online') markConnectActive()
+        throw new OmemoLogoutError('Could not complete OMEMO device removal', { cause })
+      }
       if (!logoutStillCurrent()) return
     }
     if (shouldCleanLocalData) {
@@ -99,6 +119,17 @@ export async function performLogout({ disconnect, push, jid, shouldCleanLocalDat
     // Disconnect removes the local FAST token synchronously. An automatic
     // reload must wait for that handoff, but not for the server round-trip.
     disconnecting = disconnect({ invalidateFastToken: true })
+    // Keep room protection in force until the client has stopped accepting sends.
+    if (removeOmemoDevice && scope && logoutStillCurrent()) {
+      try {
+        clearEncryptionSelections(scope)
+        forgetPlaintextOverrides(scope)
+        forgetOmemoOptIn(scope)
+      } catch (cause) {
+        // Still clear the session and login credentials if local storage is unavailable.
+        preferenceFailure = new OmemoLogoutError('Could not clear encryption preferences', { cause })
+      }
+    }
   } finally {
     if (shouldCleanLocalData) logoutPreparation.setState(false, true)
   }
@@ -125,7 +156,8 @@ export async function performLogout({ disconnect, push, jid, shouldCleanLocalDat
   clearSession()
 
   if (shouldCleanLocalData) {
-    await clearLocalData({ accountJid: jid, searchPurgePrepared: true, logoutStillCurrent, credentialsErase: forgetting }).catch(() => {})
+    await clearLocalData({ accountJid: jid, searchPurgePrepared: true, logoutStillCurrent, credentialsErase: forgetting })
+    if (preferenceFailure) throw preferenceFailure
     return
   }
 

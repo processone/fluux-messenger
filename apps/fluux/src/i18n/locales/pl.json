@@ -1228,7 +1228,7 @@
                     "localFileExplanation": "Klucz jest przechowywany w pliku chronionym uprawnieniami systemu Linux, a nie w systemowym magazynie kluczy."
                 },
                 "eraseAction": "Usuń lokalne dane OMEMO",
-                "eraseWarning": "Klucze, sesje i decyzje o zaufaniu OMEMO tego konta zostaną trwale usunięte z urządzenia. Możesz utracić dostęp do nieprzeczytanych wiadomości.",
+                "eraseWarning": "Klucze, sesje i decyzje o zaufaniu OMEMO tego konta zostaną trwale usunięte z urządzenia. Wiadomości zaszyfrowane tylko dla tego urządzenia mogą stać się trwale nieczytelne.",
                 "erased": "Usunięto lokalne dane OMEMO tego konta.",
                 "eraseFailed": "Nie udało się usunąć lokalnych danych OMEMO tego konta."
             },
@@ -1585,6 +1585,9 @@
         "logOut": "Wyloguj",
         "logoutConfirm": "Czy na pewno chcesz się rozłączyć?",
         "disconnect": "Rozłącz",
+        "omemoCacheWarning": "Po wyczyszczeniu pamięci podręcznej niektóre zaszyfrowane wiadomości mogą stać się trwale nieczytelne na tym urządzeniu. Klucze OMEMO zostaną zachowane.",
+        "removeOmemoDevice": "Usuń też to urządzenie z list OMEMO na serwerze i usuń jego klucze",
+        "omemoLogoutFailed": "Nie usunięto wszystkich danych OMEMO. Sprawdź połączenie i spróbuj ponownie.",
         "cleanLocalData": "Wyczyść dane lokalne (wiadomości, pamięć podręczna)"
     },
     "changelog": {

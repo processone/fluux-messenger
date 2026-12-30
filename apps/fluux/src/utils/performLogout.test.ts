@@ -7,7 +7,7 @@ import type { Message } from '@fluux/sdk'
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { chatStore, roomStore, hasFastToken, ROOM_READ_MARKERS_STORAGE_KEY } from '@fluux/sdk'
 import roomFixture from '../../../../packages/fluux-sdk/src/core/modules/fixtures/roomReadMarkers.json'
-import { PartialLogoutCleanupError, performLogout } from './performLogout'
+import { OmemoLogoutError, PartialLogoutCleanupError, performLogout } from './performLogout'
 import { deleteCredentials } from '@/utils/keychain'
 import { setPlatformForTesting } from '@/platform'
 import { AndroidPushInvalidationError, endAndroidPushAccount } from '@/platform/android/push'
@@ -304,6 +304,46 @@ describe('performLogout', () => {
     expect(logoutPreparation.getState()).toBe(false)
     expect(getReconnectIntent()).toBe('logged-out')
     expect(await messageCache.getTotalMessageCount('chat')).toBe(1)
+  })
+
+  it('only forgets room protection for the departing account after full removal', async () => {
+    const restore = setPlatformForTesting({ shell: 'desktop', os: 'macos' })
+    const omemo = await import('@/e2ee/registerOmemo')
+    const { setRoomOmemo, roomProtocol } = await import('@/e2ee/roomOmemoPolicy')
+    const remove = vi.spyOn(omemo, 'eraseOmemoForLogout').mockResolvedValue(undefined)
+    const client = {} as Parameters<typeof omemo.eraseOmemoForLogout>[0]
+    const other = 'other@example.com'
+    const room = 'group@conference.example.com'
+    try {
+      setRoomOmemo(JID, room, true, 'legacy')
+      setRoomOmemo(other, room, true, 'omemo2')
+      const disconnect = vi.fn(async () => {
+        expect(roomProtocol(JID, room)).toBe('legacy')
+      })
+      await performLogout({ jid: JID, shouldCleanLocalData: true, disconnect, removeOmemoDevice: client })
+      expect(remove).toHaveBeenCalledBefore(disconnect)
+      expect(roomProtocol(JID, room)).toBeUndefined()
+      expect(roomProtocol(other, room)).toBe('omemo2')
+    } finally { restore() }
+  })
+
+  it('leaves messages and the connection intact when OMEMO withdrawal fails', async () => {
+    const restore = setPlatformForTesting({ shell: 'desktop', os: 'macos' })
+    const disconnect = vi.fn(async () => {})
+    const omemo = await import('@/e2ee/registerOmemo')
+    const remove = vi.spyOn(omemo, 'eraseOmemoForLogout').mockRejectedValueOnce(new Error('withdrawal failed'))
+    const client = {} as Parameters<typeof omemo.eraseOmemoForLogout>[0]
+    try {
+      await messageCache.saveMessages('chat', [reviewMessage])
+      await expect(performLogout({
+        jid: JID, shouldCleanLocalData: true, disconnect, removeOmemoDevice: client,
+      })).rejects.toBeInstanceOf(OmemoLogoutError)
+      expect(remove).toHaveBeenCalledWith(client, JID, expect.any(Function))
+      expect(disconnect).not.toHaveBeenCalled()
+      expect(getReconnectIntent()).toBe('active')
+      expect(logoutPreparation.getState()).toBe(false)
+      expect(await messageCache.getTotalMessageCount('chat')).toBe(1)
+    } finally { restore() }
   })
 
   it('keeps cached messages and search when Android refuses logout', async () => {
