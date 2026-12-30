@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 #
 # Install Ubuntu packages on a GitHub-hosted runner within a fixed time, moving
-# to the runner's next Ubuntu mirror when a download try fails or is cut.
+# to the runner's next Ubuntu mirror when a download try fails or is cut, where
+# apt's sources use the runner's mirror list.
 #
 # A slow mirror is the usual stall: it keeps sending bytes at tens of kB/s, so
 # apt's per-file timeout never fires and three tries on the same mirror can run
@@ -48,7 +49,7 @@ for ((try = 1; ; try++)); do
     # timeout returns once its own child exits; a cut apt-get or its download
     # methods can outlive it and keep apt's locks. A download-only try leaves
     # nothing to finish (partial files stay for the next try), so they are
-    # killed outright, as scripts/ci-apt-cleanup.sh does for the browser jobs.
+    # killed outright, as scripts/ci-retry.sh does for the browser jobs.
     kill -KILL -- "-$try_group" 2>/dev/null || true
     waited=0
     while kill -0 -- "-$try_group" 2>/dev/null; do
