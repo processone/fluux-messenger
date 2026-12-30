@@ -295,6 +295,9 @@
     "rooms": {
         "omemoInfo": "Csak szöveg. A kiszolgáló látja a tagokat és a küldés időpontját.",
         "omemoDisable": "Kikapcsolja az OMEMO-t ehhez a szobához ezen az eszközön? Az új üzenetek titkosítás nélkül lesznek elküldve.",
+        "omemoProtocol": "Küldési protokoll ezen az eszközön",
+        "omemoAuto": "Automatikus",
+        "omemoMismatch": "Ez az eszköz nem támogatja a kiválasztott verziót.",
         "omemoMixed": "A küldés szünetel, mert az eszközök eltérő OMEMO-verziókat igényelnek.",
         "omemoIncomplete": "Nem sikerült megerősíteni, hogy minden tag tud titkosított üzeneteket fogadni.",
         "moderationSpam": "Spam: elrejtés a beszélgetésből",

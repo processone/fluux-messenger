@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
-import { requiresRoomOmemo, useRoomOmemoPolicy } from '@/e2ee/roomOmemoPolicy'
+import { requiresRoomOmemo, roomProtocol, useRoomOmemoPolicy } from '@/e2ee/roomOmemoPolicy'
 import { RoomOmemoControl } from './RoomOmemoControl'
 
 const account = 'me@example.org'
@@ -52,4 +52,28 @@ it('keeps sending paused while a member has no devices and offers a fresh check'
   await screen.findByText('chat.encryption.omemoNoActiveDevices')
   expect(resolve).toHaveBeenCalledTimes(2)
   expect(ready).not.toHaveBeenCalledWith(true)
+})
+
+it('previews a version before enabling and keeps protection when the selected version becomes unavailable', async () => {
+  resolve.mockImplementation(async (_members, preview) => {
+    const pinned = roomProtocol(account, room)
+    if (pinned === 'omemo2') return { status: 'blocked', reason: 'coverage',
+      issues: [{ jid: 'alice@example.org', code: 'protocol-mismatch' }] }
+    return { status: 'ready', account, roomJid: room, isCurrent: () => true,
+      devices: [{ jid: 'alice@example.org', deviceId: 7, trust: 'tofu', version: preview ?? pinned ?? 'omemo2' }], excluded: [] }
+  })
+  render(<Control />)
+  fireEvent.click(screen.getByRole('button', { name: /OMEMO/ }))
+  const select = screen.getByRole('combobox', { name: 'rooms.omemoProtocol' })
+  fireEvent.change(select, { target: { value: 'legacy' } })
+  await screen.findByText('alice@example.org')
+  expect(resolve).toHaveBeenLastCalledWith(expect.anything(), 'legacy')
+  expect(requiresRoomOmemo(account, room)).toBe(false)
+  fireEvent.click(screen.getByText('settings.encryption.omemo.label'))
+  await screen.findByText('alice@example.org')
+  expect(ready).toHaveBeenLastCalledWith(true)
+  fireEvent.change(select, { target: { value: 'omemo2' } })
+  await screen.findByText('rooms.omemoMismatch')
+  expect(requiresRoomOmemo(account, room)).toBe(true)
+  expect(ready).toHaveBeenLastCalledWith(false)
 })

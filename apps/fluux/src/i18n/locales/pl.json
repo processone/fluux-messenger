@@ -297,6 +297,9 @@
     "rooms": {
         "omemoInfo": "Tylko tekst. Serwer widzi członków i czas wysyłania.",
         "omemoDisable": "Wyłączyć OMEMO dla tego pokoju na tym urządzeniu? Kolejne wiadomości będą wysyłane bez szyfrowania.",
+        "omemoProtocol": "Protokół wysyłania na tym urządzeniu",
+        "omemoAuto": "Automatycznie",
+        "omemoMismatch": "To urządzenie nie obsługuje wybranej wersji.",
         "omemoMixed": "Wysyłanie wstrzymano, bo urządzenia wymagają różnych wersji OMEMO.",
         "omemoIncomplete": "Nie udało się potwierdzić, że wszyscy członkowie mogą odbierać zaszyfrowane wiadomości.",
         "moderationSpam": "Spam: ukryj w rozmowie",

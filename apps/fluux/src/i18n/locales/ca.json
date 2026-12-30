@@ -297,6 +297,9 @@
     "rooms": {
         "omemoInfo": "Només text. El servidor veu els membres i les hores d’enviament.",
         "omemoDisable": "Voleu desactivar l’OMEMO en aquesta sala en aquest dispositiu? Els missatges següents s’enviaran sense xifrar.",
+        "omemoProtocol": "Protocol d’enviament en aquest dispositiu",
+        "omemoAuto": "Automàtic",
+        "omemoMismatch": "Aquest dispositiu no admet la versió seleccionada.",
         "omemoMixed": "Enviament en pausa perquè els dispositius requereixen versions diferents de l’OMEMO.",
         "omemoIncomplete": "No s’ha pogut confirmar que tots els membres puguin rebre missatges xifrats.",
         "moderationSpam": "Correu brossa: amaga de la conversa",

@@ -297,6 +297,9 @@
     "rooms": {
         "omemoInfo": "Samo besedilo. Strežnik vidi člane in čase pošiljanja.",
         "omemoDisable": "Izklopim OMEMO za to sobo v tej napravi? Nova sporočila bodo poslana nešifrirano.",
+        "omemoProtocol": "Protokol pošiljanja v tej napravi",
+        "omemoAuto": "Samodejno",
+        "omemoMismatch": "Ta naprava ne podpira izbrane različice.",
         "omemoMixed": "Pošiljanje je začasno ustavljeno, ker naprave zahtevajo različne različice OMEMO.",
         "omemoIncomplete": "Ni bilo mogoče potrditi, da lahko vsi člani prejemajo šifrirana sporočila.",
         "moderationSpam": "Neželena pošta: skrij iz pogovora",

@@ -297,6 +297,9 @@
     "rooms": {
         "omemoInfo": "Ainult tekst. Server näeb liikmeid ja saatmisaegu.",
         "omemoDisable": "Kas lülitada OMEMO selles seadmes selle toa jaoks välja? Uued sõnumid saadetakse krüptimata.",
+        "omemoProtocol": "Saatmisprotokoll selles seadmes",
+        "omemoAuto": "Automaatne",
+        "omemoMismatch": "See seade ei toeta valitud versiooni.",
         "omemoMixed": "Saatmine on peatatud, sest seadmed vajavad erinevaid OMEMO versioone.",
         "omemoIncomplete": "Ei saanud kinnitada, et kõik liikmed saavad krüptitud sõnumeid vastu võtta.",
         "moderationSpam": "Rämpspost: peida vestlusest",

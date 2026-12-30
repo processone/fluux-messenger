@@ -296,6 +296,9 @@
     "rooms": {
         "omemoInfo": "Texte uniquement. Le serveur voit les membres et les heures d’envoi.",
         "omemoDisable": "Désactiver OMEMO pour ce salon sur cet appareil ? Les prochains messages seront envoyés en clair.",
+        "omemoProtocol": "Protocole d’envoi sur cet appareil",
+        "omemoAuto": "Automatique",
+        "omemoMismatch": "Cet appareil ne prend pas en charge la version choisie.",
         "omemoMixed": "Envoi suspendu car les appareils nécessitent des versions différentes d’OMEMO.",
         "omemoIncomplete": "Impossible de confirmer que chaque membre peut recevoir les messages chiffrés.",
         "moderationSpam": "Spam : masquer dans la conversation",

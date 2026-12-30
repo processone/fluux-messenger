@@ -295,6 +295,9 @@
     "rooms": {
         "omemoInfo": "Text only. The server sees members and message times.",
         "omemoDisable": "Turn off OMEMO for this room on this device? Future messages will be sent in plaintext.",
+        "omemoProtocol": "Sending protocol on this device",
+        "omemoAuto": "Automatic",
+        "omemoMismatch": "This device does not support the selected version.",
         "omemoMixed": "Sending is paused because the devices need different OMEMO versions.",
         "omemoIncomplete": "Could not confirm encrypted delivery to every member.",
         "moderationSpam": "Spam: hide from conversation",

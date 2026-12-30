@@ -3,6 +3,7 @@ import type { XMPPClient } from '@fluux/sdk/core'
 import type { OmemoPlugin } from '@fluux/omemo-plugin'
 import { platform } from '@/platform'
 import { loadOmemoEnabled, saveOmemoEnabled, useEncryptionSettingsStore } from '@/stores/encryptionSettingsStore'
+import { roomProtocol } from './roomOmemoPolicy'
 import { getOmemoAvailability, supportsOmemoEndpoint } from './omemoAvailability'
 import { OMEMO_ID } from './omemoProtocolPreference'
 import { knownSealedAccountIdentity } from './sealedAccountIdentity'
@@ -111,6 +112,7 @@ async function getOrRegisterOmemo(client: XMPPClient, manager: Manager, checkAcc
   // The native namespace accepts lowercase ASCII names; the SDK ID also versions the plugin’s record prefix.
   client.setE2EEStorageBackend(new TauriKeychainStorageBackend(manager.getAccountJid(), 'omemo'), OMEMO_ID)
   const plugin = new OmemoPlugin({
+    roomProtocol,
     legacyRotation: platform().shell === 'desktop' && import.meta.env.VITE_OMEMO_LEGACY_ROTATION === 'true',
     rotationGuard: () => {
       accountGuard(client, manager)()

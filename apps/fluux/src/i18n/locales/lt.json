@@ -295,6 +295,9 @@
     "rooms": {
         "omemoInfo": "Tik tekstas. Serveris mato narius ir siuntimo laiką.",
         "omemoDisable": "Išjungti OMEMO šiam kambariui šiame įrenginyje? Naujos žinutės bus siunčiamos nešifruotos.",
+        "omemoProtocol": "Siuntimo protokolas šiame įrenginyje",
+        "omemoAuto": "Automatiškai",
+        "omemoMismatch": "Šis įrenginys nepalaiko pasirinktos versijos.",
         "omemoMixed": "Siuntimas pristabdytas, nes įrenginiams reikia skirtingų OMEMO versijų.",
         "omemoIncomplete": "Nepavyko patvirtinti, kad visi nariai gali gauti šifruotas žinutes.",
         "moderationSpam": "Šlamštas: slėpti pokalbyje",

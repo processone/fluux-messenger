@@ -295,6 +295,9 @@
     "rooms": {
         "omemoInfo": "仅支持文本。服务器可以看到成员和发送时间。",
         "omemoDisable": "要在此设备上为此聊天室关闭 OMEMO 吗？后续消息将以明文发送。",
+        "omemoProtocol": "此设备的发送协议",
+        "omemoAuto": "自动",
+        "omemoMismatch": "此设备不支持所选版本。",
         "omemoMixed": "设备需要不同版本的 OMEMO，已暂停发送。",
         "omemoIncomplete": "无法确认所有成员都能接收加密消息。",
         "moderationSpam": "垃圾消息：在对话中隐藏",

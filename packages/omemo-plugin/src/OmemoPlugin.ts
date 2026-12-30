@@ -96,6 +96,8 @@ interface DeviceWatch {
 }
 
 interface CurrentDevices {
+  /** Local to a single room inspection. Never mutate the shared PEP read. */
+  roomProtocol?: OmemoProtocol
   state: OwnerTrust
   lookup: (version: OmemoProtocol, id: number) => ReturnType<BundleLookup>
   ready: Map<number, string>
@@ -174,6 +176,8 @@ export class OmemoPlugin implements E2EEPlugin {
     legacyRotation?: boolean
     /** Allow a single room stanza with both versions during interoperability testing. */
     experimentalMixedRoomText?: boolean
+    /** Local outbound policy. An unreadable policy must return 'blocked'. */
+    roomProtocol?: (account: string, room: string) => OmemoProtocol | 'blocked' | undefined
   } = {}) {
     this.now = options.now ?? Date.now
   }
@@ -702,9 +706,19 @@ export class OmemoPlugin implements E2EEPlugin {
   private async *recipientCandidates(acc: OmemoAccount | undefined, owner: string, current: CurrentDevices, version: OmemoProtocol) {
     for (const id of candidateDevices(current.state.ids, DEVICE_CAP, current.ownDevice)) {
       const device = current.state.devices[id]
-      if ((device?.version ?? 'omemo2') !== version) continue
+      if ((current.roomProtocol ?? device?.version ?? 'omemo2') !== version) continue
+      if (current.roomProtocol && !current.state.lists?.[version]?.includes(id)) continue
       const fp = device?.fingerprint
       if (!fp || !canSend(current.state, id, fp)) continue
+      // A dual device is normally checked through its modern bundle. A room
+      // pin may use its legacy route only after verifying the same identity,
+      // including when a legacy session already exists.
+      if (current.roomProtocol === 'legacy' && device.version === 'omemo2') {
+        const bundle = await current.lookup('legacy', id).catch(() => undefined)
+        current.checkCurrent()
+        if (!bundle || !OmemoAccount.isUsableBundle(bundle, 'legacy') || keyFingerprint(bundle.ik) !== fp) continue
+        if (!current.ready.has(id)) continue
+      }
       const sessions = await acc?.sessionPeerKeys(owner, id, version)
       if (sessions?.some((key) => keyFingerprint(key) === fp)) {
         yield { id, fp }
@@ -779,8 +793,8 @@ export class OmemoPlugin implements E2EEPlugin {
   }
 
   /** Discover every allowed room destination without advancing sessions or recording first use. */
-  async resolveOmemoRoomDevices(members: Extract<OmemoRoomRecipients, { status: 'ready' }>): Promise<OmemoRoomDevices> {
-    return this.discoverRoomDevices(members)
+  async resolveOmemoRoomDevices(members: Extract<OmemoRoomRecipients, { status: 'ready' }>, preview?: OmemoProtocol): Promise<OmemoRoomDevices> {
+    return this.discoverRoomDevices(members, undefined, preview)
   }
 
   async prepareOmemoRoomText(members: Extract<OmemoRoomRecipients, { status: 'ready' }>, body: string) {
@@ -834,11 +848,15 @@ export class OmemoPlugin implements E2EEPlugin {
   }
 
   private async discoverRoomDevices(members: Extract<OmemoRoomRecipients, { status: 'ready' }>,
-    lists?: Map<string, CurrentDevices>): Promise<OmemoRoomDevices> {
+    lists?: Map<string, CurrentDevices>, preview?: OmemoProtocol): Promise<OmemoRoomDevices> {
+    const policy = () => this.options.roomProtocol?.(members.account, members.roomJid)
+    const pinned = policy()
+    if (pinned === 'blocked') return { status: 'blocked', reason: 'disabled' }
+    const protocol = preview ?? pinned
     const lifecycle = this.lifecycle
     const epoch = this.publicationEpoch
     const current = () => !!lifecycle && lifecycle === this.lifecycle && epoch === this.publicationEpoch &&
-      !this.routesPaused && !this.withdrawing && members.isCurrent()
+      !this.routesPaused && !this.withdrawing && members.isCurrent() && policy() === pinned
     if (!current()) return { status: 'blocked', reason: 'stale' }
     const own = canonicalOwner(this.ctx.account.jid)
     if (members.account !== own) return { status: 'blocked', reason: 'stale' }
@@ -860,6 +878,7 @@ export class OmemoPlugin implements E2EEPlugin {
         if (!current() || (jid === own && list.ownDevice !== acc.publishableDeviceId())) {
           throw new E2EEPluginError('transient', 'omemo-device-list-changed', 'OMEMO: room or account changed')
         }
+        if (protocol) list = { ...list, roomProtocol: protocol }
         lists?.set(jid, list)
         const reachable = new Set<number>()
         if (list.state.ids.filter(id => id !== list.ownDevice).length <= DEVICE_CAP) {
@@ -869,7 +888,7 @@ export class OmemoPlugin implements E2EEPlugin {
             }
           }
         }
-        return { ...ownerCoverage(jid, list.state, list.ownDevice, reachable, DEVICE_CAP), checkCurrent: list.checkCurrent }
+        return { ...ownerCoverage(jid, list.state, list.ownDevice, reachable, DEVICE_CAP, protocol), checkCurrent: list.checkCurrent }
       })
     } catch (error) {
       const stale = !current() || (error instanceof E2EEPluginError && error.code === 'omemo-device-list-changed')
