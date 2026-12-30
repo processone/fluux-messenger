@@ -9,7 +9,7 @@ export async function holdReadingRow(page: Page): Promise<string> {
     const history: object[] = []
     let x = 0, y = 0
     let pressed: string | undefined
-    let pending = false
+    let previousGeometry: string | undefined
     const rowOf = (target: EventTarget | null) =>
       target instanceof Element ? target.closest<HTMLElement>('.message-row[data-message-id]') : null
     const underPointer = () => rowOf(document.elementFromPoint(x, y))
@@ -27,8 +27,6 @@ export async function holdReadingRow(page: Page): Promise<string> {
           y = event.clientY
         }
         if (type === 'mousedown') pressed = rowOf(event.target)?.dataset.messageId
-        if (event.target === el && type === 'scroll') pending = 'onscrollend' in el
-        if (event.target === el && type === 'scrollend') pending = false
         record(type)
       }, { capture: true, passive: true, signal: controller.signal })
     }
@@ -36,7 +34,14 @@ export async function holdReadingRow(page: Page): Promise<string> {
     observer.observe(el, { attributes: true, attributeFilter: ['data-message-interaction'] })
     return {
       history,
-      ready: () => !pending && el.scrollHeight - el.scrollTop - el.clientHeight > 150,
+      // WebKit can deliver a final scroll after scrollend at the same offset.
+      // Compare settled geometry across polls and once more after hover.
+      ready() {
+        const geometry = [el.scrollTop, el.scrollHeight, el.clientHeight].join(':')
+        const stable = geometry === previousGeometry
+        previousGeometry = geometry
+        return stable && el.scrollHeight - el.scrollTop - el.clientHeight > 150
+      },
       hovered: () => underPointer()?.dataset.messageId,
       pressed: () => pressed,
       stop() { controller.abort(); observer.disconnect() },
