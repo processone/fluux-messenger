@@ -41,6 +41,11 @@ export const changelog: ChangelogEntry[] = [
         'On iPhone, macOS, Windows and Linux, signing out or signing in with Remember me unticked now erases every password saved with Remember me, including one saved for an account you used before switching to another and one still being saved as you signed out. Passwords an earlier version left behind go too. The sign-in form shown after you sign out no longer fills in a saved password. While a password saved earlier cannot be removed, Fluux saves no new one and tells you how to try again, and it also tells you when it could not make sure a password would be removed',
         'On iPhone, macOS, Windows and Linux, the sign-in form no longer sends a saved password to another account or server. Changing the account or the server, by typing or by opening a sign-in link, empties the password field unless you typed the password yourself. After you try to sign in to another account, Fluux no longer signs back in to the earlier one when it starts or reloads, even if that sign-in or saving its password failed, and the sign-in form no longer fills in the earlier password. On iPhone, when Fluux cannot save which account you chose, it says so and does not sign in.',
       ],
+    }, {
+      type: 'fixed',
+      items: [
+        'After losing a local OMEMO 2 session, Fluux can automatically restore encryption for new private room messages from contacts who can see your presence.',
+      ],
     }],
   },
   {

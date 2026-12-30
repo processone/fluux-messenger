@@ -266,6 +266,7 @@ export interface DecryptInPlaceResult {
 type DecryptOptions = RoomInput & {
   isSelfOutgoing?: boolean
   presenceHidden?: boolean
+  canRepairRoomSession?: (author: string) => boolean
   archiveTimestamp?: Date
   entityKind?: 'chat' | 'room'
   onDecryptStart?: () => void
@@ -454,6 +455,7 @@ async function decryptContent(stanza: Element, manager: E2EEManager, senderPeer:
   // desynced and a plain retry cannot help. We trigger E2EEManager.repairSession
   // and, like a terminal failure, do NOT stash for deferred retry.
   let sessionNeedsRepair = false
+  let repairRequested = false
   // Set when the plugin consumed a control message (key transport, replay): it carries no
   // content, so there is nothing to verify later and nothing to stash or archive.
   let consumedControl = false
@@ -517,10 +519,18 @@ async function decryptContent(stanza: Element, manager: E2EEManager, senderPeer:
         // placeholder + untrusted security context. Not stashed for retry.
         sessionNeedsRepair = true
         failureReason = result.securityContext?.notes?.[0] ?? 'broken session'
-        // The repair is a message to the sender, so it must not reveal our presence. Our next
-        // message to them starts a new session instead.
-        if (!options?.presenceHidden) {
-          void manager.repairSession(target, result.senderDevice, claim.plugin.descriptor.id).catch(() => {})
+        // Never address a repair to the room. Only its live occupant may receive
+        // a direct exchange, subject to the same presence rules as a direct chat.
+        const author = options.roomSender
+        const protocol = claim.plugin.descriptor.id
+        if (author && source === 'live' && !historicalDelivery && protocol === 'omemo:2' &&
+          result.senderDevice?.version === 'omemo2' && result.senderDevice.jid === author &&
+          options.roomStore?.getRoom(senderPeer)?.omemoEligible && options.canRepairRoomSession?.(author)) {
+          repairRequested = true
+          void manager.repairSession({ kind: 'direct', peer: author }, result.senderDevice, protocol).catch(() => {})
+        } else if (target.kind === 'direct' && !presenceHidden) {
+          repairRequested = true
+          void manager.repairSession(target, result.senderDevice, protocol).catch(() => {})
         }
       } else {
         // `ok` and `unverifiable` carry plaintext; `control-message` carries
@@ -587,7 +597,7 @@ async function decryptContent(stanza: Element, manager: E2EEManager, senderPeer:
               : terminalFailure
                 ? `permanent: ${terminalFailure} — not retried`
                 : sessionNeedsRepair
-                  ? `broken session — ${options?.presenceHidden ? 'not repaired, sender may not see our presence' : 'repair triggered'}, not retried`
+                  ? `broken session — ${repairRequested ? 'repair triggered' : 'repair suppressed'}, not retried`
                   : 'retryable'
         }): [${failureCode ?? 'no-code'}] ${failureReason}`,
       )

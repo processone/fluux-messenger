@@ -87,3 +87,26 @@ it('restores a previously authenticated room row by archive ID without reopening
     setStorageScopeJid(null)
   }
 })
+
+it('requests direct OMEMO 2 repair only for a live author who may see our presence', async () => {
+  const stores = createMockStores()
+  const joined = createMockRoom(room, { joined: true })
+  joined.omemoEligible = true
+  joined.occupants.set('nick', { nick: 'nick', jid: author, affiliation: 'member', role: 'participant' })
+  stores.room.getRoom.mockReturnValue(joined)
+  const { manager } = setup()
+  const senderDevice = { jid: author, deviceId: '7', version: 'omemo2' }
+  manager.decryptInbound = manager.decryptArchive = vi.fn().mockResolvedValue({
+    status: 'broken-session', senderDevice, securityContext: { protocolId: 'omemo:2', trust: 'untrusted' },
+  })
+  manager.repairSession = vi.fn().mockResolvedValue(true)
+  manager.getDiagnosticLogger = vi.fn().mockReturnValue({ warn: vi.fn() })
+  const options = { roomStore: stores.room, canRepairRoomSession: (jid: string) => jid === author }
+  const archive = setup().stanza
+  archive.children.push(xml('x', { xmlns: NS_MUC_USER }, xml('item', { jid: author })))
+  await decryptStanzaInPlace(archive, manager, room, 'archive', options)
+  await decryptStanzaInPlace(setup().stanza, manager, room, 'live', { ...options, canRepairRoomSession: () => false })
+  expect(manager.repairSession).not.toHaveBeenCalled()
+  await decryptStanzaInPlace(setup().stanza, manager, room, 'live', options)
+  expect(manager.repairSession).toHaveBeenCalledExactlyOnceWith({ kind: 'direct', peer: author }, senderDevice, 'omemo:2')
+})

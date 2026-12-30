@@ -256,3 +256,16 @@ describe.each<OmemoProtocol>(['omemo2', 'legacy'])('resetting a session by hand 
     expect(alice.sent).toHaveLength(0)
   })
 })
+
+it('can replace an unanswered OMEMO 2 opening after local session loss', async () => {
+  const { alice, bob } = await connected('omemo2')
+  const { storage } = bob.c.ctx
+  for (const key of await storage.list('session/')) await storage.delete(key)
+  expect(await receive(bob, alice, await write(alice, bob, 'lost'))).toBe('broken-session')
+  expect(openings(bob)).toHaveLength(1)
+  // Alice continues to send on the previous session.
+  await failThree(bob, alice)
+  expect(openings(bob)).toHaveLength(2)
+  await failThree(bob, alice)
+  expect(openings(bob)).toHaveLength(2)
+})
