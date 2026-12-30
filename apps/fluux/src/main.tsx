@@ -209,11 +209,10 @@ const renderApp = () => ReactDOM.createRoot(document.getElementById('root')!).re
         prepareAccountEncryption={supportsOmemoEndpoint() ? prepareAccountEncryption : undefined}
         assertPlaintextWithoutE2EE={assertPlaintextWithoutE2EE}
       >
-        {AnomalyInstaller ? (
-          <React.Suspense fallback={null}>
-            <AnomalyInstaller>{application}</AnomalyInstaller>
-          </React.Suspense>
-        ) : application}
+        {/* Keep the provider mounted while translations or lazy modules load. */}
+        <React.Suspense fallback={null}>
+          {AnomalyInstaller ? <AnomalyInstaller>{application}</AnomalyInstaller> : application}
+        </React.Suspense>
       </XMPPProvider>
     </RenderLoopBoundary>
     {/* Outside the boundary: the window must stay closable when the app tree

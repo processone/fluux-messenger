@@ -14,6 +14,9 @@ import type { PresenceOptions, PrivacyOptions } from './types/client'
 import type { E2EEManager } from './e2ee/E2EEManager'
 import type { FastTokenStorageAdapter } from './fastTokenStorage'
 
+// Internal to the React provider. Standalone clients bind during construction.
+export const deferStoreBindings = Symbol('deferStoreBindings')
+
 /**
  * XMPPClient configuration options.
  *

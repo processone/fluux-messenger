@@ -4,7 +4,7 @@ import { onStorageOutdated } from '../utils/idbConnection'
 import { Client, Element, xml } from '@xmpp/client'
 import { createActor, type Subscription, type Snapshot } from 'xstate'
 import type { EventHook } from './EventHook'
-import type { XMPPClientConfig } from './clientConfig'
+import { deferStoreBindings, type XMPPClientConfig } from './clientConfig'
 import type { FastTokenStorageAdapter } from './fastTokenStorage'
 import type {
   ConnectOptions,
@@ -621,10 +621,8 @@ export class XMPPClient {
     // Initialize with default store bindings (using global Zustand stores)
     this.initializeModules(createDefaultStoreBindings())
 
-    // Set up all bindings (presence sync, store bindings, side effects).
-    // Extracted to a method so XMPPProvider can call setupBindings/destroy
-    // in useEffect for proper React StrictMode support.
-    this.setupBindings()
+    // A React render can be discarded without ever running effect cleanup.
+    if (!(deferStoreBindings in config)) this.setupBindings()
   }
 
   /**
