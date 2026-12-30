@@ -26,6 +26,7 @@ export const changelog: ChangelogEntry[] = [
     }, {
       type: 'fixed',
       items: [
+        'Private rooms automatically recheck OMEMO devices after a temporary interruption. When everyone can receive encrypted messages again, you can send your saved draft.',
         'In chats and private rooms, Fluux detects broken OMEMO and OMEMO 2 sessions and asks before starting a new session with the affected device. Earlier unreadable messages stay unreadable.',
       ],
     }],
