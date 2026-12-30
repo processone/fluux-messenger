@@ -43,7 +43,7 @@ export function ownerCoverage(jid: string, state: OwnerTrust, ownDevice: number 
     const decision = device.fingerprint && state.keys[device.fingerprint]?.decision
     if (device.legacyRefusal || decision === 'untrusted') {
       result.excluded.push({ jid, deviceId })
-    } else if (decision === 'held' || device.holdFirstKey) {
+    } else if (decision === 'held' || device.holdFirstKey || device.pendingReturn) {
       result.issues.push({ jid, deviceId, code: 'trust-required' })
     } else if (isHeldByDowngrade(state, deviceId)) {
       result.issues.push({ jid, deviceId, code: 'downgrade' })

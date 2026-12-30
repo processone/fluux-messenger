@@ -172,6 +172,23 @@ describe('OMEMO trust lifecycle at the SDK and PEP boundaries', () => {
     expect(await alice.plugin.getStoredDeviceTrust({ jid: aliceJid, deviceId: replacement.id, fingerprint: fixture.fingerprints[phone] }))
       .toBe('unknown')
   })
+  it('requires confirmation before sending to a withdrawn device seen only in IQ replies', async () => {
+    const alice = await ready(aliceJid)
+    const bob = referencePublisher({ nodes: alice.net.nodes, subs: new Map() })
+    await bob.bundle(laptop)
+    await bob.list([laptop])
+    await send(alice, 'Before removal')
+    await bob.list([])
+    await alice.plugin.listPeerIdentities(bobJid)
+    await bob.list([laptop])
+    await expect(send(alice, 'Unconfirmed')).rejects.toMatchObject({ code: 'omemo-no-active-devices' })
+    const plugin = await alice.restart()
+    const [row] = await plugin.listPeerIdentities(bobJid)
+    expect(row).toMatchObject({ usedForEncryption: false, notUsedReason: 'awaiting-decision' })
+    await plugin.setIdentityTrust(bobJid, row.id, 'verified')
+    expect(recipients(await send(alice, 'Confirmed'))).toEqual([{ jid: bobJid, rid: laptop }])
+  })
+
   it('keeps a departure and restores the same key; holds a replacement and repairs only after approval', async () => {
     const alice = await ready(aliceJid)
     const bob = referencePublisher(alice.net)

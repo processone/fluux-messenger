@@ -91,6 +91,7 @@ interface DeviceWatch {
   revision: number
   /** A foreground list read supersedes any older notification check. */
   listRead: number
+  announcements: Partial<Record<OmemoProtocol, number[]>>
   /** Coalesced notifications still owe the interrupted caller a refresh. */
   interrupted: boolean
 }
@@ -335,11 +336,12 @@ export class OmemoPlugin implements E2EEPlugin {
     this.activeLifecycle()
     const existing = this.watched.get(owner)
     if (existing) return existing
-    const watch: DeviceWatch = { revision: 0, listRead: 0, interrupted: false, subscriptions: [] }
-    watch.subscriptions = VERSIONS.map(version => subscribeDeviceList(this.ctx.xmpp, owner, () => {
+    const watch: DeviceWatch = { revision: 0, listRead: 0, announcements: {}, interrupted: false, subscriptions: [] }
+    watch.subscriptions = VERSIONS.map(version => subscribeDeviceList(this.ctx.xmpp, owner, ids => {
       if (this.routesPaused || this.watched.get(owner) !== watch) return
       // PEP list events have no reliable ordering. Invalidate sends immediately,
-      // but never infer a departure or return from a notification payload.
+      // but require a subsequent matching IQ before confirming a return.
+      watch.announcements[version] = ids
       if (this.reads.delete(owner)) watch.interrupted = true
       this.invalidateWatchedRoutes(owner)
       const revision = watch.revision
@@ -349,11 +351,11 @@ export class OmemoPlugin implements E2EEPlugin {
         if (!current()) return
         let changed = false
         if (read === watch.listRead) {
-          const lists = await this.fetchLists(owner)
+          const lists = await this.fetchLists(owner, watch)
           if (!current()) return
           await this.trust.update(owner, state => {
             if (!current() || read !== watch.listRead) return
-            changed = this.applyLists(state, lists)
+            changed = this.applyLists(state, lists, watch)
           })
         }
         if (current() && (changed || watch.interrupted)) {
@@ -389,12 +391,14 @@ export class OmemoPlugin implements E2EEPlugin {
     return shareRead(this.reads, owner, () => this.readCurrent(owner, bundleLimit))
   }
 
-  private async fetchLists(owner: string): Promise<Record<OmemoProtocol, number[]>> {
+  private async fetchLists(owner: string, watch: DeviceWatch): Promise<Record<OmemoProtocol, number[]>> {
+    const read = watch.listRead
     // Drain both queries before retrying. Never combine replies from different attempts.
     const [modern, legacy] = await Promise.allSettled(VERSIONS.map(version => fetchDeviceList(this.ctx.xmpp, owner, version)))
     if (modern.status === 'fulfilled' && legacy.status === 'fulfilled') {
       return { omemo2: modern.value, legacy: legacy.value }
     }
+    if (read === watch.listRead) watch.announcements = {}
     const failures = [modern, legacy].filter(result => result.status === 'rejected')
     const cause = (failures.find(result => !temporaryListError(result.reason)) ?? failures[0]).reason
     throw new E2EEPluginError('transient', 'omemo-device-list-unavailable', 'OMEMO: device list could not be read', cause)
@@ -417,10 +421,24 @@ export class OmemoPlugin implements E2EEPlugin {
     }
   }
 
-  private applyLists(state: OwnerTrust, lists: Record<OmemoProtocol, number[]>): boolean {
-    const changed = VERSIONS.some(version => !sameList(state.lists?.[version] ??
+  private applyLists(state: OwnerTrust, lists: Record<OmemoProtocol, number[]>, watch: DeviceWatch): boolean {
+    let changed = VERSIONS.some(version => !sameList(state.lists?.[version] ??
       (version === 'omemo2' ? state.ids : []), lists[version]))
     applyVersionedLists(state, lists, Date.now())
+    // A foreground read can supersede the event handler's read. Consume the
+    // notification once, with whichever current snapshot actually commits.
+    const announcements = watch.announcements
+    watch.announcements = {}
+    for (const version of VERSIONS) {
+      const announced = announcements[version]
+      if (!announced || !sameList(announced, lists[version])) continue
+      for (const id of announced) {
+        const device = state.devices[id]
+        if (device.version !== version || !device.pendingReturn) continue
+        delete device.pendingReturn
+        changed = true
+      }
+    }
     return changed
   }
 
@@ -433,10 +451,10 @@ export class OmemoPlugin implements E2EEPlugin {
       }
     }
     ++watch.listRead
-    const lists = await this.fetchLists(owner)
+    const lists = await this.fetchLists(owner, watch)
     const listed = await this.trust.update(owner, state => {
       checkCurrent()
-      if (this.applyLists(state, lists)) revision = ++watch.revision
+      if (this.applyLists(state, lists, watch)) revision = ++watch.revision
     })
     const ids = listed.ids
     const lookups = { omemo2: bundleSource(this.ctx.xmpp, owner), legacy: bundleSource(this.ctx.xmpp, owner, 'legacy') }
@@ -602,6 +620,8 @@ export class OmemoPlugin implements E2EEPlugin {
       const fp = decisionFingerprint(state, id)
       if (!fp) return
       this.invalidateWatchedRoutes(owner)
+      const device = state.devices[id.split(':')[0]]
+      if (decision !== 'untrusted' && device.fingerprint === fp && !device.needsBundle) delete device.pendingReturn
       state.keys[fp] = { decision, by: 'user' }
       if (decision === 'verified') holdOtherDevices(state)
     })
@@ -655,7 +675,8 @@ export class OmemoPlugin implements E2EEPlugin {
     const { state, ready } = current
     if ('unavailable' in current) return 'untrusted'
     const live = state.ids.map((id) => state.keys[state.devices[id]?.fingerprint ?? '']?.decision)
-    if (live.includes('held') || live.includes('untrusted') || state.ids.some((id) => isHeldByDowngrade(state, id))) return 'untrusted'
+    if (live.includes('held') || live.includes('untrusted') ||
+      state.ids.some((id) => state.devices[id].pendingReturn || isHeldByDowngrade(state, id))) return 'untrusted'
     if (live.includes('verified')) return 'verified'
     if (live.includes('tofu') || [...ready].some(([id, fp]) => canSend(state, id, fp))) return 'tofu'
     // History prevents opportunistic downgrade but does not make the current peer verified.
@@ -669,6 +690,7 @@ export class OmemoPlugin implements E2EEPlugin {
     const fp = device?.fingerprint ?? decisionFingerprint(state, deviceId)
     if (device?.legacyRefusal) return 'untrusted'
     const record = state.keys[fp ?? '']
+    if (device?.pendingReturn && record?.decision !== 'untrusted') return 'unknown'
     return !record && fp && ready.get(Number(deviceId)) === fp && canSend(state, Number(deviceId), fp) ? 'tofu' : surface(record)
   }
 
@@ -757,7 +779,7 @@ export class OmemoPlugin implements E2EEPlugin {
   }
 
   private noRecipients(state: OwnerTrust): E2EEPluginError {
-    const active = state.ids.map((id) => state.keys[state.devices[id]?.fingerprint ?? '']?.decision)
+    const active = state.ids.filter(id => !state.devices[id].pendingReturn).map((id) => state.keys[state.devices[id]?.fingerprint ?? '']?.decision)
     const code = active.length === 0 ? 'omemo-no-active-devices'
       : state.ids.some((id) => isHeldByDowngrade(state, id)) ? 'omemo-protocol-downgrade'
       : active.every((d) => d === 'held' || d === 'untrusted') ? 'omemo-no-trusted-devices'
@@ -1217,6 +1239,7 @@ export class OmemoPlugin implements E2EEPlugin {
       this.sendTails.clear()
       for (const watch of this.watched.values()) {
         ++watch.revision
+        watch.announcements = {}
         watch.interrupted = false
       }
       if (this.lifecycle) this.ctx.invalidateAttachmentEligibility?.(null)
