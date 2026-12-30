@@ -99,6 +99,7 @@ export async function fetchDeviceList(xmpp: XMPPPrimitives, jid: string, protoco
     if (isNodeAbsent(err)) return []
     throw err
   })
+  if (items.length > 1) throw new Error('ambiguous OMEMO device list')
   return items[0] ? parseCurrentList(dataToElement(items[0].payload), protocol) : []
 }
 

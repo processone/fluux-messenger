@@ -21,6 +21,8 @@ interface Device {
   inactiveOrder?: number
   compacted?: true
   needsBundle?: true
+  /** An IQ alone cannot establish that a withdrawn device was republished. */
+  pendingReturn?: true
   holdFirstKey?: true
   legacyRefusal?: true
 }
@@ -56,7 +58,7 @@ export function hasVerification(state: OwnerTrust): boolean {
 
 /** Whether our decisions let this device receive messages, whatever version it is listed for. */
 function allowsDevice(state: OwnerTrust, device: Device): boolean {
-  if (device.legacyRefusal) return false
+  if (device.legacyRefusal || device.pendingReturn) return false
   const record = device.fingerprint ? state.keys[device.fingerprint] : undefined
   return record ? allowsEncryption(record) : !device.holdFirstKey && !hasVerification(state)
 }
@@ -156,7 +158,12 @@ export function applyVersionedLists(state: OwnerTrust, lists: Partial<Record<Ome
   state.lists = { ...(state.lists ?? (state.ids.length > 0 ? { omemo2: state.ids } : {})), ...lists }
   const modern = state.lists.omemo2 ?? []
   const legacy = state.lists.legacy ?? []
-  applyDeviceList(state, [...new Set([...modern, ...legacy])], now, (device) =>
+  const ids = [...new Set([...modern, ...legacy])]
+  for (const id of ids) {
+    const device = state.devices[id]
+    if (device?.inactiveSince !== undefined) device.pendingReturn = true
+  }
+  applyDeviceList(state, ids, now, (device) =>
     state.lists?.[device.version ?? 'omemo2'] !== undefined)
   const modernIds = new Set(modern)
   for (const id of state.ids) {
@@ -183,6 +190,7 @@ export function applyDeviceList(state: OwnerTrust, ids: number[], now: number, c
   }
   for (const [id, device] of Object.entries(state.devices)) {
     if (!listed.has(Number(id)) && device.inactiveSince === undefined && canDepart(device)) {
+      delete device.pendingReturn
       device.inactiveSince = now
       device.inactiveOrder = state.departureSequence = (state.departureSequence ?? 0) + 1
     }
@@ -217,10 +225,12 @@ export function identities(state: OwnerTrust, cap: number, ownDevice?: number): 
     const fp = d.fingerprint ?? ''
     const record = state.keys[fp]
     if (d.compacted && !record) return []
-    const trust = d.legacyRefusal ? 'untrusted' : surface(record)
+    const trust = d.legacyRefusal || record?.decision === 'untrusted' ? 'untrusted'
+      : d.pendingReturn ? 'unknown' : surface(record)
     const notUsedReason = d.inactiveSince !== undefined || !listed.has(deviceId) ? 'no-key'
-      : record?.decision === 'held' ? 'awaiting-decision'
       : trust === 'untrusted' ? 'distrusted'
+      : d.pendingReturn && d.needsBundle ? 'no-key'
+      : record?.decision === 'held' || d.pendingReturn ? 'awaiting-decision'
       : deviceId !== ownDevice && isHeldByDowngrade(state, deviceId) ? 'protocol-downgrade'
       : !candidates.has(deviceId) && deviceId !== ownDevice ? 'over-limit'
       : !fp || d.needsBundle ? 'no-key' : undefined
