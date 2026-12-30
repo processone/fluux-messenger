@@ -17,7 +17,7 @@ import {hostedRuntime} from './native-tests/desktop-updates/hosted-runtime.mjs'
 import {nativeRecording} from './native-tests/desktop-updates/native-recording.mjs'
 import {nativeJourneys} from './native-tests/desktop-updates/native-journeys.mjs'
 import {privateProcess,requireHostedDesktop} from './native-tests/desktop-updates/hosted-command.mjs'
-import {runNativeProof} from './native-tests/desktop-updates/native-result.mjs'
+import {runNativeProof,cleanupCommandRecorder} from './native-tests/desktop-updates/native-result.mjs'
 
 requireHostedDesktop()
 assert.equal(process.arch,process.env.EXPECTED_PROOF_ARCH,'The hosted architecture must match its assigned proof runner')
@@ -37,6 +37,8 @@ const journal=join(evidence,'native-events.jsonl')
 await writeFile(journal,'',{flag:'wx',mode:0o600})
 const record=event=>appendFileSync(journal,JSON.stringify(event)+'\n')
 const outcome={head,platform:process.platform,arch:process.arch,scenarios:[],limitations:['Recompiled legacy source, not the publicly signed production binary.','Disposable updater signing, ad-hoc Mac signing and unsigned Windows packages do not qualify production Gatekeeper, notarization or Authenticode.'],cleanup:'pending',result:'incomplete'}
+const cleanupErrors=[]
+const recordCleanup=cleanupCommandRecorder(evidence,outcome,record,cleanupErrors)
 let installation,profiles,resources,mapping,services,runtime
 const port=async()=>{
   const server=createServer()
@@ -45,13 +47,13 @@ const port=async()=>{
   await new Promise(resolve=>server.close(resolve))
   return value
 }
-const complete=await runNativeProof({evidence,root,outcome,record,work:async()=>{
+const complete=await runNativeProof({evidence,root,outcome,record,cleanupErrors,work:async()=>{
   const certRoot=join(root,'certificates');await mkdir(certRoot)
   const certificates=await createLocalCertificates(certRoot)
   installation=await hostedInstallation(root,record)
   profiles=await createHostedProfiles()
-  resources=await hostedResources({root,application:installation.application,certificates,candidates,evidence})
-  mapping=await installHostedFeedMapping()
+  resources=await hostedResources({root,application:installation.application,certificates,candidates,evidence,recordRollback:recordCleanup})
+  mapping=await installHostedFeedMapping(recordCleanup)
   for(const family of process.platform==='win32'?['msi','nsis']:['macos']) {
    for(let round=1;round<=3;round++) {
     const mediaFamily=`${family}-round-${round}`
@@ -111,12 +113,12 @@ const complete=await runNativeProof({evidence,root,outcome,record,work:async()=>
    }
   }
 },cleanup:[
-  async()=>{await installation?.stop()},
-  async()=>{await runtime?.close()},
-  async()=>{await services?.close()},
-  async()=>{await profiles?.close(installation.isStopped)},
-  async()=>{await resources?.close(installation.isStopped)},
-  async()=>{await installation?.close()},
-  async()=>{mapping?.close()},
+  async()=>{await installation?.stop(recordCleanup)},
+  async()=>{if(runtime){recordCleanup('runtime-close');await runtime.close()}},
+  async()=>{if(services){recordCleanup('services-close');await services.close()}},
+  async()=>{if(profiles){recordCleanup('profiles-close');await profiles.close(()=>installation.isStopped(recordCleanup))}},
+  async()=>{await resources?.close(installation.isStopped,recordCleanup)},
+  async()=>{await installation?.close(recordCleanup)},
+  async()=>{mapping?.close(recordCleanup)},
 ]})
 if(!complete)process.exitCode=1

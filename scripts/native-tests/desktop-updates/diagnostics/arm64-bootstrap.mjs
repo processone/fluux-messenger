@@ -1,8 +1,8 @@
 // arm64 bootstrap diagnostic. In the hosted Apple Silicon runs of the original journey, the UI driver
 // ended before its first authenticated exchange; where the exit code was kept, xcodebuild
 // test-without-building returned 65, which only says the test failed. This
-// probe rebuilds only the small UI-test driver and replays the original bootstrap (configuration
-// load, bundle-identifier proxy, first exchange) with stage markers, so the failing step is located
+// probe rebuilds only the small UI-test driver and replays the historical file-based bootstrap
+// (configuration load, bundle-identifier proxy, first exchange) with stage markers, so the failing step is located
 // from what the runner, the test and the loopback bridge each observed.
 import {copyFile,mkdir,open,readdir,rm,writeFile} from 'node:fs/promises'
 import {constants} from 'node:fs'
@@ -71,7 +71,7 @@ function testTargets(run) {
   return targets
 }
 
-// Preserve the original configuration injection; the second private path is only a consistency
+// Preserve the historical file-based configuration injection; the second private path is only a consistency
 // observation, never an alternate file to open. Copy because one built run serves every phase.
 export function injectConfiguration(run,configuration,createdStagePath) {
   if(typeof createdStagePath!=='string'||!createdStagePath)throw new Error('Created stage path required')

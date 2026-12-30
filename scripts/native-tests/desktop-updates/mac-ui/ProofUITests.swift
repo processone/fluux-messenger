@@ -32,10 +32,18 @@ final class ProofUITests: XCTestCase {
 
     func testNativeCommands() async throws {
         continueAfterFailure = false
-        guard let configPath = ProcessInfo.processInfo.environment["FLUUX_PROOF_CONFIG"],
-              let config = try JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: configPath))) as? [String: String],
-              let endpoint = config["endpoint"], let token = config["token"], let identifier = config["identifier"],
-              let bundlePath = config["bundle"], let evidence = config["evidence"] else { throw DriverError.invalidConfiguration }
+        let config: [String: String]
+        do {
+            config = try proofConfiguration(ProcessInfo.processInfo.environment["FLUUX_PROOF_CONFIG_JSON"])
+        } catch {
+            XCTFail("proof-driver-failure=config-invalid")
+            return
+        }
+        guard let endpoint = config["endpoint"], let token = config["token"], let identifier = config["identifier"],
+              let bundlePath = config["bundle"], let evidence = config["evidence"] else {
+            XCTFail("proof-driver-failure=config-invalid")
+            return
+        }
         let bundle = URL(fileURLWithPath: bundlePath)
         let app = XCUIApplication(bundleIdentifier: identifier)
         let deadline = Date().addingTimeInterval(1200)
@@ -57,7 +65,13 @@ final class ProofUITests: XCTestCase {
         }
 
         while Date() < deadline {
-            let command = try await exchange("/driver/next")
+            let command: [String: Any]
+            do {
+                command = try await exchange("/driver/next")
+            } catch {
+                XCTFail("proof-driver-failure=exchange-failed")
+                return
+            }
             if command["op"] as? String == "idle" { continue }
             guard let id = command["id"] as? Int, let op = command["op"] as? String else { throw DriverError.invalidCommand }
             if op == "finish" {
