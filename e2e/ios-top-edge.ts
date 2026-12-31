@@ -194,7 +194,7 @@ for (const theme of ['light', 'dark'] as const) {
     })
 
     // An unmarked browser: the Android app's data-platform="android" rules instead start the picture
-    // below its own inset controls, which e2e/android-status-bar-inset.ts owns.
+    // below its own inset controls, which e2e/screen-edges.ts owns.
     test('in a browser without the native flag the image viewer keeps its layout', async ({ page }) => {
       await sendTallScreenshot(page)
       // Short enough for the tall picture to reach a control without the inset.

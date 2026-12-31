@@ -1,3 +1,4 @@
+import { getFloatingViewport } from '@/hooks/floatingViewport'
 import { useLayoutEffect, useRef } from 'react'
 import { createPortal } from 'react-dom'
 import { useTranslation } from 'react-i18next'
@@ -27,22 +28,22 @@ interface StackBox {
 /**
  * Where the notice stack goes: just under the main pane's header (and the
  * find-in-conversation bar when open), and no taller than the space above the
- * composer, so notices never cover what is being typed. The stack scrolls when
- * its notices do not fit. Both are null when no pane header / composer is on
- * screen (settings, empty state), which falls back to a fixed top offset.
+ * composer, and never below the bottom bar, so notices never cover what is being
+ * typed or sit under the navigation bar. The stack scrolls when its notices do not
+ * fit. Without a pane header (settings, empty state) the top falls back to a fixed
+ * offset, and the height limit is measured from where the stack sits.
  */
-function measureStack(find: Element | null): StackBox {
+function measureStack(find: Element | null, fallbackTop: number): StackBox {
+  const usableBottom = getFloatingViewport().height - GAP_PX
   const header = document.querySelector('main header')
-  if (!header) return { top: null, maxHeight: null }
+  if (!header) return { top: null, maxHeight: Math.max(0, usableBottom - fallbackTop) }
   let bottom = header.getBoundingClientRect().bottom
   if (find) bottom = Math.max(bottom, find.getBoundingClientRect().bottom + 8)
   // Follow the visible area when a mobile keyboard moves the visual viewport.
   const vv = window.visualViewport
   const top = Math.max(bottom + GAP_PX, (vv?.offsetTop ?? 0) + GAP_PX)
   const composer = document.querySelector('main .composer-form')
-  const maxHeight = composer
-    ? Math.max(0, composer.getBoundingClientRect().top - GAP_PX - top)
-    : null
+  const maxHeight = Math.max(0, Math.min(usableBottom, composer ? composer.getBoundingClientRect().top - GAP_PX : usableBottom) - top)
   return { top, maxHeight }
 }
 
@@ -64,7 +65,7 @@ export function ToastContainer() {
     // Apply placement in the same rendering update as a Find wrap, without waiting for a React commit.
     // The stack disables transitions because reduced motion still sets a nonzero duration.
     const place = () => {
-      const next = measureStack(find)
+      const next = measureStack(find, stack.getBoundingClientRect().top)
       if (next.top !== lastBox.top) stack.style.top = next.top === null ? '' : `${next.top}px`
       if (next.maxHeight !== lastBox.maxHeight) {
         stack.style.maxHeight = next.maxHeight === null ? '' : next.maxHeight === 0 ? '0' : `${next.maxHeight}px`
@@ -101,7 +102,7 @@ export function ToastContainer() {
     <div aria-live="polite" className="sr-only">{announced}</div>
     {hasToasts && <div
       ref={stackRef}
-      className="fixed top-[calc(var(--fluux-safe-area-inset-top)+4.5rem)] end-4 z-[9999] flex flex-col gap-2 overflow-y-auto overscroll-contain pointer-events-none transition-none"
+      className="fixed top-[calc(var(--fluux-edge-top)+4.5rem)] end-4 z-[9999] flex flex-col gap-2 overflow-y-auto overscroll-contain pointer-events-none transition-none"
       data-toast-stack
     >
       {toasts.map((toast) => {

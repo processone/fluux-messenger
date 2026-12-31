@@ -316,6 +316,9 @@ jobs:
       - name: Comments describe the code they are attached to
         run: npm run check:comments
 
+      - name: Screens read the shared safe-area edges
+        run: npm run check:safe-area-edges
+
       - name: Test inspector scope selection
         run: node --test scripts/inspector/ci-scope.test.mjs
 

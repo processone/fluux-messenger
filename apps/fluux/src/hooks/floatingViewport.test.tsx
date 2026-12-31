@@ -13,6 +13,7 @@ function caption(height: string) {
 
 afterEach(() => {
   document.documentElement.style.removeProperty('--fluux-window-titlebar-height')
+  for (const edge of ['top', 'right', 'bottom', 'left']) document.documentElement.style.removeProperty(`--fluux-edge-${edge}`)
   document.documentElement.style.removeProperty('font-size')
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
@@ -61,6 +62,20 @@ describe('floating viewport bounds', () => {
     expect(getFloatingViewport().top).toBe(40)
     caption('0px')
     expect(getFloatingViewport().top).toBe(0)
+  })
+
+  it.each([
+    { bar: 'bottom', value: '48px', translate: '0px -16px' },
+    { bar: 'left', value: '40px', translate: '40px 0px' },
+  ])('moves a local popup out of the $bar bar although no top inset exists', ({ bar, value, translate }) => {
+    vi.stubGlobal('innerWidth', 400)
+    vi.stubGlobal('innerHeight', 300)
+    document.documentElement.style.setProperty(`--fluux-edge-${bar}`, value)
+    // Usable bottom is 300 - 48 = 252, less the 8 px margin: a 100 px popup at y 160 moves up 16. Usable left is 40: x 8 moves right 40.
+    vi.spyOn(HTMLDivElement.prototype, 'getBoundingClientRect').mockReturnValue(
+      bar === 'bottom' ? { ...box(160, 100) } : { ...box(40, 100), left: 8, x: 8, right: 208 })
+    render(<Floating />)
+    expect(screen.getByRole('listbox').style.translate).toBe(translate)
   })
 
   it('caps tall content while preserving smaller caller limits and restoring styles', () => {

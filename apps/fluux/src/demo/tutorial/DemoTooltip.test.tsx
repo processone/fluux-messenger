@@ -16,7 +16,7 @@ function clippingAncestor(element: HTMLElement): HTMLElement | null {
 }
 
 afterEach(() => {
-  document.getElementById('root')?.remove()
+  document.documentElement.style.removeProperty('--fluux-edge-top')
   vi.useRealTimers()
   vi.unstubAllGlobals()
 })
@@ -25,10 +25,7 @@ describe('DemoTooltip under a top inset', () => {
   it('scrolls only its text, so the arrow and the completion badge stay drawn', () => {
     vi.useFakeTimers()
     vi.stubGlobal('innerHeight', 360)
-    const root = document.createElement('div')
-    root.id = 'root'
-    root.style.paddingTop = '24px'
-    document.body.appendChild(root)
+    document.documentElement.style.setProperty('--fluux-edge-top', '24px')
     const step = getTutorialStep('welcome-hint')!
 
     render(<DemoTooltip step={step} onSkip={vi.fn()} onComplete={vi.fn()} />)

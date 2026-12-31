@@ -80,10 +80,18 @@ describe('anchorMenuToTrigger with a caption', () => {
   })
 
   it('preserves zero-caption geometry in both directions', () => {
-    for (const direction of ['up', 'down'] as const) {
-      const trigger = { left: 10, top: 170, bottom: 200 }
-      expect(anchorMenuToTrigger(trigger, MENU, { ...VIEWPORT, top: 0 }, direction))
-        .toEqual(anchorMenuToTrigger(trigger, MENU, VIEWPORT, direction))
-    }
+    // Typed from the 4 px gap: down starts at the trigger's bottom + 4, up ends 4 above its top.
+    const trigger = { left: 10, top: 170, bottom: 200 }
+    expect(anchorMenuToTrigger(trigger, MENU, { ...VIEWPORT, top: 0 }, 'down')).toEqual({ x: 10, y: 204 })
+    expect(anchorMenuToTrigger(trigger, MENU, { ...VIEWPORT, top: 0 }, 'up')).toEqual({ x: 10, y: 16 })
+    expect(anchorMenuToTrigger(trigger, MENU, VIEWPORT, 'down')).toEqual({ x: 10, y: 204 })
+    expect(anchorMenuToTrigger(trigger, MENU, VIEWPORT, 'up')).toEqual({ x: 10, y: 16 })
+  })
+})
+
+describe('anchorMenuToTrigger beside a side bar', () => {
+  it('never opens inside the left bar', () => {
+    const trigger = { left: 4, top: 10, bottom: 40, right: 36 }
+    expect(anchorMenuToTrigger(trigger, { width: 160, height: 120 }, { width: 400, height: 752, left: 48 }).x).toBe(56)
   })
 })

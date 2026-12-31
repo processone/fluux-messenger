@@ -283,7 +283,7 @@ Base gaps, editor size and touch targets are preserved.
 
 The plugin also publishes the visible navigation-bar bottom inset in density-independent
 pixels as `--android-navigation-inset-bottom`. Conversation composers use the larger of
-that value and `env(safe-area-inset-bottom)`, since both describe the same reserved edge.
+that value and the WebView's bottom inset, since both describe the same reserved edge.
 This covers WebViews that expose zero without counting the navigation area twice when
 the WebView already reports it. The docked-keyboard override still omits that area;
 focus alone does not identify whether the keyboard is visible.
@@ -295,14 +295,26 @@ same, so their actions stay clear of the three-button navigation bar along the b
 The Saved message preview only appears in the two-pane and slide-over layouts, which on a
 phone means an unfolded foldable or landscape. When the keyboard is docked, the account
 footer keeps its ordinary WebView spacing, while the preview strips keep only their own
-gap. The icon rail and other sidebar surfaces do not use the native fallback.
+gap. Every bottom-aligned surface (`pb-safe`, the icon rail included) reads `--fluux-edge-bottom`, which already holds the larger of both values; a dialog consumes the bars in its own padding, so what it holds adds none, and a bottom sheet keeps its bottom reservation in its scrolling content.
+
+## Screen edges
+
+`apps/fluux/src/index.css` defines four values once, `--fluux-edge-top`, `--fluux-edge-right`,
+`--fluux-edge-bottom` and `--fluux-edge-left`. Each is the larger of the WebView's
+`env(safe-area-inset-*)` and the matching `--android-*-inset-*` value the plugin publishes, never their
+sum. Every screen and overlay reads only these four, on Android and iPhone alike. Dialogs shrink their panel into the space the bars leave, menus and pop-ups placed in script clamp to the same rectangle (`hooks/floatingViewport.ts`), and the toast stack stops above the bottom bar; a docked keyboard
+replaces the bottom edge with the WebView's value alone. `npm run check:safe-area-edges` fails on a
+raw `env(safe-area-inset-*)` or `--android-*-inset-*` read outside that definition in the app's
+stylesheets, scripts and the scripts the native shell injects, and
+`e2e/screen-edges.ts` publishes each edge and checks dialogs, toasts, menus, viewers, the composer,
+previews and the bottom navigation against it.
 
 ## Status bar
 
 The plugin also publishes the system bars' top inset, in density-independent pixels,
 as `--android-system-bars-inset-top`. Android System WebView 133 fills the CSS top
 inset from the display cutout alone. In landscape the cutout is on a side, so that
-inset reads 0. The shared `--fluux-safe-area-inset-top` uses the larger of the native
+inset reads 0. The shared `--fluux-edge-top` uses the larger of the native
 and WebView values because both describe the same edge. A hidden status bar reports 0.
 
 The app root, touch menu bounds and full-screen code use the shared inset. Toasts
@@ -332,21 +344,20 @@ chose at launch.
 
 The viewers' black backdrops cover the whole window, status bar included. Their
 Close and Save buttons start below the same top inset as the app's top padding,
-the larger of `--android-system-bars-inset-top` and `env(safe-area-inset-top)`,
+`--fluux-edge-top`,
 in portrait and landscape. The image viewer's picture starts below those
 buttons, so a tall picture never covers them, and the picture and its filename
-end above the larger of `--android-navigation-inset-bottom` and
-`env(safe-area-inset-bottom)`, clear of the gesture handle.
+end above `--fluux-edge-bottom`, clear of the gesture handle.
 
 ## Navigation bar at the side
 
 With three-button navigation, a phone in landscape moves the navigation bar to a side:
 the left at 270 degrees, the right at 90. Android System WebView 133 leaves that bar out
-of `env(safe-area-inset-left)` and `env(safe-area-inset-right)`, so it covered the icon
+of the WebView's left and right insets, so it covered the icon
 rail on one side and the Send button and header More actions on the other. The plugin
 publishes the bar's side insets, in density-independent pixels, as
 `--android-navigation-inset-left` and `--android-navigation-inset-right`.
-`index.css` defines `--fluux-safe-area-left` and `--fluux-safe-area-right` as the larger of
+`index.css` defines `--fluux-edge-left` and `--fluux-edge-right` as the larger of
 each and the matching `env()` inset, so a WebView that already counts the bar never adds it
 twice, and the display cutout on the other side keeps its own inset. The app's side padding
 and the landscape pane rule in `usePaneMode.ts` both read those two values. Touch menus
