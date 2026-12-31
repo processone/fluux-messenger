@@ -141,7 +141,7 @@ describe('OMEMO room device coverage', () => {
     await sender.plugin.setIdentityTrust(bob, String(peer.id), 'verified')
     const extra = await device(bob, sender.net)
     const resolve = () => sender.manager.resolveOmemoRoomDevices(members(bob))
-    expect(await resolve()).toMatchObject({ status: 'blocked', issues: [{ jid: bob, code: 'trust-required', deviceId: extra.id }] })
+    expect(await resolve()).toMatchObject({ status: 'blocked', issues: [{ jid: bob, code: 'trust-required', deviceId: extra.id, decisionReason: 'new-key' }] })
     await sender.plugin.setIdentityTrust(bob, String(extra.id), 'untrusted')
     const ready = await resolve()
     expect(ready).toMatchObject({

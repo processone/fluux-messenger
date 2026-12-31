@@ -135,7 +135,7 @@ export function ForwardMessageModal({ link, source, attachment, onClose }: Forwa
         {link && <p className="text-xs text-fluux-muted break-all">{link}</p>}
         {failed && heldPeer ? (
           <div role="alert" className="text-sm text-fluux-error space-y-2">
-            <p>{t('chat.encryption.heldKeys.all', { name: chats.get(heldPeer) ?? heldPeer })}</p>
+            <p><bdi>{chats.get(heldPeer) ?? heldPeer}</bdi> · {t('contacts.encryption.needsDecisionDescription')}</p>
             <button type="button" onClick={() => { requestContactSecurity(heldPeer); onClose() }}
               className="px-3 py-1 text-xs font-medium rounded bg-fluux-hover text-fluux-text hover:bg-fluux-active">
               {t('chat.encryption.heldKeys.review')}

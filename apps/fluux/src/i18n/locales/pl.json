@@ -276,6 +276,9 @@
                 "untrusted": "Niezaufany"
             },
             "notUsedReason": {
+                "new-key": "Nowy klucz urządzenia",
+                "changed-key": "Klucz tożsamości urządzenia uległ zmianie",
+                "returning-device": "Usunięte urządzenie ponownie widnieje na liście. Jego powrót nie został potwierdzony",
                 "awaiting-decision": "czeka na Twoją decyzję",
                 "distrusted": "nie ufasz mu",
                 "no-key": "kontakt już go nie publikuje",

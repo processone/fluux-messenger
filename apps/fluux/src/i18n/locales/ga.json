@@ -274,6 +274,9 @@
                 "untrusted": "Neamhiontaofa"
             },
             "notUsedReason": {
+                "new-key": "Eochair nua gléis",
+                "changed-key": "Tá eochair aitheantais an ghléis athraithe",
+                "returning-device": "Tá gléas a baineadh ar an liosta arís. Níor deimhníodh a fhilleadh",
                 "awaiting-decision": "ag fanacht le do chinneadh",
                 "distrusted": "níl muinín agat as",
                 "no-key": "níl an teagmhálaí á fhoilsiú a thuilleadh",

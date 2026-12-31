@@ -275,6 +275,9 @@
                 "untrusted": "Neuzticama"
             },
             "notUsedReason": {
+                "new-key": "Jauna ierīces atslēga",
+                "changed-key": "Ierīces identitātes atslēga ir mainījusies",
+                "returning-device": "Noņemtā ierīce atkal ir sarakstā. Tās atgriešanās nav apstiprināta",
                 "awaiting-decision": "gaida jūsu lēmumu",
                 "distrusted": "jūs tai neuzticaties",
                 "no-key": "kontaktpersona to vairs nepublicē",

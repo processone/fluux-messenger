@@ -61,6 +61,16 @@ it('bounds retries and leaves trust decisions to the user', async () => {
   expect(ready).not.toHaveBeenCalledWith(true)
 })
 
+it('identifies an unconfirmed return in the blocked room', async () => {
+  resolve.mockResolvedValue({ ...paused, issues: [
+    { jid: 'alice@example.org', deviceId: 7, code: 'trust-required', decisionReason: 'returning-device' },
+  ] })
+  render(<Control />)
+  fireEvent.click(screen.getByRole('button', { name: /OMEMO/ }))
+  await screen.findByText('alice@example.org')
+  expect(screen.getByText(/notUsedReason.returning-device/)).toBeTruthy()
+})
+
 it('shows coverage separately from verification and requires confirmation to return to plaintext', async () => {
   resolve.mockResolvedValue({ status: 'ready', account, roomJid: room, isCurrent: () => true,
     devices: [{ jid: 'alice@example.org', deviceId: 7, trust: 'tofu', version: 'omemo2' }], excluded: [] })

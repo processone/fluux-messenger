@@ -1,5 +1,5 @@
 import { validateBareJid, type OmemoRoomDevice, type OmemoRoomDeviceIssue, type OmemoRoomDevices, type OmemoRoomRecipients } from '@fluux/sdk'
-import { canonicalOwner, isHeldByDowngrade, type OwnerTrust } from './deviceTrust'
+import { canonicalOwner, decisionReason, isHeldByDowngrade, type OwnerTrust } from './deviceTrust'
 
 type Members = Extract<OmemoRoomRecipients, { status: 'ready' }>
 type Excluded = Pick<OmemoRoomDevice, 'jid' | 'deviceId'>
@@ -44,7 +44,7 @@ export function ownerCoverage(jid: string, state: OwnerTrust, ownDevice: number 
     if (device.legacyRefusal || decision === 'untrusted') {
       result.excluded.push({ jid, deviceId })
     } else if (decision === 'held' || device.holdFirstKey || device.pendingReturn) {
-      result.issues.push({ jid, deviceId, code: 'trust-required' })
+      result.issues.push({ jid, deviceId, code: 'trust-required', decisionReason: decisionReason(device) })
     } else if (isHeldByDowngrade(state, deviceId)) {
       result.issues.push({ jid, deviceId, code: 'downgrade' })
     } else if (protocol && !state.lists?.[protocol]?.includes(deviceId)) {

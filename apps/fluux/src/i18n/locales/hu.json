@@ -274,6 +274,9 @@
                 "untrusted": "Nem megbízott"
             },
             "notUsedReason": {
+                "new-key": "Új eszközkulcs",
+                "changed-key": "Az eszköz azonosítókulcsa megváltozott",
+                "returning-device": "Egy eltávolított eszköz újra szerepel a listán. Visszatérése nincs megerősítve",
                 "awaiting-decision": "az Ön döntésére vár",
                 "distrusted": "Ön nem bízik benne",
                 "no-key": "a partner már nem teszi közzé",

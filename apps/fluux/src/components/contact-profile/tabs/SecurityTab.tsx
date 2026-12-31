@@ -313,7 +313,7 @@ function IdentityRow({
                   : 'contacts.encryption.receivesMessages',
             )
           : `${t('contacts.encryption.receivesNoMessages')}${
-              identity.notUsedReason ? `: ${t(`contacts.encryption.notUsedReason.${identity.notUsedReason}`)}` : ''
+              identity.notUsedReason ? `: ${t(`contacts.encryption.notUsedReason.${identity.decisionReason ?? identity.notUsedReason}`)}` : ''
             }`}
       </div>
       {identity.problem && (

@@ -275,6 +275,9 @@
                 "untrusted": "Nedôveryhodný"
             },
             "notUsedReason": {
+                "new-key": "Nový kľúč zariadenia",
+                "changed-key": "Kľúč identity zariadenia sa zmenil",
+                "returning-device": "Odstránené zariadenie je opäť v zozname. Návrat nebol potvrdený",
                 "awaiting-decision": "čaká na vaše rozhodnutie",
                 "distrusted": "nedôverujete mu",
                 "no-key": "kontakt ho už nezverejňuje",

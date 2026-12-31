@@ -275,6 +275,9 @@
                 "untrusted": "Non fiable"
             },
             "notUsedReason": {
+                "new-key": "Nouvelle clé d’appareil",
+                "changed-key": "La clé d’identité de l’appareil a changé",
+                "returning-device": "Un appareil retiré figure de nouveau dans la liste. Son retour reste à confirmer",
                 "awaiting-decision": "en attente de votre décision",
                 "distrusted": "vous ne lui faites pas confiance",
                 "no-key": "le contact ne la publie plus",

@@ -277,6 +277,9 @@
                 "untrusted": "Non fidata"
             },
             "notUsedReason": {
+                "new-key": "Nuova chiave del dispositivo",
+                "changed-key": "La chiave di identità del dispositivo è cambiata",
+                "returning-device": "Un dispositivo rimosso è di nuovo nell’elenco. Il suo ritorno non è confermato",
                 "awaiting-decision": "in attesa della tua decisione",
                 "distrusted": "non ti fidi di essa",
                 "no-key": "il contatto non la pubblica più",

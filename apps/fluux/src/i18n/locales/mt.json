@@ -276,6 +276,9 @@
                 "untrusted": "Mhux fdat"
             },
             "notUsedReason": {
+                "new-key": "Ċavetta ġdida tal-apparat",
+                "changed-key": "Inbidlet iċ-ċavetta tal-identità tal-apparat",
+                "returning-device": "Apparat imneħħi reġa’ deher fil-lista. Ir-ritorn tiegħu għadu mhux ikkonfermat",
                 "awaiting-decision": "jistenna d-deċiżjoni tiegħek",
                 "distrusted": "ma tafdahx",
                 "no-key": "il-kuntatt m'għadux jippubblikah",

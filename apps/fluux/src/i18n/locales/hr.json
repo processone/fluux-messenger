@@ -274,6 +274,9 @@
                 "untrusted": "Nepouzdan"
             },
             "notUsedReason": {
+                "new-key": "Novi ključ uređaja",
+                "changed-key": "Ključ identiteta uređaja se promijenio",
+                "returning-device": "Uklonjeni uređaj ponovno je na popisu. Povratak nije potvrđen",
                 "awaiting-decision": "čeka vašu odluku",
                 "distrusted": "ne vjerujete mu",
                 "no-key": "kontakt ga više ne objavljuje",

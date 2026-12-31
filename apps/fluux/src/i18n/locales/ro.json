@@ -276,6 +276,9 @@
                 "untrusted": "Fără încredere"
             },
             "notUsedReason": {
+                "new-key": "Cheie nouă de dispozitiv",
+                "changed-key": "Cheia de identitate a dispozitivului s-a schimbat",
+                "returning-device": "Un dispozitiv eliminat apare din nou în listă. Revenirea sa nu este confirmată",
                 "awaiting-decision": "așteaptă decizia ta",
                 "distrusted": "nu ai încredere în ea",
                 "no-key": "contactul nu o mai publică",

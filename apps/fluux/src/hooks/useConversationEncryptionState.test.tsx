@@ -176,7 +176,7 @@ describe('useConversationEncryptionState', () => {
   it('keeps the keys of a contact whose every key waits for a decision', async () => {
     const waiting = identity('1', { trust: 'unknown', usedForEncryption: false, notUsedReason: 'awaiting-decision', allowedDecisions: ['verified', 'tofu'] })
     expect(await stateFor({ kind: 'needsDecision', protocolId: 'openpgp', displayName: 'OpenPGP', waiting: 1, pending: 0 }, [waiting]))
-      .toEqual({ kind: 'unsupported', needsDecision: true, waiting: 1, groups: [group([waiting])] })
+      .toEqual({ kind: 'unsupported', needsDecision: true, protocolId: 'openpgp', waiting: 1, groups: [group([waiting])] })
   })
 
   it('counts the keys of a verified contact that wait for a decision while the others receive messages', async () => {

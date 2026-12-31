@@ -10,6 +10,7 @@
  * (Rust via Tauri commands, WASM).
  */
 
+import type { IdentityDecisionReason } from '../types/identity'
 import type { OmemoRoomRecipients, OmemoRoomDevices } from '../types/room'
 import type { XMLElementData } from '../types/stanza'
 import type { DecryptFailureReason } from '../types/message-base'
@@ -388,6 +389,8 @@ export interface PeerIdentity {
   usedForEncryption: boolean
   /** Why this identity receives no messages. Set only when `usedForEncryption` is false. */
   notUsedReason?: IdentityNotUsedReason
+  /** Detail for an identity awaiting a decision. Never grants permission to send. */
+  decisionReason?: IdentityDecisionReason
   /** What is wrong with the identity itself, e.g. a rejected OpenPGP certificate. */
   problem?: { code: string; detail: string }
   /** Wire version selected for this identity when a plugin supports more than one. */

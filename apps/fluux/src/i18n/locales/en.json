@@ -275,6 +275,9 @@
                 "untrusted": "Not trusted"
             },
             "notUsedReason": {
+                "new-key": "New device key",
+                "changed-key": "The device’s identity key has changed",
+                "returning-device": "A removed device is listed again. Its return is unconfirmed",
                 "awaiting-decision": "waiting for your decision",
                 "distrusted": "you don't trust it",
                 "no-key": "the contact no longer publishes it",

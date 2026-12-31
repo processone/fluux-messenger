@@ -25,7 +25,7 @@ export function encryptionSendErrorKey(err: unknown): string | null {
       case 'strategy-unavailable':
         return encryptionUnavailableCopy(err.code).title
       case 'peer-keys-awaiting-decision':
-        return 'chat.encryption.sendBlockedKeyChanged'
+        return 'contacts.encryption.needsDecisionDescription'
       case 'peer-keys-trust-pending':
         return 'chat.encryption.sendBlockedTrustPending'
       case 'peer-keys-distrusted':

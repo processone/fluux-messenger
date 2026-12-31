@@ -275,6 +275,9 @@
                 "untrusted": "신뢰하지 않음"
             },
             "notUsedReason": {
+                "new-key": "새 기기 키",
+                "changed-key": "기기의 신원 키가 변경되었습니다",
+                "returning-device": "삭제한 기기가 목록에 다시 나타났습니다. 아직 복귀가 확인되지 않았습니다",
                 "awaiting-decision": "결정을 기다리는 중",
                 "distrusted": "신뢰하지 않음",
                 "no-key": "상대가 더 이상 게시하지 않음",
