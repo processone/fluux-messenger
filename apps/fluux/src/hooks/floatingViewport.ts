@@ -9,20 +9,18 @@ export interface FloatingViewport {
   left?: number
 }
 
-let edgeProbe: HTMLElement | null = null
-
 /** The four --fluux-edge-* values resolved to pixels; a fixed probe resolves max(env(), native) for us. */
 function readEdges() {
-  if (!edgeProbe?.isConnected) {
-    edgeProbe = document.createElement('div')
-    edgeProbe.setAttribute('aria-hidden', 'true')
-    edgeProbe.style.cssText = 'position:fixed;visibility:hidden;pointer-events:none;inset:0 auto auto 0;width:0;height:0;' +
-      'padding:var(--fluux-edge-top,0px) var(--fluux-edge-right,0px) var(--fluux-edge-bottom,0px) var(--fluux-edge-left,0px)'
-    document.body.append(edgeProbe)
-  }
-  const style = getComputedStyle(edgeProbe)
+  const probe = document.createElement('div')
+  probe.setAttribute('aria-hidden', 'true')
+  probe.style.cssText = 'position:fixed;visibility:hidden;pointer-events:none;inset:0 auto auto 0;width:0;height:0;' +
+    'padding:var(--fluux-edge-top,0px) var(--fluux-edge-right,0px) var(--fluux-edge-bottom,0px) var(--fluux-edge-left,0px)'
+  document.body.append(probe)
+  const style = getComputedStyle(probe)
   const read = (value: string) => parseFloat(value) || 0
-  return { top: read(style.paddingTop), right: read(style.paddingRight), bottom: read(style.paddingBottom), left: read(style.paddingLeft) }
+  const edges = { top: read(style.paddingTop), right: read(style.paddingRight), bottom: read(style.paddingBottom), left: read(style.paddingLeft) }
+  probe.remove()
+  return edges
 }
 
 /**
