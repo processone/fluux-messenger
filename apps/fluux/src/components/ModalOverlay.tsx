@@ -71,9 +71,11 @@ interface ModalOverlayProps {
   children: OverlayChildren
 }
 
+// --modal-top-offset carries the top alignment's opening position into the padding that holds the
+// shared screen edges off the panel (index.css).
 const ALIGN_CLASS = {
   center: 'items-center',
-  top: 'items-start pt-[calc((100vh-var(--fluux-window-titlebar-height))*0.15)]',
+  top: 'items-start [--modal-top-offset:calc((100vh-var(--fluux-window-titlebar-height))*0.15)] pt-[var(--modal-top-offset)]',
 } as const
 
 /**

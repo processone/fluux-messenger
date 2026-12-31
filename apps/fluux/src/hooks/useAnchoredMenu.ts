@@ -40,7 +40,7 @@ export function anchorMenuToTrigger(
   if (x + menu.width > viewport.width - padding) {
     x = viewport.width - menu.width - padding
   }
-  x = Math.max(padding, x)
+  x = Math.max((viewport.left ?? 0) + padding, x)
 
   // Vertical: open toward `direction`, flip when the preferred side lacks room.
   const below = trigger.bottom + gap

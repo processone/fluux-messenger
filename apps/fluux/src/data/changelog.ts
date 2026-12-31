@@ -26,6 +26,7 @@ export const changelog: ChangelogEntry[] = [
     }, {
       type: 'fixed',
       items: [
+        'On Android and iPhone, dialogs, toasts, menus and the image viewer now stay clear of the status bar, the navigation bar and the camera cutout, and a tall dialog shrinks to fit between the bars.',
         'When saved messages are full, a new save now waits for a pending removal to finish before deciding whether there is room.',
         'On Android, holding a message opens only the touch action menu; a second, smaller menu no longer appears behind it. Right-clicking with a mouse still opens the message menu.',
         'After a restart or a brief connection loss, Fluux can fill several gaps in a chat even when newer encrypted messages are already saved and waiting to be decrypted.',

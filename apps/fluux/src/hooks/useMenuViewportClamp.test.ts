@@ -66,9 +66,26 @@ describe('context menu caption bounds', () => {
     expect(adjustMenuPositionToViewport({ x: 40, y: 580 }, MENU, viewport)).toEqual({ x: 40, y: 460 })
   })
 
-  it.each([2, 50, 790])('preserves zero-caption placement at y=%s', (y) => {
-    const click = { x: 390, y }
-    expect(adjustMenuPositionToViewport(click, MENU, { ...VIEWPORT, top: 0 }))
-      .toEqual(adjustMenuPositionToViewport(click, MENU, VIEWPORT))
+  // x pulls in to 400 - 160 - 8; a menu that would pass the bottom opens above the click.
+  it.each([
+    { y: 2, expected: { x: 232, y: 2 } },
+    { y: 50, expected: { x: 232, y: 50 } },
+    { y: 790, expected: { x: 232, y: 670 } },
+  ])('preserves zero-caption placement at y=$y', ({ y, expected }) => {
+    expect(adjustMenuPositionToViewport({ x: 390, y }, MENU, { ...VIEWPORT, top: 0 })).toEqual(expected)
+    expect(adjustMenuPositionToViewport({ x: 390, y }, MENU, VIEWPORT)).toEqual(expected)
+  })
+})
+
+describe('adjustMenuPositionToViewport beside a side bar', () => {
+  // A 400 px window with a 48 px bar on the left and a 48 px bar at the bottom: usable x 48..400, y to 752.
+  const BARRED = { width: 400, height: 752, left: 48 }
+
+  it('keeps a menu clicked inside the left bar to the usable edge', () => {
+    expect(adjustMenuPositionToViewport({ x: 10, y: 50 }, MENU, BARRED).x).toBe(56)
+  })
+
+  it('pins a tall menu above the bottom bar, not the window edge', () => {
+    expect(adjustMenuPositionToViewport({ x: 100, y: 700 }, { width: 160, height: 120 }, BARRED).y).toBe(580)
   })
 })

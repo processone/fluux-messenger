@@ -22,6 +22,7 @@
     "check:xeps": "python3 scripts/check-xeps.py",
     "check:comments": "node --test scripts/check-comment-provenance.test.mjs scripts/check-orphaned-jsdoc.test.mjs && node scripts/check-comment-provenance.mjs && node scripts/check-orphaned-jsdoc.mjs",
     "anomaly:review": "node scripts/anomaly-review.mjs",
+    "check:safe-area-edges": "node --test scripts/check-safe-area-edges.test.mjs && node scripts/check-safe-area-edges.mjs",
     "check:anomaly-review": "node --test scripts/anomaly-review.test.mjs",
     "check:examples": "node --test scripts/check-jsdoc-examples.test.mjs && node scripts/check-jsdoc-examples.mjs",
     "check:tls-build": "node --test scripts/tls-build-config.test.mjs",

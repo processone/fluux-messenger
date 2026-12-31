@@ -1,4 +1,5 @@
 import React, { useState, useRef, useEffect, useLayoutEffect, useCallback } from 'react'
+import { getFloatingViewport } from '@/hooks/floatingViewport'
 import { useTranslation } from 'react-i18next'
 import { useClickOutside, useIsMobileWeb, useAnchoredMenu } from '@/hooks'
 import { useCloseOnEscape } from '@/hooks/useCloseOnEscape'
@@ -50,8 +51,9 @@ const EDGE_GAP = 4
  * both the choice of layout and the flyout's placement.
  */
 function flyoutSide(menu: DOMRect, rtl: boolean): 'left' | 'right' | null {
-  const right = menu.right + menu.width <= window.innerWidth - EDGE_GAP
-  const left = menu.left - menu.width >= EDGE_GAP
+  const usable = getFloatingViewport()
+  const right = menu.right + menu.width <= usable.width - EDGE_GAP
+  const left = menu.left - menu.width >= (usable.left ?? 0) + EDGE_GAP
   if (rtl) return left ? 'left' : right ? 'right' : null
   return right ? 'right' : left ? 'left' : null
 }
@@ -296,9 +298,10 @@ export function AccountMenu({ onLogout, onOpenProfile, onOpenAbout, zoneRef }: A
     const flyout = helpMenuRef.current
     if (!menuRect || !flyout) return
     const { height } = flyout.getBoundingClientRect()
+    const usable = getFloatingViewport()
     setHelpPos({
       left: flyoutSide(menuRect, isRtl()) === 'left' ? menuRect.left - menuRect.width : menuRect.right,
-      top: Math.max(EDGE_GAP, Math.min(menuRect.top, window.innerHeight - height - EDGE_GAP)),
+      top: Math.max(EDGE_GAP + (usable.top ?? 0), Math.min(menuRect.top, usable.height - height - EDGE_GAP)),
     })
     // Keyboard opening focuses the first item in this same commit, so an immediate key lands in the flyout.
     if (focusFlyoutOnOpen.current) {
