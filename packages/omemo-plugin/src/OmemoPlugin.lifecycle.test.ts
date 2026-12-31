@@ -172,6 +172,27 @@ describe('OMEMO trust lifecycle at the SDK and PEP boundaries', () => {
     expect(await alice.plugin.getStoredDeviceTrust({ jid: aliceJid, deviceId: replacement.id, fingerprint: fixture.fingerprints[phone] }))
       .toBe('unknown')
   })
+  it('requires approval for a returning sibling device after restart', async () => {
+    const alice = await ready(aliceJid)
+    const sibling = referencePublisher(alice.net, aliceJid)
+    await sibling.bundle(laptop)
+    await sibling.list([laptop])
+    const ownId = Number((await alice.plugin.ensureIdentity()).devices?.[0]?.deviceId)
+    await alice.plugin.listPeerIdentities(aliceJid)
+    await sibling.list([ownId], { [ownId]: phone })
+    await alice.plugin.listPeerIdentities(aliceJid)
+    await sibling.list([ownId, laptop], { [ownId]: phone })
+    await alice.plugin.listPeerIdentities(aliceJid)
+    const reopened = await alice.restart()
+    const rows = await reopened.listPeerIdentities(aliceJid)
+    expect(rows.find(row => row.isThisDevice)?.allowedDecisions).toEqual([])
+    expect(rows.find(row => row.deviceId === laptop)).toMatchObject({
+      usedForEncryption: false, decisionReason: 'returning-device', allowedDecisions: expect.arrayContaining(['tofu']),
+    })
+    await reopened.setIdentityTrust(aliceJid, String(laptop), 'tofu')
+    expect((await reopened.listPeerIdentities(aliceJid)).find(row => row.deviceId === laptop)?.usedForEncryption).toBe(true)
+  })
+
   it('requires confirmation before sending to a withdrawn device seen only in IQ replies', async () => {
     const alice = await ready(aliceJid)
     const bob = referencePublisher({ nodes: alice.net.nodes, subs: new Map() })
@@ -181,7 +202,7 @@ describe('OMEMO trust lifecycle at the SDK and PEP boundaries', () => {
     await bob.list([])
     await alice.plugin.listPeerIdentities(bobJid)
     await bob.list([laptop])
-    await expect(send(alice, 'Unconfirmed')).rejects.toMatchObject({ code: 'omemo-no-active-devices' })
+    await expect(send(alice, 'Unconfirmed')).rejects.toMatchObject({ code: 'omemo-no-trusted-devices' })
     const plugin = await alice.restart()
     const [row] = await plugin.listPeerIdentities(bobJid)
     expect(row).toMatchObject({ usedForEncryption: false, notUsedReason: 'awaiting-decision', decisionReason: 'returning-device' })
@@ -189,7 +210,7 @@ describe('OMEMO trust lifecycle at the SDK and PEP boundaries', () => {
     expect(recipients(await send(alice, 'Confirmed'))).toEqual([{ jid: bobJid, rid: laptop }])
   })
 
-  it('keeps a departure and restores the same key; holds a replacement and repairs only after approval', async () => {
+  it('requires explicit approval after removal even when the announcement and IQ agree', async () => {
     const alice = await ready(aliceJid)
     const bob = referencePublisher(alice.net)
     await bob.bundle(laptop)
@@ -214,8 +235,13 @@ describe('OMEMO trust lifecycle at the SDK and PEP boundaries', () => {
     expect(inactive.inactiveSince).toBeGreaterThanOrEqual(before)
     await bob.list([laptop])
     const [returning] = await alice.plugin.listPeerIdentities(bobJid)
-    expect(returning).toMatchObject({ fingerprint: first.fingerprint, trust: 'verified', usedForEncryption: true })
+    expect(returning).toMatchObject({
+      fingerprint: first.fingerprint, trust: 'unknown', usedForEncryption: false,
+      notUsedReason: 'awaiting-decision', decisionReason: 'returning-device',
+    })
     expect(returning.inactiveSince).toBeUndefined()
+    await expect(send(alice, 'Waiting for approval')).rejects.toMatchObject({ code: 'omemo-no-trusted-devices' })
+    await alice.plugin.setIdentityTrust(bobJid, returning.id, 'verified')
     const sameKeyRecipients = recipients(await send(alice, 'Same key back on the list'))
     expect(sameKeyRecipients).toEqual([{ jid: bobJid, rid: laptop }])
 
