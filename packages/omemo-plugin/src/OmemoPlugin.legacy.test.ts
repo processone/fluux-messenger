@@ -216,6 +216,17 @@ describe('legacy OMEMO one-to-one messaging', () => {
     expect((await send(alice, bobJid, 'hello')).cleartextSignalsFrom).toBeUndefined()
   }, 30_000)
 
+  it('keeps an uninterrupted OMEMO 2 listing when only the legacy listing returns', async () => {
+    const alice = await ready(aliceJid)
+    const bob = await ready(bobJid, alice.network)
+    await send(alice, bobJid, 'Before the legacy withdrawal')
+    await alice.plugin.setIdentityTrust(bobJid, String(bob.id), 'verified')
+    await list(bob, 'legacy', [])
+    await list(bob, 'legacy', [bob.id])
+    const [row] = await alice.plugin.listPeerIdentities(bobJid)
+    expect(row).toMatchObject({ version: 'omemo2', trust: 'verified', usedForEncryption: true })
+  })
+
   describe('a device whose OMEMO 2 listing disappears', () => {
     async function downgraded(owner: 'contact' | 'own account' = 'contact') {
       const alice = await ready(aliceJid)

@@ -20,7 +20,10 @@ interface Device {
   inactiveSince?: number
   inactiveOrder?: number
   compacted?: true
-  needsBundle?: true
+  /** A notice alone must never let a retired key replace the current binding. */
+  needsBundle?: true | 'notice'
+  /** Omissions since the last complete read, including superseded notifications. */
+  omittedFrom?: Partial<Record<OmemoProtocol, true>>
   /** Only an explicit trust decision can authorize a returning device. */
   pendingReturn?: true
   holdFirstKey?: true
@@ -116,7 +119,7 @@ export function observeKey(state: OwnerTrust, id: number, fp: string, source: 'b
   const retired = device.previousFingerprints?.includes(fp)
   // Late traffic and bundles for an old binding cannot undo a live rotation.
   // After confirmed departure, a fresh bundle can reannounce an old key.
-  const announcesCurrentKey = source === 'live' && !retired || source === 'bundle' && (!retired || device.needsBundle)
+  const announcesCurrentKey = source === 'live' && !retired || source === 'bundle' && (!retired || device.needsBundle === true)
   if (source !== 'archive' && (!device.fingerprint || announcesCurrentKey)) {
     device.firstFingerprint ??= fp
     if (device.fingerprint && changed) {
@@ -152,6 +155,41 @@ export function holdOtherDevices(state: OwnerTrust): void {
 
 export function candidateDevices(ids: number[], cap: number, ownDevice?: number): number[] {
   return ids.filter((id) => id !== ownDevice).slice(0, cap)
+}
+
+// A device may be listed on both nodes. Keep the evidence per protocol until
+// a complete read distinguishes a return from a migration or a partial removal.
+export function recordOmissions(state: OwnerTrust, version: OmemoProtocol, announced: number[]): void {
+  const present = new Set(announced)
+  const previous = state.lists?.[version] ?? (version === 'omemo2' ? state.ids : [])
+  for (const id of previous) {
+    if (!present.has(id)) (state.devices[id].omittedFrom ??= {})[version] = true
+  }
+}
+
+export function holdNotifiedReturns(state: OwnerTrust, lists: Record<OmemoProtocol, number[]>): boolean {
+  const modern = new Set(lists.omemo2)
+  const legacy = new Set(lists.legacy)
+  const previousModern = new Set(state.lists?.omemo2 ?? state.ids)
+  const previousLegacy = new Set(state.lists?.legacy)
+  let changed = false
+  for (const id of state.ids) {
+    const device = state.devices[id]
+    const omitted = device.omittedFrom
+    if (!omitted) continue
+    delete device.omittedFrom
+    // A new listing on another node cannot vouch for a returning device.
+    // Only an uninterrupted listing can. Leave migrations and complete
+    // departures to the normal version and downgrade checks.
+    const returned = (modern.has(id) && omitted.omemo2) || (legacy.has(id) && omitted.legacy)
+    if (!returned) continue
+    if (modern.has(id) && previousModern.has(id) && !omitted.omemo2) continue
+    if (legacy.has(id) && previousLegacy.has(id) && !omitted.legacy) continue
+    device.pendingReturn = true
+    device.needsBundle ??= 'notice'
+    changed = true
+  }
+  return changed
 }
 
 export function applyVersionedLists(state: OwnerTrust, lists: Partial<Record<OmemoProtocol, number[]>>, now: number): void {

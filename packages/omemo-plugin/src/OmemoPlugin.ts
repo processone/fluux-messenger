@@ -33,7 +33,7 @@ import { OmemoAccount, OmemoError } from '@fluux/omemo'
 import type { OmemoMessage, OmemoProtocol } from '@fluux/omemo'
 import { PluginStorageOmemoStore } from './store'
 import { addDeviceToOwnList, fetchDeviceList, subscribeDeviceList, bundleSource, publishBundle, legacyBundleNode, type BundleLookup } from './pep'
-import { acceptDowngrade, applyVersionedLists, candidateDevices, canSend, canonicalOwner, decisionFingerprint, DeviceTrustStore, hasStoredTrust, hasTextOnlyDevice, holdOtherDevices, identities, isHeldByDowngrade, keyFingerprint, observeKey, usesOmemo2, type OmemoPeerIdentity, type OwnerTrust } from './deviceTrust'
+import { acceptDowngrade, applyVersionedLists, candidateDevices, canSend, canonicalOwner, decisionFingerprint, DeviceTrustStore, hasStoredTrust, hasTextOnlyDevice, holdNotifiedReturns, holdOtherDevices, identities, isHeldByDowngrade, keyFingerprint, observeKey, recordOmissions, usesOmemo2, type OmemoPeerIdentity, type OwnerTrust } from './deviceTrust'
 import { buildEnvelope, parseEnvelope } from './sce'
 import { assertOmissionEnvelope, buildEncrypted, parseEncrypted } from './encryptedElement'
 import { elementToData, dataToElement, parseXml } from './stanzaData'
@@ -336,7 +336,7 @@ export class OmemoPlugin implements E2EEPlugin {
     const existing = this.watched.get(owner)
     if (existing) return existing
     const watch: DeviceWatch = { revision: 0, listRead: 0, interrupted: false, subscriptions: [] }
-    watch.subscriptions = VERSIONS.map(version => subscribeDeviceList(this.ctx.xmpp, owner, () => {
+    watch.subscriptions = VERSIONS.map(version => subscribeDeviceList(this.ctx.xmpp, owner, ids => {
       if (this.routesPaused || this.watched.get(owner) !== watch) return
       // Even matching PEP events and IQ replies can both predate a removal.
       // Invalidate immediately and refresh membership without granting trust.
@@ -345,7 +345,9 @@ export class OmemoPlugin implements E2EEPlugin {
       const revision = watch.revision
       const read = ++watch.listRead
       const current = () => this.watched.get(owner) === watch && watch.revision === revision
-      void Promise.resolve().then(async () => {
+      // Queue evidence before a second notification or foreground read can
+      // supersede this IQ. Never use a notification to add a recipient.
+      void this.trust.update(owner, state => recordOmissions(state, version, ids)).then(async () => {
         if (!current()) return
         let changed = false
         if (read === watch.listRead) {
@@ -420,8 +422,9 @@ export class OmemoPlugin implements E2EEPlugin {
   private applyLists(state: OwnerTrust, lists: Record<OmemoProtocol, number[]>): boolean {
     const changed = VERSIONS.some(version => !sameList(state.lists?.[version] ??
       (version === 'omemo2' ? state.ids : []), lists[version]))
+    const held = holdNotifiedReturns(state, lists)
     applyVersionedLists(state, lists, Date.now())
-    return changed
+    return changed || held
   }
 
   private async readCurrent(owner: string, bundleLimit: number): Promise<CurrentDevices> {

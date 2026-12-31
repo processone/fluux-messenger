@@ -210,6 +210,24 @@ describe('OMEMO trust lifecycle at the SDK and PEP boundaries', () => {
     expect(recipients(await send(alice, 'Confirmed'))).toEqual([{ jid: bobJid, rid: laptop }])
   })
 
+  it('requires approval when republication overtakes the withdrawal notification read', async () => {
+    const alice = await ready(aliceJid)
+    const bob = referencePublisher(alice.net)
+    await bob.bundle(laptop)
+    await bob.list([laptop])
+    await send(alice, 'Before removal')
+    const [listed] = await alice.ctx.xmpp.queryPEP(bobJid, NS_DEVICES, 1)
+    const [notify] = alice.net.subs.get(bobJid + ' ' + NS_DEVICES)!
+    notify({ id: 'current', payload: elementToData(xml('devices', { xmlns: NS_OMEMO })) })
+    notify(listed)
+    await expect(send(alice, 'Unconfirmed')).rejects.toMatchObject({ code: 'omemo-no-trusted-devices' })
+    const [row] = await alice.plugin.listPeerIdentities(bobJid)
+    expect(row).toMatchObject({ decisionReason: 'returning-device', usedForEncryption: false })
+    expect(row.inactiveSince).toBeUndefined()
+    await alice.plugin.setIdentityTrust(bobJid, row.id, 'verified')
+    expect(recipients(await send(alice, 'Confirmed'))).toEqual([{ jid: bobJid, rid: laptop }])
+  })
+
   it('requires explicit approval after removal even when the announcement and IQ agree', async () => {
     const alice = await ready(aliceJid)
     const bob = referencePublisher(alice.net)
@@ -377,7 +395,7 @@ describe('OMEMO trust lifecycle at the SDK and PEP boundaries', () => {
     observations['refusal-and-hold'] = { provisionalRecipients, rows }
   })
 
-  it('keeps the approved replacement when stale list events replay an apparent departure', async () => {
+  it('holds an unmarked return without rebinding a retired key from a stale bundle', async () => {
     const alice = await ready(aliceJid)
     const bob = referencePublisher(alice.net)
     await bob.list([laptop])
@@ -399,16 +417,24 @@ describe('OMEMO trust lifecycle at the SDK and PEP boundaries', () => {
     await Promise.resolve()
     expect(query).not.toHaveBeenCalled()
     query.mockRestore()
-    for (const event of [listed, empty, listed, empty]) {
-      callbacks[0](event)
-      const [current] = await alice.plugin.listPeerIdentities(bobJid)
-      expect(current).toMatchObject({
-        deviceId: laptop, fingerprint: fixture.fingerprints[phone], trust: 'verified', usedForEncryption: true,
-      })
-      expect(current.inactiveSince).toBeUndefined()
-    }
+    callbacks[0](listed)
+    const [unchanged] = await alice.plugin.listPeerIdentities(bobJid)
+    expect(unchanged).toMatchObject({ trust: 'verified', usedForEncryption: true })
+    callbacks[0](empty)
+    callbacks[0](listed)
+    const [current] = await alice.plugin.listPeerIdentities(bobJid)
+    expect(current).toMatchObject({
+      deviceId: laptop, fingerprint: fixture.fingerprints[phone], trust: 'unknown',
+      usedForEncryption: false, notUsedReason: 'no-key',
+    })
+    expect(current.inactiveSince).toBeUndefined()
+    await alice.plugin.setIdentityTrust(bobJid, current.id, 'verified')
     const reopened = await alice.restart()
-    expect((await reopened.listPeerIdentities(bobJid))[0].fingerprint).toBe(fixture.fingerprints[phone])
+    await expect(send(alice, 'Stale bundle')).rejects.toMatchObject({ code: 'omemo-no-trusted-devices' })
+    await bob.bundle(laptop, phone)
+    const [restored] = await reopened.listPeerIdentities(bobJid)
+    expect(restored).toMatchObject({ fingerprint: fixture.fingerprints[phone], decisionReason: 'returning-device' })
+    await reopened.setIdentityTrust(bobJid, restored.id, 'verified')
     expect(recipients(await send(alice, 'Replacement only'))).toEqual([{ jid: bobJid, rid: laptop }])
   })
 
@@ -446,7 +472,8 @@ describe('OMEMO trust lifecycle at the SDK and PEP boundaries', () => {
     const snapshot = await stored.read(bobJid)
     expect(snapshot.ids).toEqual([laptop, phone])
     expect(snapshot.devices[laptop].inactiveSince).toBeUndefined()
-    expect(snapshot.devices[laptop].needsBundle).toBeUndefined()
+    expect(snapshot.devices[laptop].pendingReturn).toBe(true)
+    expect(snapshot.devices[phone].pendingReturn).toBeUndefined()
   })
 
   it.each([bobJid, aliceJid])('discards pre-disconnect routes when %s misses a withdrawal', async owner => {
