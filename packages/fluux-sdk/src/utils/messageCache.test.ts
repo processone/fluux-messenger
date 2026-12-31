@@ -1346,6 +1346,40 @@ describe('messageCache', () => {
   describe('non-destructive E2EE save (never degrade decrypted cache)', () => {
     const conversationId = 'peer@example.com'
 
+    it.each(['omemo', 'openpgp'])('keeps the sent %s body when the archive copy fails permanently', async protocolId => {
+      const from = 'me@example.com'
+      setStorageScopeJid(from)
+      const sent = createMockMessage(conversationId, {
+        id: 'm1', originId: 'm1', from, isOutgoing: true, body: 'hello',
+        securityContext: { protocolId, trust: 'verified' },
+      })
+      await messageCache.saveMessage('chat', sent)
+      await messageCache.saveMessages('chat', [{
+        ...sent, stanzaId: 'archive-1', body: '[Encrypted message: could not decrypt]',
+        securityContext: { protocolId, trust: 'untrusted', failureReason: 'unreadable' },
+        contentAvailability: { state: 'failed', reason: 'unreadable' },
+      }])
+
+      const stored = await messageCache.getMessage('chat', conversationId, sent.id)
+      expect(stored).toMatchObject({ body: sent.body, securityContext: sent.securityContext, stanzaId: 'archive-1' })
+      expect(stored?.contentAvailability).toBeUndefined()
+    })
+
+    it('keeps a signature rejection when a cleartext copy repeats the message ID', async () => {
+      setStorageScopeJid('me@example.com')
+      const rejected = createMockMessage(conversationId, {
+        id: 'm1', body: '[Message rejected]',
+        securityContext: { protocolId: 'openpgp', trust: 'rejected', failureReason: 'signature-invalid' },
+        contentAvailability: { state: 'failed', reason: 'signature-invalid' },
+      })
+      await messageCache.saveMessage('chat', rejected)
+      await messageCache.saveMessage('chat', createMockMessage(conversationId, { id: rejected.id, body: 'A replacement' }))
+
+      expect(await messageCache.getMessage('chat', conversationId, rejected.id)).toMatchObject({
+        body: rejected.body, securityContext: rejected.securityContext, contentAvailability: rejected.contentAvailability,
+      })
+    })
+
     it('does not let an undecryptable re-ingest overwrite an already-decrypted message', async () => {
       setStorageScopeJid('me@example.com')
 

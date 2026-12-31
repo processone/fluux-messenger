@@ -1303,7 +1303,7 @@ async function findChatRowsByIdentity(
 
 /**
  * Recoverability rank of a stored or incoming chat message:
- *   2 = fully decrypted (real plaintext body)
+ *   2 = no pending ciphertext or unsupported fallback (may still be a terminal failure)
  *   1 = ciphertext stashed (`encryptedPayload`) — still retriable after unlock
  *   0 = unsupported-encryption fallback — no ciphertext, cannot be recovered
  */
@@ -1313,6 +1313,14 @@ function decryptionRank(msg: {
 }): number {
   if (msg.encryptedPayload) return 1
   if (msg.unsupportedEncryption) return 0
+  return 2
+}
+
+// A terminal failure has no retry payload. Prefer readable encrypted content
+// for the same revision, but never let a cleartext copy displace a warning.
+function securityContextRank(msg: CanonicalRow): number {
+  if (!msg.securityContext) return 0
+  if (msg.contentAvailability?.state === 'failed' || msg.securityContext.failureReason) return 1
   return 2
 }
 
@@ -1381,8 +1389,8 @@ function contentOwner<T extends CanonicalRow>(a: T, b: T): T {
   if (!canReplaceCorrection(b, a, correctionOrder)) return b
   if (correctionOrder > 0) return a
   const same = sameCorrection(a, b)
-  const ra: number[] = [a.isEdited ? 1 : 0, decryptionRank(a), a.securityContext ? 1 : 0, same && a.correctionTimestampSource === 'authored' ? 1 : 0, a.body ? 1 : 0]
-  const rb: number[] = [b.isEdited ? 1 : 0, decryptionRank(b), b.securityContext ? 1 : 0, same && b.correctionTimestampSource === 'authored' ? 1 : 0, b.body ? 1 : 0]
+  const ra: number[] = [a.isEdited ? 1 : 0, decryptionRank(a), securityContextRank(a), same && a.correctionTimestampSource === 'authored' ? 1 : 0, a.body ? 1 : 0]
+  const rb: number[] = [b.isEdited ? 1 : 0, decryptionRank(b), securityContextRank(b), same && b.correctionTimestampSource === 'authored' ? 1 : 0, b.body ? 1 : 0]
   for (let i = 0; i < ra.length; i++) if (ra[i] !== rb[i]) return ra[i] > rb[i] ? a : b
   return stableStringify(contentProjection(a)) <= stableStringify(contentProjection(b)) ? a : b
 }

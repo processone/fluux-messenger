@@ -44,6 +44,7 @@ export const changelog: ChangelogEntry[] = [
     }, {
       type: 'fixed',
       items: [
+        'After reconnecting, Fluux keeps locally saved OMEMO and OpenPGP messages readable when it cannot decrypt the same message from the server archive.',
         'OMEMO warnings now distinguish a new key, a changed identity key, and a removed device that appears again without confirmation.',
         'In chats and private rooms, Fluux rejects conflicting OMEMO and OMEMO 2 device lists. After reconnecting, Fluux tracks removals for known contacts even before you reopen their chats. When Fluux sees a device removed, you must approve its return even if it reappears immediately.',
         'Private rooms automatically recheck OMEMO devices after a temporary interruption. When everyone can receive encrypted messages again, you can send your saved draft.',
