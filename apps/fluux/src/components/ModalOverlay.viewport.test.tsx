@@ -31,7 +31,7 @@ it.each([
   const panel = container.querySelector<HTMLElement>('.fluux-glass')!
   expect(root.dataset.keyboard).toBeUndefined()
   expect(root.style.height).toBe('')
-  expect(panel.style.maxHeight).toBe('240px')
+  expect(panel.style.maxHeight).toBe('min(240px, 100%)')
   viewport.height = 300
   viewport.offsetTop = 40
   viewport.dispatchEvent(new Event('resize'))
@@ -50,7 +50,7 @@ it.each([
   viewport.dispatchEvent(new Event('resize'))
   expect(root.style.height).toBe('')
   expect(root.dataset.keyboard).toBeUndefined()
-  expect(panel.style.maxHeight).toBe('240px')
+  expect(panel.style.maxHeight).toBe('min(240px, 100%)')
   unmount()
   viewport.height = 200
   viewport.dispatchEvent(new Event('resize'))
@@ -67,7 +67,7 @@ it.each([
   const root = container.querySelector<HTMLElement>('[data-modal]')!
   const panel = container.querySelector<HTMLElement>('.fluux-glass')!
   expect(root.dataset.keyboard).toBeUndefined()
-  expect(panel.style.maxHeight).toBe(`${height}px`)
+  expect(panel.style.maxHeight).toBe(`min(${height}px, 100%)`)
 
   vi.stubGlobal('innerHeight', visibleHeight)
   viewport.height = visibleHeight
@@ -82,7 +82,7 @@ it.each([
   window.dispatchEvent(new Event('resize'))
   expect(root.dataset.keyboard).toBeUndefined()
   expect(root.style.height).toBe('')
-  expect(panel.style.maxHeight).toBe(`${height}px`)
+  expect(panel.style.maxHeight).toBe(`min(${height}px, 100%)`)
 
   vi.stubGlobal('innerHeight', visibleHeight)
   viewport.height = visibleHeight
@@ -110,5 +110,5 @@ it.each([
   const root = container.querySelector<HTMLElement>('[data-modal]')!
   const panel = container.querySelector<HTMLElement>('.fluux-glass')!
   expect(root.dataset.keyboard).toBe(keyboard ? 'true' : undefined)
-  expect(panel.style.maxHeight).toBe(keyboard ? `${height - 32}px` : '')
+  expect(panel.style.maxHeight).toBe(keyboard ? `${height - 32}px` : scale > 1 ? '' : '100%')
 })

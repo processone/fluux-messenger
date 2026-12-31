@@ -63,10 +63,9 @@ const android = (viewport: { width: number; height: number }) => ({
 const LANDSCAPE = { width: 915, height: 412 }
 const PORTRAIT = { width: 412, height: 915 }
 
+/** The plugin publishes 0px, never removes a value, when a bar is absent or hidden. */
 const publish = (page: Page, edge: Edge, inset: number | null) => page.evaluate(([name, value]) => {
-  const style = document.documentElement.style
-  if (value === null) style.removeProperty(name as string)
-  else style.setProperty(name as string, `${value}px`)
+  document.documentElement.style.setProperty(name as string, `${value ?? 0}px`)
 }, [NATIVE_VARIABLE[edge], inset] as const)
 
 const setDocked = (page: Page, docked: boolean) => page.evaluate(value => {
@@ -204,8 +203,15 @@ test.describe('Android landscape: every overlay clears all four bars', () => {
         close: async () => {},
       }),
     })
-    // Scrims still cover the whole window; only content and controls avoid the bars.
+    // Every bar at once: the panel shrinks to the space between them, its Close stays reachable, and the
+    // scrim still covers the whole window.
     for (const edge of EDGES) await publish(page, edge, BAR[edge])
+    const inner = { top: BAR.top, right: BAR.right, bottom: BAR.bottom, left: BAR.left }
+    await expect.poll(async () => {
+      const d = await distances(page, panel)
+      return EDGES.every(edge => d[edge] >= inner[edge] - 0.5)
+    }, { message: 'Room Settings fits between all four bars' }).toBe(true)
+    await clears(page, panel.getByRole('button', { name: 'Close', exact: true }), 'bottom', 'Close')
     expect(await distances(page, scrim)).toEqual({ top: 0, right: 0, bottom: 0, left: 0 })
     await panel.getByRole('button', { name: 'Close', exact: true }).tap()
     await expect(panel).toBeHidden()
@@ -269,6 +275,14 @@ test.describe('Android landscape: every overlay clears all four bars', () => {
           close: async () => {},
         }),
       })
+      // A centred card that already fits keeps its own spacing: only the full-screen card pads its content.
+      if (viewport.width >= 800) {
+        for (const edge of EDGES) await publish(page, edge, BAR[edge])
+        await expect(panel).toHaveCSS('padding-top', '0px')
+        await clears(page, panel, 'top', 'centred panel')
+        await clears(page, panel, 'bottom', 'centred panel')
+        for (const edge of EDGES) await publish(page, edge, null)
+      }
       await panel.locator('button[aria-pressed]').tap()
       await panel.getByRole('button', { name: 'Close', exact: true }).tap()
       await expect(panel).toBeHidden()
@@ -378,10 +392,13 @@ test.describe('Android landscape: every overlay clears all four bars', () => {
 
     await publish(page, 'top', BAR.top)
     await publish(page, 'bottom', BAR.bottom)
+    await publish(page, 'left', BAR.left)
     menu = await open()
     const box = (await menu.boundingBox())!
     expect(box.y).toBe(BAR.top + MENU_MARGIN)
-    expect(box.y + box.height).toBeLessThanOrEqual(LANDSCAPE.height - MENU_MARGIN)
+    expect(box.x).toBeGreaterThanOrEqual(BAR.left + MENU_MARGIN)
+    // The bottom bar bounds the menu too, never the window's raw height.
+    expect(box.y + box.height).toBeLessThanOrEqual(LANDSCAPE.height - BAR.bottom - MENU_MARGIN)
     await menu.getByRole('menuitemradio', { name: 'Away', exact: true }).click()
     await expect(menu).toBeHidden()
     await expect(page.getByTestId('account-row')).toContainText('Away')
@@ -398,12 +415,13 @@ test.describe('Android landscape with a mouse: the tallest menu', () => {
     const trigger = page.getByRole('button', { name: 'Room actions', exact: true })
     const menu = page.getByRole('menu')
     await publish(page, 'top', BAR.top)
+    await publish(page, 'bottom', BAR.bottom)
     await trigger.click()
     await menu.getByRole('menuitem', { name: 'Manage room', exact: true }).click()
     await expect(menu).toBeVisible()
     const box = (await menu.boundingBox())!
     expect(box.y).toBe(BAR.top + MENU_MARGIN)
-    expect(box.y + box.height).toBeLessThanOrEqual(360 - MENU_MARGIN)
+    expect(box.y + box.height).toBeLessThanOrEqual(360 - BAR.bottom - MENU_MARGIN)
     const rowIsHit = (row: Locator) => row.evaluate(element => {
       const rect = element.getBoundingClientRect()
       return element.contains(document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2))
@@ -615,6 +633,188 @@ test.describe('The WebView and the native value describe one edge', () => {
     const menu = page.getByRole('menu')
     await expect(menu).toBeVisible()
     expect((await menu.boundingBox())!.y).toBe(MENU_MARGIN)
+    await cdp.detach()
+  })
+})
+
+test.describe('Android landscape: toasts without a conversation header', () => {
+  test.use(android({ width: 640, height: 360 }))
+
+  test('the stack opens 72 px below the top bar, counted once against the WebView, and stops above the bottom bar', async ({ page, browserName }) => {
+    await boot(page, null)
+    // A narrow window slides the list over the conversation: no pane header is on screen.
+    await expect(page.locator('main header')).toHaveCount(0)
+    const stack = page.locator('[data-toast-stack]')
+    const fallbackOffset = 72
+    await publish(page, 'top', BAR.top)
+    await publish(page, 'bottom', BAR.bottom)
+    await page.evaluate(() => {
+      const { __toastStore } = window as unknown as DemoWindow
+      for (const index of [1, 2, 3]) {
+        __toastStore.getState().addToast('success', `Notice ${index}: a long message that wraps onto several lines in a short landscape window, ${'so the stack outgrows it '.repeat(2)}`, 0)
+      }
+    })
+    await expect(stack.getByRole('status')).toHaveCount(3)
+    await expect(stack).toHaveCSS('top', `${fallbackOffset + BAR.top}px`)
+    // Three wrapped notices outgrow the window: the stack scrolls above the bottom bar, hiding none of them.
+    await expect.poll(async () => (await distances(page, stack)).bottom).toBeGreaterThanOrEqual(BAR.bottom)
+    await stack.getByRole('status').last().scrollIntoViewIfNeeded()
+    await expect(stack.getByRole('status').last().getByRole('button', { name: 'Dismiss', exact: true })).toBeInViewport({ ratio: 1 })
+    await publish(page, 'top', null)
+    await expect(stack).toHaveCSS('top', `${fallbackOffset}px`)
+
+    // Chromium can also emulate a WebView that reports the status bar or a deeper cutout in env().
+    if (browserName === 'chromium') {
+      await publish(page, 'top', BAR.top)
+      const cdp = await page.context().newCDPSession(page)
+      for (const top of [BAR.top, 2 * BAR.top]) {
+        await cdp.send('Emulation.setSafeAreaInsetsOverride', { insets: { top, topMax: top } })
+        await expect(stack).toHaveCSS('top', `${fallbackOffset + top}px`)
+      }
+      await cdp.detach()
+    }
+  })
+})
+
+test.describe('Android landscape: a camera cutout opposite the navigation bar', () => {
+  test.use(android(LANDSCAPE))
+
+  test('each side keeps its own inset, and Send and More actions stay inside the bar', async ({ page, browserName }) => {
+    test.skip(browserName !== 'chromium', 'env() insets can only be emulated through CDP')
+    await boot(page)
+    await page.locator('[data-conversation-thread="emma@fluux.chat"] textarea.message-input').fill('rotation draft')
+    const cdp = await page.context().newCDPSession(page)
+    // At 90 degrees the cutout is on the left, which the WebView reports, and the bar on the right.
+    await publish(page, 'right', BAR.right)
+    await cdp.send('Emulation.setSafeAreaInsetsOverride', { insets: { left: 32, leftMax: 32 } })
+    await expect.poll(() => page.evaluate(() => {
+      const style = getComputedStyle(document.getElementById('root')!)
+      return [style.paddingLeft, style.paddingRight]
+    })).toEqual(['32px', `${BAR.right}px`])
+    await clears(page, page.locator('[data-conversation-tail] .composer-send button[type="submit"]'), 'right', 'Send')
+    await clears(page, page.locator('[data-conversation-column] header [data-header-overflow-trigger] svg'), 'right', 'More actions icon')
+    await cdp.detach()
+  })
+})
+
+test.describe('Android portrait: a WebView bottom inset beside the docked keyboard', () => {
+  test.use(android(PORTRAIT))
+
+  test('the composer keeps only its own gap above the keyboard, and the bar once it closes', async ({ page, browserName }) => {
+    test.skip(browserName !== 'chromium', 'env() insets can only be emulated through CDP')
+    await boot(page)
+    const form = page.locator('[data-conversation-tail] .composer-form')
+    const padding = () => form.evaluate(element => parseFloat(getComputedStyle(element).paddingBottom))
+    const base = await padding()
+    const cdp = await page.context().newCDPSession(page)
+    await cdp.send('Emulation.setSafeAreaInsetsOverride', { insets: { bottom: BAR.bottom } })
+    await expect.poll(padding, { message: 'the WebView alone' }).toBe(base + BAR.bottom)
+    await setDocked(page, true)
+    await expect.poll(padding, { message: 'docked keyboard with a WebView inset' }).toBe(base)
+    await setDocked(page, false)
+    await expect.poll(padding).toBe(base + BAR.bottom)
+    // Native and WebView describe one edge: the larger counts, never the sum.
+    await publish(page, 'bottom', BAR.bottom / 2)
+    await expect.poll(padding).toBe(base + BAR.bottom)
+    await publish(page, 'bottom', 2 * BAR.bottom)
+    await expect.poll(padding).toBe(base + 2 * BAR.bottom)
+    await cdp.detach()
+  })
+
+  test('the Search preview keeps only its own gap above the keyboard, and the bar once it closes', async ({ page, browserName }) => {
+    test.skip(browserName !== 'chromium', 'env() insets can only be emulated through CDP')
+    const cdp = await page.context().newCDPSession(page)
+    await page.emulateMedia({ reducedMotion: 'reduce' })
+    await bootDemo(page, '/demo.html?tutorial=false')
+    await expectIndexedBody(page, 'transforms')
+    await page.locator('[data-nav="search"]').click()
+    await page.getByPlaceholder(/^Search/).first().fill('transforms')
+    await page.locator('[data-search-result-id]').first().click()
+    const go = page.getByRole('button', { name: 'Go to message' }).last()
+    await expect(go).toBeVisible()
+    const clearance = () => go.evaluate(button => innerHeight - Math.max(...[...button.parentElement!.children].map(child => child.getBoundingClientRect().bottom)))
+    await cdp.send('Emulation.setSafeAreaInsetsOverride', { insets: { bottom: BAR.bottom } })
+    const withBar = await clearance()
+    await setDocked(page, true)
+    await expect.poll(clearance, { message: 'docked keyboard with a WebView inset' }).toBeCloseTo(withBar - BAR.bottom, 0)
+    await setDocked(page, false)
+    await expect.poll(clearance).toBeCloseTo(withBar, 0)
+    await cdp.detach()
+  })
+
+  test('a bottom sheet sits flush with the window and keeps its last row above the bar once', async ({ page }) => {
+    await boot(page, null)
+    await publish(page, 'bottom', BAR.bottom)
+    await page.getByTestId('account-row').click()
+    const sheet = page.getByRole('dialog').last()
+    await expect(sheet).toBeVisible()
+    await expect.poll(async () => (await distances(page, sheet)).bottom, { message: 'the sheet is not lifted off the bottom edge' }).toBe(0)
+    const last = sheet.locator('button, [role="menuitem"], [role="menuitemradio"]').last()
+    await last.scrollIntoViewIfNeeded()
+    await expect.poll(async () => (await distances(page, last)).bottom, { message: 'the last row clears the bar, counted once' })
+      .toBeGreaterThanOrEqual(BAR.bottom - 0.5)
+    expect((await distances(page, last)).bottom).toBeLessThan(BAR.bottom + 24)
+  })
+})
+
+test.describe('Android landscape: the Share Inbox dialog', () => {
+  test.use(android(LANDSCAPE))
+
+  test('opens where it always did and its composer adds no second bottom reservation', async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: 'reduce' })
+    await bootDemo(page, '/demo.html?tutorial=false&share=1')
+    const dialog = page.getByRole('dialog', { name: 'Share', exact: false }).first()
+    await expect(dialog).toBeVisible()
+    await page.addStyleTag({ content: '.modal-panel-in { animation-name: none !important; }' })
+    // A top-aligned dialog opens 15% down the window below the title bar, with no inset published.
+    const titlebar = await page.evaluate(() => parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--fluux-window-titlebar-height')) || 0)
+    const opening = (await dialog.boundingBox())!.y
+    expect(opening).toBeCloseTo((LANDSCAPE.height - titlebar) * 0.15 + titlebar, 0)
+    const composer = dialog.locator('.composer-form')
+    if (await composer.count()) {
+      const padding = () => composer.evaluate(element => parseFloat(getComputedStyle(element).paddingBottom))
+      const base = await padding()
+      await publish(page, 'bottom', BAR.bottom)
+      await expect.poll(padding, { message: 'the dialog already reserves the bar' }).toBe(base)
+    }
+    await publish(page, 'bottom', BAR.bottom)
+    await publish(page, 'top', BAR.top)
+    await expect.poll(async () => (await distances(page, dialog)).bottom).toBeGreaterThanOrEqual(BAR.bottom - 0.5)
+    await expect.poll(async () => (await distances(page, dialog)).top).toBeGreaterThanOrEqual(opening)
+  })
+})
+
+// Chromium only: Emulation.setSafeAreaInsetsOverride is a CDP command; WebKit cannot emulate insets.
+test.describe('iPhone landscape: the image viewer', () => {
+  test.use({ viewport: { width: 844, height: 390 }, deviceScaleFactor: 3, hasTouch: true, isMobile: true, userAgent: devices['iPhone 13'].userAgent })
+
+  test('a tall named picture and its filename end above the home indicator', async ({ page, browserName }) => {
+    test.skip(browserName !== 'chromium', 'env() insets can only be emulated through CDP')
+    await page.emulateMedia({ reducedMotion: 'reduce' })
+    await bootDemo(page, '/demo.html?tutorial=false')
+    await activateChat(page, EMMA)
+    const cdp = await page.context().newCDPSession(page)
+    await cdp.send('Emulation.setSafeAreaInsetsOverride', { insets: { left: 47, leftMax: 47, right: 47, rightMax: 47, bottom: 21, bottomMax: 21 } })
+    await page.evaluate(() => {
+      const canvas = document.createElement('canvas')
+      canvas.width = 240
+      canvas.height = 1600
+      const context = canvas.getContext('2d')!
+      context.fillStyle = '#5274a0'
+      context.fillRect(0, 0, canvas.width, canvas.height)
+      ;(window as unknown as DemoWindow).__demoClient.emitSDK('chat:message', {
+        message: { type: 'chat', id: 'edges-iphone-tall', conversationId: 'emma@fluux.chat', stanzaId: undefined, originId: undefined,
+          from: 'you@fluux.chat', body: '', isOutgoing: true, timestamp: new Date(),
+          attachment: { url: canvas.toDataURL(), name: 'iphone-tall.png', mediaType: 'image/png', width: 240, height: 1600 } },
+        isLiveArrival: true,
+      })
+    })
+    await page.getByRole('img', { name: 'iphone-tall.png', exact: true }).click()
+    const viewer = page.locator('[data-lightbox="image"]')
+    const filename = viewer.getByText('iphone-tall.png', { exact: true })
+    await expect(filename).toBeVisible()
+    await expect.poll(async () => (await distances(page, filename)).bottom).toBeGreaterThanOrEqual(21 - 0.5)
+    expect((await distances(page, viewer.getByRole('img', { name: 'iphone-tall.png', exact: true }))).bottom).toBeGreaterThanOrEqual(21 - 0.5)
     await cdp.detach()
   })
 })

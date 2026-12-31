@@ -32,9 +32,11 @@ export function adjustMenuPositionToViewport(
   if (viewport.top) y = Math.max(minY, y)
 
   // Adjust horizontal position if menu would overflow the right edge.
+  const minX = (viewport.left ?? 0) + padding
   if (x + menu.width > viewport.width - padding) {
-    x = Math.max(padding, viewport.width - menu.width - padding)
+    x = Math.max(minX, viewport.width - menu.width - padding)
   }
+  x = Math.max(minX, x)
 
   // Adjust vertical position if menu would overflow the bottom edge.
   if (y + menu.height > viewport.height - padding) {

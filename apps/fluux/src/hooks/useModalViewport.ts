@@ -27,7 +27,13 @@ export function useModalViewport(rootRef: RefObject<HTMLDivElement | null>, pane
       // Pinch zoom must retain its layout so the user can pan around it.
       if (viewport.scale !== 1) return
       restore()
-      if (viewport.height >= window.innerHeight - 1 && !isAndroidKeyboardOpen()) return
+      const callerLimit = parseFloat(getComputedStyle(panel).maxHeight)
+      if (viewport.height >= window.innerHeight - 1 && !isAndroidKeyboardOpen()) {
+        // The wrapper's padding (index.css) holds the system bars off the panel; 100% is that padded
+        // height, so it follows the bars without a measurement, beside the caller's smaller cap.
+        panel.style.maxHeight = Number.isFinite(callerLimit) ? `min(${callerLimit}px, 100%)` : '100%'
+        return
+      }
       Object.assign(root.style, {
         top: `${viewport.offsetTop}px`, left: `${viewport.offsetLeft}px`,
         width: `${viewport.width}px`, height: `${viewport.height}px`, bottom: 'auto', right: 'auto',
@@ -35,7 +41,6 @@ export function useModalViewport(rootRef: RefObject<HTMLDivElement | null>, pane
       root.dataset.keyboard = 'true'
       const style = getComputedStyle(root)
       const padding = (parseFloat(style.paddingTop) || 16) + (parseFloat(style.paddingBottom) || 16)
-      const callerLimit = parseFloat(getComputedStyle(panel).maxHeight)
       panel.style.maxHeight = `${Math.max(0, Math.min(Number.isFinite(callerLimit) ? callerLimit : Infinity, viewport.height - padding))}px`
       const active = document.activeElement
       if (active instanceof HTMLElement && panel.contains(active)) {

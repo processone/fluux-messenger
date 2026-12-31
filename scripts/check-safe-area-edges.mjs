@@ -8,33 +8,51 @@ import { fileURLToPath } from 'node:url'
 const DEFINITION_FILE = 'apps/fluux/src/index.css'
 const START = '/* edge-definition:start */'
 const END = '/* edge-definition:end */'
-const RAW_INSET = /env\(\s*safe-area-inset|--android-[a-z-]*inset-/
+// CSS function names are case-insensitive and may break across lines, so the file is read whole.
+const RAW_INSET = /env\(\s*safe-area-inset|--android-[a-z-]*inset-/gi
+const SHIPPED = /\.(css|html|[cm]?[jt]sx?)$/
+const SKIPPED = /(^|\/)(node_modules|dist|src-tauri|scripts)\//
 
 /** Violations as "file:line: text" for each raw read outside the definition region. */
 export function findRawInsetReads(files) {
   const violations = []
   for (const [file, text] of Object.entries(files)) {
-    let inDefinition = false
-    text.split('\n').forEach((line, index) => {
-      if (file === DEFINITION_FILE) {
-        if (line.includes(START)) inDefinition = true
-        if (inDefinition) {
-          if (line.includes(END)) inDefinition = false
-          return
-        }
+    let scanned = text
+    if (file === DEFINITION_FILE) {
+      const start = text.indexOf(START)
+      const end = text.indexOf(END)
+      if (start === -1 || end < start) {
+        violations.push(`${file}: edge definition is not delimited by ${START} and ${END}`)
+        continue
       }
-      if (RAW_INSET.test(line)) violations.push(`${file}:${index + 1}: ${line.trim()}`)
-    })
-    if (file === DEFINITION_FILE && inDefinition) violations.push(`${file}: edge definition is not closed by ${END}`)
+      // Blank the region but keep its newlines, so later line numbers stay true.
+      scanned = text.slice(0, start) + text.slice(start, end + END.length).replace(/[^\n]/g, ' ') + text.slice(end + END.length)
+    }
+    const lines = scanned.split('\n')
+    const reported = new Set()
+    for (const match of scanned.matchAll(RAW_INSET)) {
+      const line = scanned.slice(0, match.index).split('\n').length
+      if (reported.has(line)) continue
+      reported.add(line)
+      violations.push(`${file}:${line}: ${lines[line - 1].trim()}`)
+    }
   }
   return violations
 }
 
+/** The app's shipped sources under `root`, as relative path -> text. */
+export function readShippedSources(root) {
+  const files = {}
+  for (const path of readdirSync(`${root}/apps/fluux`, { recursive: true })) {
+    const relative = `apps/fluux/${path}`.replaceAll('\\', '/')
+    if (!SHIPPED.test(relative) || SKIPPED.test(relative) || /\.test\./.test(relative)) continue
+    try { files[relative] = readFileSync(`${root}/${relative}`, 'utf8') } catch { /* a directory named like a file */ }
+  }
+  return files
+}
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const paths = readdirSync('apps/fluux', { recursive: true })
-    .map(path => `apps/fluux/${path}`)
-    .filter(path => /\.(css|tsx?|html)$/.test(path) && !/(^|\/)(node_modules|dist|src-tauri)\//.test(path) && !/\.test\./.test(path))
-  const violations = findRawInsetReads(Object.fromEntries(paths.map(path => [path, readFileSync(path, 'utf8')])))
+  const violations = findRawInsetReads(readShippedSources(process.argv[2] ?? '.'))
   for (const violation of violations) console.error(`${violation}: read --fluux-edge-top/right/bottom/left instead.`)
   if (violations.length) process.exitCode = 1
 }

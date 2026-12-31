@@ -1949,6 +1949,10 @@ input[type="range"]::-moz-range-thumb {
    does, so the centred picture and filename stay clear of the gesture handle. */
 :root[data-platform="android"] .viewer-media-below-controls {
   padding-top: calc(3.5rem + var(--fluux-edge-top));
+}
+/* The iPhone's top is the surface's own (.edge-top); both platforms keep the picture and filename
+   above the bottom bar. */
+:root:not([data-tauri]) .viewer-media-below-controls {
   padding-bottom: var(--fluux-edge-bottom);
 }
 :root[data-platform="android"] .viewer-media-below-controls > img {
@@ -1961,11 +1965,26 @@ input[type="range"]::-moz-range-thumb {
 
 /* Scrims still cover the window; only content and controls avoid the bars. The desktop app
    (data-tauri) is excluded like #root: its macOS overlay title bar reports a top inset. */
-/* Pad the dialog's flex layout without insetting its absolute scrim or dismiss layer.
-   Expanded code already reserves the insets in its own margins. A dialog above a docked
-   keyboard keeps the rule above. */
-:root:not([data-tauri]) [data-modal="true"]:not([data-keyboard="true"]):has(> .fluux-glass:not(.expanded-code-panel)) {
-  padding: var(--fluux-edge-top) var(--fluux-edge-right) var(--fluux-edge-bottom) var(--fluux-edge-left);
+/* Pad the dialog's flex layout without insetting its absolute scrim or dismiss layer; the panel
+   is capped to the padded box (useModalViewport) beside its own smaller cap. Expanded code reserves its
+   side insets in margins and its top and bottom in padding or a height cap. A dialog above a docked keyboard keeps its own rule above, and a bottom sheet keeps
+   its bottom reservation in its content (pb-safe) so the bar is counted once. A top-aligned dialog
+   keeps its opening offset (--modal-top-offset). */
+:root:not([data-tauri]) [data-modal="true"]:not([data-keyboard="true"], [data-bottom-sheet]):has(> .fluux-glass:not(.expanded-code-panel)) {
+  padding: calc(var(--fluux-edge-top) + var(--modal-top-offset, 0px)) var(--fluux-edge-right) var(--fluux-edge-bottom) var(--fluux-edge-left);
+}
+:root:not([data-tauri]) [data-modal="true"][data-bottom-sheet]:not([data-keyboard="true"]) {
+  padding: var(--fluux-edge-top) var(--fluux-edge-right) 0 var(--fluux-edge-left);
+}
+/* What a padded dialog holds sits inside the bars already: nested bottom bars, such as the composer
+   in Share Inbox, add no second reservation. A bottom sheet's content keeps the bottom one. */
+:root:not([data-tauri]) [data-modal="true"] > .fluux-glass:not(.expanded-code-panel) {
+  --fluux-edge-top: 0px;
+  --fluux-edge-right: 0px;
+  --fluux-edge-left: 0px;
+}
+:root:not([data-tauri]) [data-modal="true"]:not([data-bottom-sheet]) > .fluux-glass:not(.expanded-code-panel) {
+  --fluux-edge-bottom: 0px;
 }
 @media (orientation: landscape) {
   :root:not([data-tauri]) [data-toast-stack] {

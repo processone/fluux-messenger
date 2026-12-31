@@ -72,3 +72,17 @@ describe('context menu caption bounds', () => {
       .toEqual(adjustMenuPositionToViewport(click, MENU, VIEWPORT))
   })
 })
+
+// Intent (FLM-2369): menus placed in script stay inside the rectangle the shared screen edges leave.
+describe('adjustMenuPositionToViewport beside a side bar', () => {
+  // A 400 px window with a 48 px bar on the left and a 48 px bar at the bottom: usable x 48..400, y to 752.
+  const BARRED = { width: 400, height: 752, left: 48 }
+
+  it('keeps a menu clicked inside the left bar to the usable edge', () => {
+    expect(adjustMenuPositionToViewport({ x: 10, y: 50 }, MENU, BARRED).x).toBe(56)
+  })
+
+  it('pins a tall menu above the bottom bar, not the window edge', () => {
+    expect(adjustMenuPositionToViewport({ x: 100, y: 700 }, { width: 160, height: 120 }, BARRED).y).toBe(580)
+  })
+})

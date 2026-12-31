@@ -295,14 +295,14 @@ same, so their actions stay clear of the three-button navigation bar along the b
 The Saved message preview only appears in the two-pane and slide-over layouts, which on a
 phone means an unfolded foldable or landscape. When the keyboard is docked, the account
 footer keeps its ordinary WebView spacing, while the preview strips keep only their own
-gap. The icon rail and other sidebar surfaces do not use the native fallback.
+gap. Every bottom-aligned surface (`pb-safe`, the icon rail included) reads `--fluux-edge-bottom`, which already holds the larger of both values; a dialog consumes the bars in its own padding, so what it holds adds none, and a bottom sheet keeps its bottom reservation in its scrolling content.
 
 ## Screen edges
 
 `apps/fluux/src/index.css` defines four values once, `--fluux-edge-top`, `--fluux-edge-right`,
 `--fluux-edge-bottom` and `--fluux-edge-left`. Each is the larger of the WebView's
 `env(safe-area-inset-*)` and the matching `--android-*-inset-*` value the plugin publishes, never their
-sum. Every screen and overlay reads only these four, on Android and iPhone alike; a docked keyboard
+sum. Every screen and overlay reads only these four, on Android and iPhone alike. Dialogs shrink their panel into the space the bars leave, menus and pop-ups placed in script clamp to the same rectangle (`hooks/floatingViewport.ts`), and the toast stack stops above the bottom bar; a docked keyboard
 replaces the bottom edge with the WebView's value alone. `npm run check:safe-area-edges` fails on a
 raw `env(safe-area-inset-*)` or `--android-*-inset-*` read outside that definition, and
 `e2e/screen-edges.ts` publishes each edge and checks dialogs, toasts, menus, viewers, the composer,

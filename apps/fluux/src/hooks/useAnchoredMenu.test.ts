@@ -87,3 +87,10 @@ describe('anchorMenuToTrigger with a caption', () => {
     }
   })
 })
+
+describe('anchorMenuToTrigger beside a side bar', () => {
+  it('never opens inside the left bar', () => {
+    const trigger = { left: 4, top: 10, bottom: 40, right: 36 }
+    expect(anchorMenuToTrigger(trigger, { width: 160, height: 120 }, { width: 400, height: 752, left: 48 }).x).toBe(56)
+  })
+})
