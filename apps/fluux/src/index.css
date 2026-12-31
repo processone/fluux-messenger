@@ -691,8 +691,10 @@
 /* Keep the whole form reachable when the keyboard leaves too little room for
    a dialog's header, independently scrolling body and footer. */
 [data-modal="true"][data-keyboard="true"] {
-  padding-top: max(16px, env(safe-area-inset-top));
-  padding-bottom: max(16px, env(safe-area-inset-bottom));
+  padding-top: max(16px, var(--fluux-edge-top));
+  padding-bottom: max(16px, var(--fluux-edge-bottom));
+  padding-left: var(--fluux-edge-left);
+  padding-right: var(--fluux-edge-right);
 }
 [data-modal="true"][data-keyboard="true"] > .fluux-glass {
   overflow-y: auto !important;
@@ -1275,21 +1277,31 @@ html, body {
   app-region: no-drag;
 }
 
-/* Safe area insets for mobile devices with notch/camera cutout and gesture bars */
-/* viewport-fit=cover in <meta> extends content behind safe areas; these insets */
-/* keep interactive content within the visible area. */
+/* edge-definition:start */
+/* Safe area insets for mobile devices with notch/camera cutout and gesture bars.
+   viewport-fit=cover in <meta> extends content behind the system bars; these four
+   edge values are the only place that reads env(safe-area-inset-*) and the
+   --android-*-inset-* variables KeyboardInsetsPlugin.kt publishes (in dp, as CSS px).
+   Every screen and overlay reads --fluux-edge-* instead (npm run check:safe-area-edges).
+
+   Android System WebView can omit the system bars from env() (the top inset in landscape,
+   the three-button bar on a side), so each edge takes the larger of the two sources:
+   both describe the same reserved strip, so their sum would reserve it twice.
+   Defined on :root so viewport-fixed overlays outside #root read the same values. */
 :root {
-  /* The Android WebView can omit the status bar from env() when the cutout is on a
-     side. Both sources describe the same edge, so take the larger, not their sum.
-     Define it above #root so viewport-fixed overlays can use the same inset. */
-  --fluux-safe-area-inset-top: max(env(safe-area-inset-top, 0px), var(--android-system-bars-inset-top, 0px));
-  /* #root, the landscape pane probe, touch menus, dialogs, toasts, expanded code and viewers
-     share these insets. WebView's env() can omit Android's landscape three-button bar.
-     KeyboardInsetsPlugin.kt publishes the bar's side insets; both values describe the same edge,
-     so the larger one applies, never their sum. */
-  --fluux-safe-area-left: max(env(safe-area-inset-left, 0px), var(--android-navigation-inset-left, 0px));
-  --fluux-safe-area-right: max(env(safe-area-inset-right, 0px), var(--android-navigation-inset-right, 0px));
+  --fluux-edge-top: max(env(safe-area-inset-top, 0px), var(--android-system-bars-inset-top, 0px));
+  --fluux-edge-right: max(env(safe-area-inset-right, 0px), var(--android-navigation-inset-right, 0px));
+  --fluux-edge-bottom: max(env(safe-area-inset-bottom, 0px), var(--android-navigation-inset-bottom, 0px));
+  --fluux-edge-left: max(env(safe-area-inset-left, 0px), var(--android-navigation-inset-left, 0px));
 }
+
+/* A docked native keyboard covers the bottom edge. Android's navigation inset keeps
+   reporting while the keyboard is up, so the edge falls back to env(), which the
+   keyboard padding already consumed. */
+:root[data-keyboard-docked="true"] {
+  --fluux-edge-bottom: env(safe-area-inset-bottom, 0px);
+}
+/* edge-definition:end */
 
 /* Bottom inset is intentionally NOT applied to #root — instead, bottom-aligned */
 /* components (e.g. MessageComposer) add it to their own padding so their */
@@ -1297,98 +1309,96 @@ html, body {
 /* The web, the PWA and the mobile apps; the native iPhone app keeps only the
    side padding (data-edge-top below). The desktop app (data-tauri on <html>,
    set in main.tsx) is excluded because its macOS overlay title bar reports a
-   non-zero env(safe-area-inset-top) that would push the AppBar — and thus the
+   non-zero top inset that would push the AppBar — and thus the
    native traffic lights' alignment — down off the window's top edge.
    Menus and pop-ups placed in script start below #root's resolved top padding
    (hooks/floatingViewport.ts), so they follow these rules too. */
-@supports (padding-top: env(safe-area-inset-top)) {
-  :root:not([data-tauri]) #root {
-    box-sizing: border-box;
-    padding-top: var(--fluux-safe-area-inset-top);
-    padding-left: var(--fluux-safe-area-left);
-    padding-right: var(--fluux-safe-area-right);
-  }
+:root:not([data-tauri]) #root {
+  box-sizing: border-box;
+  padding-top: var(--fluux-edge-top);
+  padding-left: var(--fluux-edge-left);
+  padding-right: var(--fluux-edge-right);
+}
 
-  /* The native iPhone app (data-edge-top, set in main.tsx) lets every screen paint
-     under the status bar: #root keeps only its side padding, and each top-level
-     surface adds the inset to its own top padding with .edge-top, the way the
-     bottom edge already works. The two halves must change together, or content
-     would sit under the clock. */
-  :root[data-edge-top] #root {
-    padding-top: 0;
-  }
-  :root[data-edge-top] .edge-top {
-    /* --edge-top-min keeps a surface's own top padding where the inset is 0
-       (landscape) instead of replacing it. */
-    padding-top: max(var(--edge-top-min, 0px), env(safe-area-inset-top));
-  }
-  /* Only the rail adds the inset to its own pt-3; every other surface takes the
-     generic rule above. */
-  :root[data-edge-top] .icon-rail.edge-top {
-    padding-top: calc(0.75rem + env(safe-area-inset-top));
-  }
-  /* The image and avatar viewers pin their corner controls with top, which the
-     viewer's own padding does not move, so those controls take the inset as
-     their offset, keeping their 1rem where the inset is smaller. Android has
-     its own rule for them further down. */
-  :root[data-edge-top] .viewer-top-controls {
-    top: max(1rem, env(safe-area-inset-top));
-  }
-  /* Moved below the inset, the image viewer's controls reach the corner of a
-     tall picture: they stack above it, and a dark outline keeps their
-     translucent white icons readable over a bright one. Other platforms keep
-     the viewer's own stacking. */
-  :root[data-edge-top] [data-lightbox="image"] .viewer-top-controls {
-    z-index: 20;
-  }
-  :root[data-edge-top] [data-lightbox="image"] .viewer-top-controls svg {
-    filter: drop-shadow(0 0 1px rgb(0 0 0 / 0.9)) drop-shadow(0 0 3px rgb(0 0 0 / 0.5));
-  }
+/* The native iPhone app (data-edge-top, set in main.tsx) lets every screen paint
+   under the status bar: #root keeps only its side padding, and each top-level
+   surface adds the inset to its own top padding with .edge-top, the way the
+   bottom edge already works. The two halves must change together, or content
+   would sit under the clock. */
+:root[data-edge-top] #root {
+  padding-top: 0;
+}
+:root[data-edge-top] .edge-top {
+  /* --edge-top-min keeps a surface's own top padding where the inset is 0
+     (landscape) instead of replacing it. */
+  padding-top: max(var(--edge-top-min, 0px), var(--fluux-edge-top));
+}
+/* Only the rail adds the inset to its own pt-3; every other surface takes the
+   generic rule above. */
+:root[data-edge-top] .icon-rail.edge-top {
+  padding-top: calc(0.75rem + var(--fluux-edge-top));
+}
+/* The image and avatar viewers pin their corner controls with top, which the
+   viewer's own padding does not move, so those controls take the inset as
+   their offset, keeping their 1rem where the inset is smaller. Android has
+   its own rule for them further down. */
+:root[data-edge-top] .viewer-top-controls {
+  top: max(1rem, var(--fluux-edge-top));
+}
+/* Moved below the inset, the image viewer's controls reach the corner of a
+   tall picture: they stack above it, and a dark outline keeps their
+   translucent white icons readable over a bright one. Other platforms keep
+   the viewer's own stacking. */
+:root[data-edge-top] [data-lightbox="image"] .viewer-top-controls {
+  z-index: 20;
+}
+:root[data-edge-top] [data-lightbox="image"] .viewer-top-controls svg {
+  filter: drop-shadow(0 0 1px rgb(0 0 0 / 0.9)) drop-shadow(0 0 3px rgb(0 0 0 / 0.5));
+}
 
-  /* Sign-in: the glow is part of the screen's own background rather than a fixed
-     layer inside the scroller (on iPhone WebKit that layer stops at the inset
-     line). A scroller's background stays with its box, so the glow stays put
-     while the form scrolls. */
-  :root[data-edge-top] .login-glow-layer {
-    display: none;
-  }
-  :root[data-edge-top] .login-surface {
-    background-image: radial-gradient(60% 100% at 50% 0%, color-mix(in srgb, var(--fluux-bg-accent), transparent 88%), transparent 70%);
-    background-size: 100% 20rem;
-    background-repeat: no-repeat;
-  }
+/* Sign-in: the glow is part of the screen's own background rather than a fixed
+   layer inside the scroller (on iPhone WebKit that layer stops at the inset
+   line). A scroller's background stays with its box, so the glow stays put
+   while the form scrolls. */
+:root[data-edge-top] .login-glow-layer {
+  display: none;
+}
+:root[data-edge-top] .login-surface {
+  background-image: radial-gradient(60% 100% at 50% 0%, color-mix(in srgb, var(--fluux-bg-accent), transparent 88%), transparent 70%);
+  background-size: 100% 20rem;
+  background-repeat: no-repeat;
+}
 
-  /* A light frost over the status bar while sign-in content scrolls under the
-     clock; clear at scroll top so the glow shows through. It sticks to the top
-     edge of the scroller and pulls itself back over the scroller's own top
-     padding, so it takes no room. -webkit-backdrop-filter comes first so the
-     minifier keeps both (see .fluux-glass). */
-  .login-frost {
-    display: none;
-  }
-  :root[data-edge-top] .login-frost {
-    display: block;
-    position: sticky;
-    /* Sticky offsets are measured from the scroller's padding edge. */
-    top: calc(-1 * env(safe-area-inset-top));
-    z-index: 20;
-    height: env(safe-area-inset-top);
-    margin-top: calc(-1 * env(safe-area-inset-top));
-    pointer-events: none;
-    opacity: 0;
-    transition: opacity var(--fluux-duration-fast) var(--fluux-ease-standard);
-    background-color: color-mix(in srgb, var(--fluux-bg), transparent 45%);
-    -webkit-backdrop-filter: blur(10px);
-    backdrop-filter: blur(10px);
-  }
-  :root[data-edge-top] .login-frost[data-scrolled="true"] {
-    opacity: 1;
-  }
-  :root[data-edge-top][data-transparency="reduced"] .login-frost {
-    background-color: var(--fluux-bg);
-    -webkit-backdrop-filter: none;
-    backdrop-filter: none;
-  }
+/* A light frost over the status bar while sign-in content scrolls under the
+   clock; clear at scroll top so the glow shows through. It sticks to the top
+   edge of the scroller and pulls itself back over the scroller's own top
+   padding, so it takes no room. -webkit-backdrop-filter comes first so the
+   minifier keeps both (see .fluux-glass). */
+.login-frost {
+  display: none;
+}
+:root[data-edge-top] .login-frost {
+  display: block;
+  position: sticky;
+  /* Sticky offsets are measured from the scroller's padding edge. */
+  top: calc(-1 * var(--fluux-edge-top));
+  z-index: 20;
+  height: var(--fluux-edge-top);
+  margin-top: calc(-1 * var(--fluux-edge-top));
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity var(--fluux-duration-fast) var(--fluux-ease-standard);
+  background-color: color-mix(in srgb, var(--fluux-bg), transparent 45%);
+  -webkit-backdrop-filter: blur(10px);
+  backdrop-filter: blur(10px);
+}
+:root[data-edge-top] .login-frost[data-scrolled="true"] {
+  opacity: 1;
+}
+:root[data-edge-top][data-transparency="reduced"] .login-frost {
+  background-color: var(--fluux-bg);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
 }
 
 /* A half-open foldable iPhone in landscape (useHingePosture): the rail and the
@@ -1398,12 +1408,12 @@ html, body {
    content the hinge margin away from the fold, where UIKit asks buttons to stay
    clear; the chat is the pane right after the sidebar's. */
 .hinge-aside {
-  width: calc(var(--fluux-hinge-x) - env(safe-area-inset-left, 0px));
+  width: calc(var(--fluux-hinge-x) - var(--fluux-edge-left));
   padding-inline-end: var(--fluux-hinge-margin, 0px);
 }
 
 [dir="rtl"] .hinge-aside {
-  width: calc(100vw - env(safe-area-inset-right, 0px) - var(--fluux-hinge-x));
+  width: calc(100vw - var(--fluux-edge-right) - var(--fluux-hinge-x));
 }
 
 :has(> .hinge-aside) + main {
@@ -1418,27 +1428,16 @@ html, body {
   padding-top: calc(2 * var(--fluux-hinge-margin, 0px));
 }
 
-/* Android's native navigation inset and the WebView safe area describe one edge.
-   The footers and development warning only need the fallback when the viewport reaches that edge. */
-[data-conversation-tail] .composer-form,
-:root:not([data-keyboard-docked="true"]) .sidebar-account-footer,
-:root:not([data-keyboard-docked="true"]) .preview-footer,
-:root:not([data-keyboard-docked="true"]) .sidebar-more-child,
-:root:not([data-keyboard-docked="true"]) #fluux-render-loop-warning {
-  --bottom-safe-area: max(env(safe-area-inset-bottom, 0px), var(--android-navigation-inset-bottom, 0px));
-}
-
 /* The docked keyboard covers that edge even when env() stays non-zero, so preview footers keep only their own gap. */
 :root[data-keyboard-docked="true"] .preview-footer {
-  --bottom-safe-area: 0px;
+  --fluux-edge-bottom: 0px;
 }
 
 /* Phone bottom navigation: 56px of targets above the system inset, which this bar consumes once. */
 .bottom-nav {
-  --bottom-safe-area: max(env(safe-area-inset-bottom, 0px), var(--android-navigation-inset-bottom, 0px));
   box-sizing: content-box;
   min-height: 56px;
-  padding-bottom: var(--bottom-safe-area);
+  padding-bottom: var(--fluux-edge-bottom);
 }
 /* A docked keyboard covers the inset; Search hides the bar so the field and results keep the room. */
 :root[data-keyboard-docked="true"] .bottom-nav[data-view="search"] { display: none; }
@@ -1446,33 +1445,21 @@ html, body {
 /* Utility: extend padding-bottom by the iOS/Android safe-area inset. */
 /* Use on bottom-aligned bars (composer, action bars) so their background */
 /* extends into the home-indicator zone while content stays above it. */
-.pb-safe {
-  padding-bottom: 1rem;
-}
 
 /* Compact safe-area variants for persistent chrome such as the sidebar rail
    and account panel. They preserve each component's normal bottom rhythm while
    letting the surface color fill the gesture area. */
+
+.pb-safe {
+  padding-bottom: calc(1rem + var(--fluux-edge-bottom));
+}
+
 .pb-safe-2 {
-  padding-bottom: 0.5rem;
+  padding-bottom: calc(0.5rem + var(--fluux-edge-bottom));
 }
 
 .pb-safe-3 {
-  padding-bottom: 0.75rem;
-}
-
-@supports (padding-bottom: env(safe-area-inset-bottom)) {
-  .pb-safe {
-    padding-bottom: calc(1rem + var(--bottom-safe-area, env(safe-area-inset-bottom)));
-  }
-
-  .pb-safe-2 {
-    padding-bottom: calc(0.5rem + var(--bottom-safe-area, env(safe-area-inset-bottom)));
-  }
-
-  .pb-safe-3 {
-    padding-bottom: calc(0.75rem + var(--bottom-safe-area, env(safe-area-inset-bottom)));
-  }
+  padding-bottom: calc(0.75rem + var(--fluux-edge-bottom));
 }
 
 [data-date-pill][data-find-covered] {
@@ -1762,7 +1749,7 @@ html, body {
 }
 :root[data-compact-landscape] .composer-form.pb-safe,
 :root[data-compact-landscape] .composer-form.pb-safe-2 {
-  padding-bottom: max(0.5rem, var(--bottom-safe-area, env(safe-area-inset-bottom, 0px)));
+  padding-bottom: max(0.5rem, var(--fluux-edge-bottom));
 }
 :root[data-compact-landscape][data-keyboard-docked="true"] [data-conversation-tail] .composer-form.pb-safe,
 :root[data-compact-landscape][data-keyboard-docked="true"] [data-conversation-tail] .composer-form.pb-safe-2 {
@@ -1784,19 +1771,12 @@ html, body {
 @media (hover: none), (pointer: coarse) {
   @media (max-width: 419.98px) {
     .composer-form.pb-safe {
-      padding-bottom: 0.5rem;
+      padding-bottom: calc(0.5rem + var(--fluux-edge-bottom));
     }
     .composer-form.pb-safe-2 {
-      padding-bottom: 0.25rem;
+      padding-bottom: calc(0.25rem + var(--fluux-edge-bottom));
     }
-    @supports (padding-bottom: env(safe-area-inset-bottom)) {
-      .composer-form.pb-safe {
-        padding-bottom: calc(0.5rem + var(--bottom-safe-area, env(safe-area-inset-bottom)));
-      }
-      .composer-form.pb-safe-2 {
-        padding-bottom: calc(0.25rem + var(--bottom-safe-area, env(safe-area-inset-bottom)));
-      }
-    }
+  
     [data-keyboard-docked="true"] [data-conversation-tail] .composer-form.pb-safe {
       padding-bottom: 0.5rem;
     }
@@ -1960,7 +1940,7 @@ input[type="range"]::-moz-range-thumb {
    landscape, Android System WebView 133 reports only the cutout, so there the
    system bars' inset holds the bar. */
 :root[data-platform="android"] .viewer-top-controls {
-  top: calc(1rem + max(env(safe-area-inset-top), var(--android-system-bars-inset-top, 0px)));
+  top: calc(1rem + var(--fluux-edge-top));
 }
 /* The image viewer paints its picture after those controls, so a tall one would
    cover them: the picture starts below the controls (1rem offset, 2.5rem
@@ -1968,8 +1948,8 @@ input[type="range"]::-moz-range-thumb {
    height also stops above the navigation bar, as the composer's bottom padding
    does, so the centred picture and filename stay clear of the gesture handle. */
 :root[data-platform="android"] .viewer-media-below-controls {
-  padding-top: calc(3.5rem + max(env(safe-area-inset-top), var(--android-system-bars-inset-top, 0px)));
-  padding-bottom: max(env(safe-area-inset-bottom, 0px), var(--android-navigation-inset-bottom, 0px));
+  padding-top: calc(3.5rem + var(--fluux-edge-top));
+  padding-bottom: var(--fluux-edge-bottom);
 }
 :root[data-platform="android"] .viewer-media-below-controls > img {
   max-height: 85%;
@@ -1979,36 +1959,37 @@ input[type="range"]::-moz-range-thumb {
   margin-inline: var(--expanded-code-gutter, 0px);
 }
 
-/* Scrims still cover the window; only content and controls avoid the side insets. */
+/* Scrims still cover the window; only content and controls avoid the bars. The desktop app
+   (data-tauri) is excluded like #root: its macOS overlay title bar reports a top inset. */
+/* Pad the dialog's flex layout without insetting its absolute scrim or dismiss layer.
+   Expanded code already reserves the insets in its own margins. A dialog above a docked
+   keyboard keeps the rule above. */
+:root:not([data-tauri]) [data-modal="true"]:not([data-keyboard="true"]):has(> .fluux-glass:not(.expanded-code-panel)) {
+  padding: var(--fluux-edge-top) var(--fluux-edge-right) var(--fluux-edge-bottom) var(--fluux-edge-left);
+}
 @media (orientation: landscape) {
-  /* Pad the dialog's flex layout without insetting its absolute scrim or dismiss layer.
-     Expanded code already reserves the insets in its own margins. */
-  :root[data-platform="android"] [data-modal="true"]:has(> .fluux-glass:not(.expanded-code-panel)) {
-    padding-left: var(--fluux-safe-area-left);
-    padding-right: var(--fluux-safe-area-right);
-  }
-  :root[data-platform="android"] [data-toast-stack] {
-    --toast-available-width: calc(100vw - var(--fluux-safe-area-left) - var(--fluux-safe-area-right) - 2rem);
+  :root:not([data-tauri]) [data-toast-stack] {
+    --toast-available-width: calc(100vw - var(--fluux-edge-left) - var(--fluux-edge-right) - 2rem);
     max-width: var(--toast-available-width);
-    inset-inline-end: calc(1rem + var(--fluux-safe-area-right));
+    inset-inline-end: calc(1rem + var(--fluux-edge-right));
   }
-  :root[data-platform="android"][dir="rtl"] [data-toast-stack] {
-    inset-inline-end: calc(1rem + var(--fluux-safe-area-left));
+  :root:not([data-tauri])[dir="rtl"] [data-toast-stack] {
+    inset-inline-end: calc(1rem + var(--fluux-edge-left));
   }
-  :root[data-platform="android"] .expanded-code-panel {
-    margin-left: calc(var(--expanded-code-gutter, 0px) + var(--fluux-safe-area-left));
-    margin-right: calc(var(--expanded-code-gutter, 0px) + var(--fluux-safe-area-right));
+  :root:not([data-tauri]) .expanded-code-panel {
+    margin-left: calc(var(--expanded-code-gutter, 0px) + var(--fluux-edge-left));
+    margin-right: calc(var(--expanded-code-gutter, 0px) + var(--fluux-edge-right));
     padding-inline: 0;
   }
-  :root[data-platform="android"] .viewer-safe-sides {
-    padding-left: var(--fluux-safe-area-left);
-    padding-right: var(--fluux-safe-area-right);
+  :root:not([data-tauri]) .viewer-safe-sides {
+    padding-left: var(--fluux-edge-left);
+    padding-right: var(--fluux-edge-right);
   }
-  :root[data-platform="android"] .viewer-top-controls {
-    inset-inline-end: calc(1rem + var(--fluux-safe-area-right));
+  :root:not([data-tauri]) .viewer-top-controls {
+    inset-inline-end: calc(1rem + var(--fluux-edge-right));
   }
-  :root[data-platform="android"][dir="rtl"] .viewer-top-controls {
-    inset-inline-end: calc(1rem + var(--fluux-safe-area-left));
+  :root:not([data-tauri])[dir="rtl"] .viewer-top-controls {
+    inset-inline-end: calc(1rem + var(--fluux-edge-left));
   }
 }
 

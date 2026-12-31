@@ -147,8 +147,8 @@ export function TouchMenu({ open, onClose, anchor, ariaLabel, title, onBack, vie
       data-modal="true"
       className="fixed-below-titlebar z-50"
       style={{
-        paddingTop: 'max(12px, var(--fluux-safe-area-inset-top))',
-        paddingBottom: 'max(12px, env(safe-area-inset-bottom))',
+        paddingTop: 'max(12px, var(--fluux-edge-top))',
+        paddingBottom: 'max(12px, var(--fluux-edge-bottom))',
       }}
       onClick={(event) => event.stopPropagation()}
     >
@@ -156,7 +156,7 @@ export function TouchMenu({ open, onClose, anchor, ariaLabel, title, onBack, vie
         <span
           ref={sideInsetProbeRef}
           className="invisible pointer-events-none absolute top-0 left-0"
-          style={{ width: 'var(--fluux-safe-area-left)', height: 'var(--fluux-safe-area-right)' }}
+          style={{ width: 'var(--fluux-edge-left)', height: 'var(--fluux-edge-right)' }}
         />
       </div>
       <div

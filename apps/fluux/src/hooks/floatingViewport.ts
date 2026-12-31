@@ -10,7 +10,7 @@ export function getFloatingViewport(): FloatingViewport {
   const style = getComputedStyle(document.documentElement)
   const height = style.getPropertyValue('--fluux-window-titlebar-height').trim()
   const titlebar = (parseFloat(height) || 0) * (height.endsWith('rem') ? parseFloat(style.fontSize) : 1)
-  // #root's top padding is --fluux-safe-area-inset-top resolved to pixels, such as the Android
+  // #root's top padding is --fluux-edge-top resolved to pixels, such as the Android
   // status bar in landscape. The desktop and native iPhone apps keep it at zero on purpose
   // (index.css), so their menus keep ignoring the top inset their WebView reports.
   const root = document.getElementById('root')
