@@ -361,6 +361,16 @@ describe('plaintext to an OMEMO contact, through the manager and the real plugin
     await expect(manager.assertPlaintextPermitted(target)).rejects.toBeInstanceOf(E2EEEncryptionRequiredError)
   })
 
+  it('keeps blocking plaintext after a verified contact withdraws the last device', async () => {
+    const { manager, plugin, bob, bobDeviceId } = await managed()
+    try {
+      await plugin.setIdentityTrust('bob@x', String(bobDeviceId), 'verified')
+      await bob.ctx.xmpp.deletePEP(NS_LEGACY_DEVICELIST)
+      await publishDeviceList(bob.ctx.xmpp, [])
+      await expect(manager.assertPlaintextPermitted(target)).rejects.toBeInstanceOf(E2EEEncryptionRequiredError)
+    } finally { await manager.shutdown() }
+  })
+
   it('blocks plaintext to a contact whose only device was refused', async () => {
     const { manager, plugin, bobDeviceId } = await managed()
     await plugin.setIdentityTrust('bob@x', String(bobDeviceId), 'untrusted')

@@ -466,6 +466,23 @@ describe('Chat E2EE wiring', () => {
       expect(sent.getChild('x', 'jabber:x:oob')).toBeDefined()
     })
 
+    it('does not send plaintext when the last trusted key is no longer active', async () => {
+      const plugin = manager.getPlugin('dummy-plaintext')!
+      vi.spyOn(plugin, 'probePeer').mockResolvedValue({ supported: false, ttl: 0 })
+      vi.spyOn(plugin, 'getPeerTrust').mockResolvedValue('unknown')
+      plugin.hasPriorTrust = () => true
+      await expect(chat.sendMessage('bob@example.com', 'secret')).rejects.toBeInstanceOf(E2EEEncryptionRequiredError)
+      expect(captured).toHaveLength(0)
+    })
+
+    it('does not send plaintext when the trust check fails', async () => {
+      const plugin = manager.getPlugin('dummy-plaintext')!
+      vi.spyOn(plugin, 'probePeer').mockResolvedValue({ supported: false, ttl: 0 })
+      vi.spyOn(plugin, 'getPeerTrust').mockRejectedValue(new Error('storage unavailable'))
+      await expect(chat.sendMessage('bob@example.com', 'secret')).rejects.toBeInstanceOf(E2EEEncryptionRequiredError)
+      expect(captured).toHaveLength(0)
+    })
+
     it('strict policy throws E2EEEncryptionRequiredError instead of silent plaintext', async () => {
       // Empty manager — no plugin will claim the recipient, so
       // encryptOutbound returns null. Strict policy must surface that.

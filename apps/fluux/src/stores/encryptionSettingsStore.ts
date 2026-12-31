@@ -160,6 +160,13 @@ export function isOpenpgpEnabled(): boolean {
   return useEncryptionSettingsStore.getState().openpgpEnabled
 }
 
+/** Before registration, the UI may not have rehydrated this account yet. */
+export function requiresOpenpgpCheck(account: string): boolean {
+  if (getStorageScopeJid() === account && isOpenpgpEnabled()) return true
+  const saved = localStorage.getItem(buildScopedStorageKey(STORAGE_KEY_BASE, account))
+  return (saved ?? localStorage.getItem(STORAGE_KEY_BASE)) === '1'
+}
+
 export function refreshOmemoEnabled(): void {
   useEncryptionSettingsStore.setState({ omemoEnabled: loadOmemoEnabledForDisplay() })
 }

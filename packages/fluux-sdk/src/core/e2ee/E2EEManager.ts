@@ -96,9 +96,8 @@ interface AttachmentDiscovery {
  * What the host does when the user tries to send to a conversation for
  * which no plugin is mutually available.
  *
- * - `opportunistic` — silently ship plaintext. Preserves delivery when
- *    the peer has not published keys yet. Appropriate when E2EE is off
- *    globally and a single conversation happens to be encryptable.
+ * - `opportunistic` — allow plaintext for a direct contact only when
+ *    no plugin reports current or prior trust and account checks succeed.
  * - `strict` — fail the send with {@link E2EEEncryptionRequiredError}.
  *    The UI is expected to surface the failure and let the user retry
  *    (e.g. after their peer publishes keys) or explicitly send in
@@ -593,28 +592,13 @@ export class E2EEManager {
   }
 
   /**
-   * True if any registered plugin reports an *established* trust state for
-   * this peer: `verified`, `introduced`, `tofu` or `untrusted`. All mean "we
-   * hold a key for this peer", so plaintext is an implicit per-peer downgrade
-   * and must be blocked even under the opportunistic global policy. For OMEMO
-   * a contact with a usable device reads `tofu` from first contact, and one
-   * with a refused or waiting device reads `untrusted`; neither may fall back
-   * to plaintext when no strategy is selected. Only `unknown` is excluded: we have never seen a usable key
-   * (legitimate first contact, or a device whose bundle cannot be fetched).
-   *
-   * Plugin trust-check errors are treated as not-established (fail-open) so a
-   * transient plugin fault never permanently blocks the send path.
+   * Current trust (including refused keys) or a past protected relationship
+   * prevents implicit plaintext. A failed read rejects rather than reporting
+   * that the contact has no history.
    */
   async hasEstablishedTrust(peer: BareJID): Promise<boolean> {
     for (const plugin of this.plugins.values()) {
-      try {
-        const trust = await plugin.getPeerTrust(peer)
-        if (trust === 'verified' || trust === 'introduced' || trust === 'tofu' || trust === 'untrusted') {
-          return true
-        }
-      } catch {
-        // Plugin trust check failed — cannot confirm, continue.
-      }
+      if (await plugin.getPeerTrust(peer) !== 'unknown' || await plugin.hasPriorTrust?.(peer)) return true
     }
     return false
   }
@@ -631,7 +615,7 @@ export class E2EEManager {
    * 1. Forced-plaintext override always passes — explicit user consent.
    * 2. Strict global send policy blocks all plaintext.
    * 3. A direct peer with established trust (verified / introduced / tofu / untrusted) blocks plaintext (implicit per-peer strict), for every plugin.
-   * 4. Opportunistic policy with a peer whose trust is unknown → allowed.
+   * 4. Opportunistic policy permits a first contact after all checks succeed.
    */
   async assertPlaintextPermitted(target: ConversationTarget): Promise<void> {
     if (this.isForcedPlaintext(target)) return
@@ -639,12 +623,15 @@ export class E2EEManager {
       throw new E2EEEncryptionRequiredError(target)
     }
     if (target.kind === 'direct') {
-      // No outer catch: hasEstablishedTrust already fails open per plugin, so a
-      // throw here would be an unexpected logic error — fail closed (block)
-      // rather than silently permitting plaintext.
-      const established = await this.hasEstablishedTrust(target.peer)
+      const revision = this.activeRegistrationsRevision
+      const established = await this.hasEstablishedTrust(target.peer).catch(() => undefined)
       if (established) throw new E2EEEncryptionRequiredError(target)
+      // Let the host explain an unavailable account store before the generic refusal.
       await this.plaintextGuard?.(target.peer)
+      if (established !== false || this.shutdownPromise || this.getSendPolicy() === 'strict' ||
+          revision !== this.activeRegistrationsRevision || this.registrations.size !== this.plugins.size) {
+        throw new E2EEEncryptionRequiredError(target)
+      }
     }
   }
 

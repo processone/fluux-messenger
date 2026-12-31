@@ -20,7 +20,7 @@ import { createAppDesktopHost } from './appDesktopHost'
 import { setOpenPGPTrustView, type OpenPGPTrustView } from './openpgpTrustView'
 import { OMEMO_ID } from './registerOmemo'
 import { supportsOmemoEndpoint } from './omemoAvailability'
-import { resolveOmemoSendPolicy } from './omemoSendPolicy'
+import { assertOpenpgpNotRequired, resolveOmemoSendPolicy } from './encryptionSendPolicy'
 import { installOmemoProtocolPreference } from './omemoProtocolPreference'
 
 /**
@@ -36,8 +36,8 @@ export function configureAccountEncryption(manager: E2EEManager): void {
   for (const jid of Object.keys(loadConversationPlaintextOverrides(account))) {
     manager.setForcedPlaintext({ kind: 'direct', peer: jid }, true)
   }
-  if (!supportsOmemoEndpoint()) return
-  if (platform().shell === 'mobile') {
+  const omemo = supportsOmemoEndpoint()
+  if (omemo && platform().shell === 'mobile') {
     manager.setExpectedPluginFilter((id) => {
       if (id !== OMEMO_ID) return true
       // Only a known opt-out can make an OMEMO message unsupported. A temporary
@@ -45,8 +45,10 @@ export function configureAccountEncryption(manager: E2EEManager): void {
       try { return loadOmemoEnabled(account) } catch { return true }
     })
   }
-  installOmemoProtocolPreference(manager, () => getStorageScopeJid() === account)
+  if (omemo) installOmemoProtocolPreference(manager, () => getStorageScopeJid() === account)
   manager.setPlaintextGuard(async (peer) => {
+    if (!manager.getPlugin(OPENPGP_DESCRIPTOR.id)) assertOpenpgpNotRequired(account, peer)
+    if (!omemo) return
     const enabled = await resolveOmemoSendPolicy(account)
     if (getStorageScopeJid() !== account) {
       throw new E2EEPluginError('transient', 'omemo-not-ready', 'The OMEMO account changed')

@@ -22,6 +22,8 @@ import { TRUST_SEAL_STORAGE_KEY, TRUST_SEAL_WRITTEN_STORAGE_KEY } from './trustS
 import { DEFERRED_MIGRATION_RETRY_MS } from './OpenPGPPluginBase'
 import {
   createPluginStorage,
+  E2EEEncryptionRequiredError,
+  E2EEManager,
   E2EEPluginError,
   InMemoryStorageBackend,
   isE2EEPluginError,
@@ -1467,6 +1469,37 @@ describe('SequoiaPgpPlugin', () => {
 
       expect(plugin.getPeerFingerprints(PEER)).toEqual([A.fingerprint])
       expect(pep.dataQueries()).toEqual([`${METADATA_NODE}:${A.fingerprint}`])
+    })
+
+    it('protects a previously verified contact after withdrawal and restart without an active key', async () => {
+      const built = makeContext('me@example.com')
+      const { ctx } = built
+      const storage = new InMemoryStorageBackend()
+      const manager = new E2EEManager({ storage, xmpp: ctx.xmpp, account: ctx.account })
+      const key = validKey('AAAA000000000000000000000000000000000001')
+      const peer = { kind: 'direct' as const, peer: PEER }
+      const pep = installPeerPep(built, PEER)
+      pep.announce([key])
+      await manager.register(plugin)
+      try {
+        await plugin.probePeer(PEER)
+        await plugin.setIdentityTrust(PEER, key.fingerprint, 'verified')
+        pep.announce([])
+        manager.notifyPeerKeysChanged(PEER, 'openpgp')
+        await vi.waitFor(() => expect(plugin.getPeerFingerprints(PEER)).toEqual([]))
+        expect(await plugin.getPeerTrust(PEER)).toBe('unknown')
+        await expect(manager.assertPlaintextPermitted(peer)).rejects.toBeInstanceOf(E2EEEncryptionRequiredError)
+      } finally { await manager.shutdown() }
+
+      localStorage.clear()
+      const restarted = new E2EEManager({ storage, xmpp: ctx.xmpp, account: ctx.account })
+      await restarted.register(new SequoiaPgpPlugin({ ...desktopHost(), invoke: fake.invoke }))
+      try {
+        await expect(restarted.assertPlaintextPermitted(peer)).rejects.toBeInstanceOf(E2EEEncryptionRequiredError)
+        await expect(restarted.assertPlaintextPermitted({ ...peer, peer: 'new@example.com' })).resolves.toBeUndefined()
+        restarted.setForcedPlaintext(peer, true)
+        await expect(restarted.assertPlaintextPermitted(peer)).resolves.toBeUndefined()
+      } finally { await restarted.shutdown() }
     })
 
     it('reports changed identities when a PEP update changes the active keyset', async () => {

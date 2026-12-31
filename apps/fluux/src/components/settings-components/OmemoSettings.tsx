@@ -4,7 +4,7 @@ import { E2EEPluginError, getBareJid, getStorageScopeJid, useConnectionStatus, u
 import { ConfirmDialog } from '@/components/ConfirmDialog'
 import { SettingsSection } from '@/components/ui/SettingsSection'
 import { Toggle } from '@/components/ui/Toggle'
-import { resolveOmemoSendPolicy } from '@/e2ee/omemoSendPolicy'
+import { resolveOmemoSendPolicy } from '@/e2ee/encryptionSendPolicy'
 import { getOmemoAvailability, supportsOmemoEndpoint, type OmemoAvailability } from '@/e2ee/omemoAvailability'
 import { eraseSealedAccount, watchLinuxOmemoStorageMode, type LinuxOmemoStorageMode } from '@/e2ee/TauriKeychainStorageBackend'
 import { pauseOmemoPublicationForErasure, registerOmemo, resumeOmemoMaintenance, turnOffOmemo, unregisterOmemoForAccount } from '@/e2ee/registerOmemo'

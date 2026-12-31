@@ -11,7 +11,7 @@ import { DummyPlaintextPlugin } from '../../../../packages/fluux-sdk/src/core/e2
 import { configureAccountEncryption } from './registerPlugins'
 import { setStorageScopeJid } from '../../../../packages/fluux-sdk/src/utils/storageScope'
 import { prepareAccountEncryption } from './sealedAccountIdentity'
-import { assertPlaintextWithoutE2EE } from './omemoSendPolicy'
+import { assertPlaintextWithoutE2EE } from './encryptionSendPolicy'
 import { eraseOmemoForLogout, endOmemoSleep, OMEMO_ID, pauseOmemoForSleep, registerOmemo, resumeOmemoMaintenance, turnOffOmemo } from './registerOmemo'
 
 vi.unmock('@fluux/sdk')
@@ -294,6 +294,27 @@ it.each(['reconnect', 'wake'])('replays a ready %s after the prior registration 
     await manager.unregister(OMEMO_ID)
     connectionStore.getState().setStatus(connectionStatus)
     localStorage.removeItem(preference)
+    setStorageScopeJid(null)
+    restore()
+  }
+})
+
+it('blocks implicit plaintext while opted-in OpenPGP is unavailable', async () => {
+  const { manager, restore } = setup({ shell: 'desktop', os: 'macos' })
+  const target = { kind: 'direct' as const, peer: 'robin@example.org' }
+  setStorageScopeJid(account)
+  try {
+    await prepareAccountEncryption(account)
+    useEncryptionSettingsStore.getState().setOpenpgpEnabled(true)
+    // The account's opt-in can precede React rehydrating its settings.
+    useEncryptionSettingsStore.setState({ openpgpEnabled: false })
+    configureAccountEncryption(manager)
+    await expect(manager.assertPlaintextPermitted(target)).rejects.toMatchObject({ name: 'E2EEEncryptionRequiredError' })
+    expect(() => assertPlaintextWithoutE2EE(account, target.peer)).toThrow()
+    manager.setForcedPlaintext(target, true)
+    await expect(manager.assertPlaintextPermitted(target)).resolves.toBeUndefined()
+  } finally {
+    useEncryptionSettingsStore.getState().setOpenpgpEnabled(false)
     setStorageScopeJid(null)
     restore()
   }

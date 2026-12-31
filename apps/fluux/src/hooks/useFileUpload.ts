@@ -27,7 +27,7 @@ import {
   type ThumbnailResult,
 } from '@/utils/thumbnail'
 import { encryptionSendErrorKey } from '@/e2ee/encryptionSendError'
-import { assertPlaintextWithoutE2EE, omemoEnabledForAccount, resolveOmemoSendPolicy } from '@/e2ee/omemoSendPolicy'
+import { assertPlaintextWithoutE2EE, omemoEnabledForAccount, resolveOmemoSendPolicy } from '@/e2ee/encryptionSendPolicy'
 import { platform } from '@/platform'
 import { uploadFileTauri } from '@/utils/tauriUpload'
 import {

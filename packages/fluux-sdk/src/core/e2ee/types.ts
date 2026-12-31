@@ -864,6 +864,12 @@ export interface E2EEPlugin {
    */
   startVerification(peer: BareJID, method: VerificationMethod): Promise<VerificationFlow>
   getPeerTrust(peer: BareJID): Promise<TrustState>
+  /**
+   * Additional evidence that this account protected a contact whose current
+   * trust is unknown. A retired identity can forbid implicit plaintext without
+   * being a recipient. Throw if the history cannot be checked.
+   */
+  hasPriorTrust?(peer: BareJID): boolean | Promise<boolean>
   getDeviceTrust(peer: BareJID, deviceId: string): Promise<TrustState>
 
   /**

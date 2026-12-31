@@ -440,6 +440,7 @@ export abstract class OpenPGPPluginBase implements E2EEPlugin {
   // by an `active` flag inside each CachedPeerCert (active = still announced,
   // an encryption recipient; inactive = retired, verification-only).
   private readonly peerKeys = new Map<BareJID, CachedPeerCert[]>()
+  private trustRecordsReadable = false
   private readonly pendingVerifications = new Map<BareJID, PendingVerification[]>()
 
   // ---- Session-scoped keyset-freshness/health state (NOT persisted) ----
@@ -825,6 +826,7 @@ export abstract class OpenPGPPluginBase implements E2EEPlugin {
     }
     const { found, readable } = await this.trustRecords.attach(ctx.storage)
     if (this.ctx !== ctx) return
+    this.trustRecordsReadable = readable
     if (!readable) ctx.logger.warn(`${this.pluginName()}: saved trust records are unreadable; starting empty`)
     if (found) {
       // Holds a migration that stopped after saving its records left behind.
@@ -4001,6 +4003,16 @@ export abstract class OpenPGPPluginBase implements E2EEPlugin {
 
   async getPeerTrust(peer: BareJID): Promise<TrustState> {
     return this.evaluatePeerTrust(peer)
+  }
+
+  hasPriorTrust(peer: BareJID): boolean {
+    if (!this.trustRecordsReadable || this._trustState.status === 'compromised') {
+      throw new E2EEPluginError('transient', 'strategy-unavailable', 'Cannot check prior OpenPGP trust')
+    }
+    // Keep retired certificates out of recipient selection. Explicit decisions
+    // also survive loss of the public certificate cache.
+    return !!this.peerKeys.get(peer)?.length || this.everSupported.has(peer) ||
+      Object.keys(this.trustRecords.decisionsView(peer)).length > 0
   }
 
   async getDeviceTrust(peer: BareJID, _deviceId: string): Promise<TrustState> {
