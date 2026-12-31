@@ -770,13 +770,14 @@ test.describe('Android landscape: the Share Inbox dialog', () => {
     const titlebar = await page.evaluate(() => parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--fluux-window-titlebar-height')) || 0)
     const opening = (await dialog.boundingBox())!.y
     expect(opening).toBeCloseTo((LANDSCAPE.height - titlebar) * 0.15 + titlebar, 0)
+    // The composer mounts only once a recipient is chosen.
+    await dialog.getByRole('button', { name: 'Team Chat' }).click()
     const composer = dialog.locator('.composer-form')
-    if (await composer.count()) {
-      const padding = () => composer.evaluate(element => parseFloat(getComputedStyle(element).paddingBottom))
-      const base = await padding()
-      await publish(page, 'bottom', BAR.bottom)
-      await expect.poll(padding, { message: 'the dialog already reserves the bar' }).toBe(base)
-    }
+    await expect(composer).toBeVisible()
+    const padding = () => composer.evaluate(element => parseFloat(getComputedStyle(element).paddingBottom))
+    const base = await padding()
+    await publish(page, 'bottom', BAR.bottom)
+    await expect.poll(padding, { message: 'the dialog already reserves the bar' }).toBe(base)
     await publish(page, 'bottom', BAR.bottom)
     await publish(page, 'top', BAR.top)
     await expect.poll(async () => (await distances(page, dialog)).bottom).toBeGreaterThanOrEqual(BAR.bottom - 0.5)

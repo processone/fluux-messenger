@@ -6,6 +6,12 @@ function isAndroidKeyboardOpen(): boolean {
   return shell === 'mobile' && os === 'android' && window.innerHeight < window.screen.height - 8
 }
 
+/** The caller's max-height as a min() argument beside the padded wrapper height; calc() keeps a relative value valid. */
+function capBeside(limit: string): string {
+  if (!limit || limit === 'none') return '100%'
+  return /^[\d.]+px$/.test(limit) ? `min(${limit}, 100%)` : `min(calc(${limit.replace(/^calc\((.*)\)$/, '$1')}), 100%)`
+}
+
 /**
  * iOS fixed overlays retain the layout viewport when the keyboard covers it.
  * Android's native inset padding resizes both viewports; dialogs still need
@@ -27,11 +33,13 @@ export function useModalViewport(rootRef: RefObject<HTMLDivElement | null>, pane
       // Pinch zoom must retain its layout so the user can pan around it.
       if (viewport.scale !== 1) return
       restore()
-      const callerLimit = parseFloat(getComputedStyle(panel).maxHeight)
+      const computedLimit = getComputedStyle(panel).maxHeight
+      const callerLimit = parseFloat(computedLimit)
       if (viewport.height >= window.innerHeight - 1 && !isAndroidKeyboardOpen()) {
         // The wrapper's padding (index.css) holds the system bars off the panel; 100% is that padded
-        // height, so it follows the bars without a measurement, beside the caller's smaller cap.
-        panel.style.maxHeight = Number.isFinite(callerLimit) ? `min(${callerLimit}px, 100%)` : '100%'
+        // height, so it follows the bars without a measurement. The caller's own limit stays beside
+        // it as a CSS length, so a relative one such as calc(100% - 2rem) is not lost.
+        panel.style.maxHeight = capBeside(computedLimit)
         return
       }
       Object.assign(root.style, {

@@ -12,6 +12,7 @@ import { useConnectionStore, useContactTime, useLastActivity } from '@fluux/sdk/
 import { useClickOutside } from '@/hooks'
 import { useFocusTrap } from '@/hooks/useFocusTrap'
 import { useFloatingLayerBounds } from '@/hooks/useFloatingLayerBounds'
+import { getFloatingViewport } from '@/hooks/floatingViewport'
 import { getTranslatedShowText } from '@/utils/presence'
 import { Monitor, Smartphone, Tablet, Globe, HelpCircle, Shield, Crown, UserCheck, Building2, Mail, MapPin, Clock, Loader2 } from 'lucide-react'
 
@@ -148,7 +149,8 @@ export function UserInfoPopover({ contact, jid, occupantJid, role, affiliation, 
       const spaceBelow = maxBottom - rect.bottom - 8
       const positionAbove = spaceBelow < popoverHeight && rect.top > popoverHeight
 
-      const x = Math.min(rect.left, window.innerWidth - 250) // Keep within viewport
+      const usable = getFloatingViewport()
+      const x = Math.max(usable.left ?? 0, Math.min(rect.left, usable.width - 250)) // Keep within the usable window
 
       if (positionAbove) {
         // Position above: anchor bottom of popover to top of trigger

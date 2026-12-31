@@ -304,7 +304,8 @@ gap. Every bottom-aligned surface (`pb-safe`, the icon rail included) reads `--f
 `env(safe-area-inset-*)` and the matching `--android-*-inset-*` value the plugin publishes, never their
 sum. Every screen and overlay reads only these four, on Android and iPhone alike. Dialogs shrink their panel into the space the bars leave, menus and pop-ups placed in script clamp to the same rectangle (`hooks/floatingViewport.ts`), and the toast stack stops above the bottom bar; a docked keyboard
 replaces the bottom edge with the WebView's value alone. `npm run check:safe-area-edges` fails on a
-raw `env(safe-area-inset-*)` or `--android-*-inset-*` read outside that definition, and
+raw `env(safe-area-inset-*)` or `--android-*-inset-*` read outside that definition in the app's
+stylesheets, scripts and the scripts the native shell injects, and
 `e2e/screen-edges.ts` publishes each edge and checks dialogs, toasts, menus, viewers, the composer,
 previews and the bottom navigation against it.
 

@@ -37,8 +37,8 @@ export function DemoTooltip({ step, onSkip, onComplete }: DemoTooltipProps) {
 
     const targetRect = target.getBoundingClientRect()
     const tooltipRect = tooltip.getBoundingClientRect()
-    const vw = window.innerWidth
     const viewport = getFloatingViewport()
+    const vw = viewport.width
     const vh = viewport.height
 
     let top = 0
@@ -89,7 +89,7 @@ export function DemoTooltip({ step, onSkip, onComplete }: DemoTooltipProps) {
     }
 
     // Clamp to viewport
-    left = Math.max(12, Math.min(left, vw - tooltipRect.width - 12))
+    left = Math.max((viewport.left ?? 0) + 12, Math.min(left, vw - tooltipRect.width - 12))
     top = Math.max((viewport.top ?? 0) + 12, Math.min(top, vh - tooltipRect.height - 12))
 
     setPosition({ top, left })

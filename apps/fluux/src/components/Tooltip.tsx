@@ -210,7 +210,7 @@ export function Tooltip({
       const fits = {
         top: positions.top.y > (viewport.top ?? 0),
         bottom: positions.bottom.y + tooltipHeight < viewportHeight,
-        left: positions.left.x > 0,
+        left: positions.left.x > (viewport.left ?? 0),
         right: positions.right.x + tooltipWidth < viewportWidth,
       }
 
@@ -232,7 +232,7 @@ export function Tooltip({
 
       // Clamp to viewport edges with padding
       const padding = 8
-      x = Math.max(padding, Math.min(x, viewportWidth - tooltipWidth - padding))
+      x = Math.max((viewport.left ?? 0) + padding, Math.min(x, viewportWidth - tooltipWidth - padding))
       y = Math.max((viewport.top ?? 0) + padding, Math.min(y, viewportHeight - tooltipHeight - padding))
 
       setCoords({ x, y })

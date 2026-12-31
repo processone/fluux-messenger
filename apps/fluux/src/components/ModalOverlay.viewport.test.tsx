@@ -112,3 +112,12 @@ it.each([
   expect(root.dataset.keyboard).toBe(keyboard ? 'true' : undefined)
   expect(panel.style.maxHeight).toBe(keyboard ? `${height - 32}px` : scale > 1 ? '' : '100%')
 })
+
+// Intent (FLM-2369 review): the shared cap keeps a dialog's own relative limit, such as the Update
+// dialog's calc(100% - 2rem) gap, instead of replacing it with the bare padded height.
+it('keeps a relative caller limit beside the padded-height cap', () => {
+  setViewport(390, 844)
+  const { container } = render(<ModalOverlay onClose={() => {}} panelProps={{ style: { maxHeight: 'calc(100% - 2rem)' } }}><p>notes</p></ModalOverlay>)
+  const panel = container.querySelector<HTMLElement>('.fluux-glass')!
+  expect(panel.style.maxHeight).toMatch(/^min\(.*100% - 32px.*, 100%\)$/)
+})

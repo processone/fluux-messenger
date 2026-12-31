@@ -11,7 +11,9 @@ const END = '/* edge-definition:end */'
 // CSS function names are case-insensitive and may break across lines, so the file is read whole.
 const RAW_INSET = /env\(\s*safe-area-inset|--android-[a-z-]*inset-/gi
 const SHIPPED = /\.(css|html|[cm]?[jt]sx?)$/
-const SKIPPED = /(^|\/)(node_modules|dist|src-tauri|scripts)\//
+// src-tauri/src holds the scripts the native shell injects into the WebView, so they ship; the rest of
+// src-tauri is native code, vendored crates and Android sources, which publish the values and never read them.
+const SKIPPED = /(^|\/)(node_modules|dist|scripts)\/|(^|\/)src-tauri\/(?!src\/[^/]+$)/
 
 /** Violations as "file:line: text" for each raw read outside the definition region. */
 export function findRawInsetReads(files) {
@@ -29,6 +31,8 @@ export function findRawInsetReads(files) {
       scanned = text.slice(0, start) + text.slice(start, end + END.length).replace(/[^\n]/g, ' ') + text.slice(end + END.length)
     }
     const lines = scanned.split('\n')
+    // A CSS comment may sit between the function name and its argument; blank it, keeping its newlines.
+    scanned = scanned.replace(/\/\*[\s\S]*?\*\//g, comment => comment.replace(/[^\n]/g, ' '))
     const reported = new Set()
     for (const match of scanned.matchAll(RAW_INSET)) {
       const line = scanned.slice(0, match.index).split('\n').length

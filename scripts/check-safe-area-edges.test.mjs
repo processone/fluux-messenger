@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
@@ -50,6 +50,12 @@ test('reports a standalone Android variable read, a multiline env() and an upper
   ])
 })
 
+test('reports an env() with a comment between its name and argument', () => {
+  assert.deepEqual(findRawInsetReads(css('.a { padding-top: env(/* status bar */ safe-area-inset-top); }\n')).map(violation => violation.split(': ')[0]), [
+    'apps/fluux/src/index.css:6',
+  ])
+})
+
 test('refuses a definition region that is missing or never closed', () => {
   assert.equal(findRawInsetReads({ 'apps/fluux/src/index.css': '/* edge-definition:start */\n:root {}\n' }).length, 1)
   assert.equal(findRawInsetReads({ 'apps/fluux/src/index.css': ':root { --a: env(safe-area-inset-top); }\n' }).length, 1)
@@ -66,6 +72,18 @@ test('the command exits non-zero on a raw read and zero on a clean tree', () => 
   const dirty = spawnSync('node', [script, root], { encoding: 'utf8' })
   assert.equal(dirty.status, 1)
   assert.match(dirty.stderr, /apps\/fluux\/src\/components\/Sheet\.tsx:1:/)
+  rmSync(join(root, 'apps/fluux/src/components/Sheet.tsx'))
+  // The shell injects src-tauri/src scripts into the WebView, so they read like any screen; native
+  // publishers and vendored crates never do.
+  mkdirSync(join(root, 'apps/fluux/src-tauri/src'), { recursive: true })
+  mkdirSync(join(root, 'apps/fluux/src-tauri/vendor/wry'), { recursive: true })
+  writeFileSync(join(root, 'apps/fluux/src-tauri/vendor/wry/script.js'), "el.style.top = 'env(safe-area-inset-top)'\n")
+  writeFileSync(join(root, 'apps/fluux/src-tauri/src/Plugin.kt'), 'setProperty("--android-system-bars-inset-top", px)\n')
+  assert.equal(spawnSync('node', [script, root], { encoding: 'utf8' }).status, 0)
+  writeFileSync(join(root, 'apps/fluux/src-tauri/src/communication-init.js'), "el.style.top = 'env(safe-area-inset-top)'\n")
+  const injected = spawnSync('node', [script, root], { encoding: 'utf8' })
+  assert.equal(injected.status, 1)
+  assert.match(injected.stderr, /apps\/fluux\/src-tauri\/src\/communication-init\.js:1:/)
 })
 
 const DEFINITION_PATH = 'apps/fluux/src/index.css'
