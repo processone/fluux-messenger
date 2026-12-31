@@ -295,11 +295,20 @@ export function identities(state: OwnerTrust, cap: number, ownDevice?: number): 
   })
 }
 
+const OWNER_PREFIX = 'device-trust/2/'
+
 /** Serializes list transitions, migrations and decisions for one owner without holding a lock during PEP reads. */
 export class DeviceTrustStore {
   private readonly tails = new Map<string, Promise<unknown>>()
 
   constructor(private readonly storage: PluginStorage) {}
+
+  /** Restore local PEP listeners without loading every contact's keys. */
+  async knownOwners(): Promise<string[]> {
+    const paths = await this.storage.list(OWNER_PREFIX)
+    return paths.map(path => path.slice(OWNER_PREFIX.length))
+      .filter(owner => owner && owner === canonicalOwner(owner))
+  }
 
   async flush(): Promise<void> {
     await Promise.allSettled(this.tails.values())
@@ -315,7 +324,7 @@ export class DeviceTrustStore {
   }
 
   update(owner: string, change: (state: OwnerTrust) => void, persistEmpty = false): Promise<OwnerTrust> {
-    const key = `device-trust/2/${owner}`
+    const key = OWNER_PREFIX + owner
     const run = (this.tails.get(owner) ?? Promise.resolve()).catch(() => undefined).then(async () => {
       const bytes = await this.storage.get(key)
       const state = bytes ? JSON.parse(new TextDecoder().decode(bytes)) as OwnerTrust : await this.migrate(owner)

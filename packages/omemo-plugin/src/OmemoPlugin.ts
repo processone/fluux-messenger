@@ -189,6 +189,9 @@ export class OmemoPlugin implements E2EEPlugin {
     this.trust = new DeviceTrustStore(ctx.storage)
     this.failures = new SessionFailures(ctx.storage, this.now, (err) => ctx.logger.warn('OMEMO: could not record session failures', err))
     this.watch(canonicalOwner(ctx.account.jid))
+    // A removal and return can both arrive before the first conversation
+    // opens. The next IQ then shows only the final, unchanged device list.
+    for (const owner of await this.trust.knownOwners()) this.watch(owner)
   }
 
   async shutdown(): Promise<void> {
@@ -337,7 +340,10 @@ export class OmemoPlugin implements E2EEPlugin {
     if (existing) return existing
     const watch: DeviceWatch = { revision: 0, listRead: 0, interrupted: false, subscriptions: [] }
     watch.subscriptions = VERSIONS.map(version => subscribeDeviceList(this.ctx.xmpp, owner, ids => {
-      if (this.routesPaused || this.watched.get(owner) !== watch) return
+      if (!this.lifecycle || this.watched.get(owner) !== watch) return
+      // On reconnect PEP may resume before outbound routes do. Preserve
+      // omissions locally, leaving reconciliation to the next online read.
+      const paused = this.routesPaused
       // Even matching PEP events and IQ replies can both predate a removal.
       // Invalidate immediately and refresh membership without granting trust.
       if (this.reads.delete(owner)) watch.interrupted = true
@@ -348,7 +354,7 @@ export class OmemoPlugin implements E2EEPlugin {
       // Queue evidence before a second notification or foreground read can
       // supersede this IQ. Never use a notification to add a recipient.
       void this.trust.update(owner, state => recordOmissions(state, version, ids)).then(async () => {
-        if (!current()) return
+        if (paused || !current()) return
         let changed = false
         if (read === watch.listRead) {
           const lists = await this.fetchLists(owner)

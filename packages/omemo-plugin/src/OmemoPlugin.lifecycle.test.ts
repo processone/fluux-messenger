@@ -210,6 +210,41 @@ describe('OMEMO trust lifecycle at the SDK and PEP boundaries', () => {
     expect(recipients(await send(alice, 'Confirmed'))).toEqual([{ jid: bobJid, rid: laptop }])
   })
 
+  it('remembers a withdrawal received before reopening a known contact after restart', async () => {
+    const alice = await ready(aliceJid)
+    const bob = referencePublisher(alice.net)
+    await bob.bundle(laptop)
+    await bob.bundle(phone)
+    await bob.list([laptop, phone])
+    await send(alice, 'Before restart')
+
+    const query = vi.spyOn(alice.ctx.xmpp, 'queryPEP')
+    await alice.restart()
+    expect(query).not.toHaveBeenCalled()
+    await bob.list([laptop])
+    await bob.list([laptop, phone])
+
+    expect(recipients(await send(alice, 'After restart'))).toEqual([{ jid: bobJid, rid: laptop }])
+    for (const node of [NS_DEVICES, NS_LEGACY_DEVICELIST]) {
+      expect(alice.net.subs.get(bobJid + ' ' + node)).toHaveLength(1)
+    }
+  })
+
+  it('records a withdrawal during transport recovery without querying while paused', async () => {
+    const alice = await ready(aliceJid)
+    const bob = referencePublisher(alice.net)
+    await bob.bundle(laptop)
+    await bob.list([laptop])
+    await send(alice, 'Before disconnect')
+    alice.plugin.pauseSignedPreKeyMaintenance()
+    const query = vi.spyOn(alice.ctx.xmpp, 'queryPEP')
+    await bob.list([])
+    await bob.list([laptop])
+    expect(query).not.toHaveBeenCalled()
+    await alice.plugin.resumeSignedPreKeyMaintenance()
+    await expect(send(alice, 'After reconnect')).rejects.toMatchObject({ code: 'omemo-no-trusted-devices' })
+  })
+
   it('requires approval when republication overtakes the withdrawal notification read', async () => {
     const alice = await ready(aliceJid)
     const bob = referencePublisher(alice.net)

@@ -45,7 +45,7 @@ export const changelog: ChangelogEntry[] = [
       type: 'fixed',
       items: [
         'OMEMO warnings now distinguish a new key, a changed identity key, and a removed device that appears again without confirmation.',
-        'In chats and private rooms, Fluux rejects conflicting OMEMO and OMEMO 2 device lists. When Fluux sees a device removed, you must approve its return even if it reappears immediately.',
+        'In chats and private rooms, Fluux rejects conflicting OMEMO and OMEMO 2 device lists. After reconnecting, Fluux tracks removals for known contacts even before you reopen their chats. When Fluux sees a device removed, you must approve its return even if it reappears immediately.',
         'Private rooms automatically recheck OMEMO devices after a temporary interruption. When everyone can receive encrypted messages again, you can send your saved draft.',
         'In chats and private rooms, Fluux detects broken OMEMO and OMEMO 2 sessions and asks before starting a new session with the affected device. Earlier unreadable messages stay unreadable.',
       ],
