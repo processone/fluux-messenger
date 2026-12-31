@@ -1,12 +1,10 @@
 /**
- * Regression intent (FLM-2369 screen-edge owner): on Android and iPhone every screen and overlay
- * stays clear of the system bars on all four edges, read from the four --fluux-edge-* values that
- * apps/fluux/src/index.css defines once. This journey replaces seven one-screen journeys
- * (status bar, overlay, overlay side, navigation side, composer, preview strip, search preview):
- * for each edge it publishes the native inset KeyboardInsetsPlugin.kt would, then checks that
- * dialogs, toasts, menus, viewers, the composer, previews and the bottom navigation stay inside it,
- * and that removing the inset restores their layout. Native delivery of the values needs an Android
- * device or emulator; the iPhone's env() half is covered by e2e/ios-top-edge.ts.
+ * On Android and iPhone every screen and overlay stays clear of the system bars on all four edges,
+ * read from the four --fluux-edge-* values that apps/fluux/src/index.css defines once. For each edge
+ * this publishes the native inset KeyboardInsetsPlugin.kt would and checks that dialogs, toasts,
+ * menus, viewers, the composer, previews and the bottom navigation stay inside it, and that removing
+ * the inset restores their layout. Native delivery of the values needs an Android device or emulator;
+ * the iPhone's env() half is covered by e2e/ios-top-edge.ts.
  *
  * Android 16 emulator sizes: a Pixel 7 in landscape is 915 x 412 CSS px with a 48 px three-button
  * bar on a side; its status bar is 24 CSS px and its gesture handle 24 CSS px.
@@ -512,14 +510,6 @@ test.describe('Android portrait: bottom navigation, composer and previews', () =
       }),
       edges: ['bottom', 'left', 'right'],
     })
-    // Block, Ignore and Accept keep 12 px under the lowest of them, and the bar sits below that gap once.
-    const strip = accept.locator('..')
-    const lowestGap = () => strip.evaluate(element => innerHeight - Math.max(...[...element.children].map(child => child.getBoundingClientRect().bottom)))
-    await publish(page, 'bottom', null)
-    await expect.poll(lowestGap, { message: 'ordinary strip gap' }).toBeCloseTo(12, 0)
-    await publish(page, 'bottom', BAR.bottom)
-    await expect.poll(lowestGap, { message: 'gap above the bar' }).toBeCloseTo(12 + BAR.bottom, 0)
-    await publish(page, 'bottom', null)
   })
 
   for (const view of ['chat', 'room'] as const) {
@@ -559,6 +549,14 @@ test.describe('Android portrait: bottom navigation, composer and previews', () =
       open: async () => ({ targets: { Accept: accept }, close: async () => {} }),
       edges: ['bottom', 'left', 'right'],
     })
+    // Block, Ignore and Accept keep 12 px under the lowest of them, and the bar sits below that gap once.
+    const strip = accept.locator('..')
+    const lowestGap = () => strip.evaluate(element => innerHeight - Math.max(...[...element.children].map(child => child.getBoundingClientRect().bottom)))
+    await publish(page, 'bottom', null)
+    await expect.poll(lowestGap, { message: 'ordinary strip gap' }).toBeCloseTo(12, 0)
+    await publish(page, 'bottom', BAR.bottom)
+    await expect.poll(lowestGap, { message: 'gap above the bar' }).toBeCloseTo(12 + BAR.bottom, 0)
+    await publish(page, 'bottom', null)
 
     await bootDemo(page, '/demo.html?tutorial=false')
     await expectIndexedBody(page, 'transforms')
