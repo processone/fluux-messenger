@@ -64,7 +64,6 @@ describe('floating viewport bounds', () => {
     expect(getFloatingViewport().top).toBe(0)
   })
 
-  // Intent (FLM-2369 review): a layer clamps to the usable rectangle when only a side or bottom bar is present.
   it.each([
     { bar: 'bottom', value: '48px', translate: '0px -16px' },
     { bar: 'left', value: '40px', translate: '40px 0px' },

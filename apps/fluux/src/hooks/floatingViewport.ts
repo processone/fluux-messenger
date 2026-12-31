@@ -13,8 +13,8 @@ let edgeProbe: HTMLElement | null = null
 
 /**
  * The four --fluux-edge-* values resolved to pixels. One fixed probe resolves max(env(), native) for
- * us and stays after the page body, so reads never write to the DOM and the body's own children keep
- * their positions.
+ * us and stays after the page body, so the body's own children keep their positions. Only the first read
+ * installs it, so call this from an effect or an event, never from render.
  */
 function readEdges() {
   if (!edgeProbe?.isConnected) {

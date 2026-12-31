@@ -37,6 +37,7 @@ const MENU_MARGIN = 8
 const EMMA = 'emma@fluux.chat'
 const OLIVIA = 'olivia@fluux.chat'
 const IMAGE = 'wide-1280x400.jpg'
+const LONG_CODE = ['```typescript', ...Array.from({ length: 60 }, (_, index) => `const step${index} = run('step ${index}')`), '```'].join('\n')
 const CODE = [
   '```typescript',
   'async function loadMessages(conversationId: string, pageSize: number) {',
@@ -289,6 +290,20 @@ test.describe('Android landscape: every overlay clears all four bars', () => {
     }
   })
 
+  test('a long centred code block follows a bar that arrives while it is open', async ({ page }) => {
+    await page.setViewportSize({ width: 915, height: 412 })
+    const row = await postMessage(page, 'edges-code-long', EMMA, LONG_CODE)
+    await row.getByTitle('Expand code', { exact: true }).tap()
+    const panel = page.locator('[data-modal="true"]').filter({ has: page.locator('pre') }).locator('.fluux-glass')
+    await expect(panel.locator('pre')).toContainText('step 39')
+    // 90% of the 412 px window, with no bar yet.
+    await expect.poll(async () => (await panel.boundingBox())!.height).toBeCloseTo(412 * 0.9, 0)
+    for (const edge of EDGES) await publish(page, edge, BAR[edge])
+    for (const edge of ['top', 'bottom'] as const) await clears(page, panel, edge, 'long centred panel')
+    await clears(page, panel.getByTitle('Copy code', { exact: true }), 'bottom', 'Copy')
+    await clears(page, panel.locator('button[aria-pressed]'), 'bottom', 'Wrap')
+  })
+
   test('the message touch menu fits between the bars and accepts a reaction', async ({ page }) => {
     await page.setViewportSize({ width: 640, height: 360 })
     const row = await postMessage(page, 'edges-touch-menu', OLIVIA, REVIEW_NOTES)
@@ -497,6 +512,14 @@ test.describe('Android portrait: bottom navigation, composer and previews', () =
       }),
       edges: ['bottom', 'left', 'right'],
     })
+    // Block, Ignore and Accept keep 12 px under the lowest of them, and the bar sits below that gap once.
+    const strip = accept.locator('..')
+    const lowestGap = () => strip.evaluate(element => innerHeight - Math.max(...[...element.children].map(child => child.getBoundingClientRect().bottom)))
+    await publish(page, 'bottom', null)
+    await expect.poll(lowestGap, { message: 'ordinary strip gap' }).toBeCloseTo(12, 0)
+    await publish(page, 'bottom', BAR.bottom)
+    await expect.poll(lowestGap, { message: 'gap above the bar' }).toBeCloseTo(12 + BAR.bottom, 0)
+    await publish(page, 'bottom', null)
   })
 
   for (const view of ['chat', 'room'] as const) {

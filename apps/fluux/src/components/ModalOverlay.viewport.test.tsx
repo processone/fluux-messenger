@@ -113,8 +113,7 @@ it.each([
   expect(panel.style.maxHeight).toBe(keyboard ? `${height - 32}px` : scale > 1 ? '' : '100%')
 })
 
-// Intent (FLM-2369 review): the shared cap keeps a dialog's own relative limit, such as the Update
-// dialog's calc(100% - 2rem) gap, instead of replacing it with the bare padded height.
+// jsdom serializes the stored min() without its calc(), so the relative part is matched loosely.
 it('keeps a relative caller limit beside the padded-height cap', () => {
   setViewport(390, 844)
   const { container } = render(<ModalOverlay onClose={() => {}} panelProps={{ style: { maxHeight: 'calc(100% - 2rem)' } }}><p>notes</p></ModalOverlay>)

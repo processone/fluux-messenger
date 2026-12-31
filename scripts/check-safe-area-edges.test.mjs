@@ -7,7 +7,6 @@ import test from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { findRawInsetReads } from './check-safe-area-edges.mjs'
 
-// Intent: a screen or overlay may only read the four --fluux-edge-* values (FLM-2369, screen-edge owner).
 const definition = `/* edge-definition:start */
 :root {
   --fluux-edge-bottom: max(env(safe-area-inset-bottom, 0px), var(--android-navigation-inset-bottom, 0px));

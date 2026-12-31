@@ -36,6 +36,9 @@ export function useModalViewport(rootRef: RefObject<HTMLDivElement | null>, pane
       const computedLimit = getComputedStyle(panel).maxHeight
       const callerLimit = parseFloat(computedLimit)
       if (viewport.height >= window.innerHeight - 1 && !isAndroidKeyboardOpen()) {
+        // The centred code viewer's own cap reads the bars live in CSS; a snapshot here would go
+        // stale when a bar arrives without a resize.
+        if (panel.classList.contains('expanded-code-panel')) return
         // The wrapper's padding (index.css) holds the system bars off the panel; 100% is that padded
         // height, so it follows the bars without a measurement. The caller's own limit stays beside
         // it as a CSS length, so a relative one such as calc(100% - 2rem) is not lost.

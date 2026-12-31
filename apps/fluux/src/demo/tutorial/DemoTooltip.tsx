@@ -7,7 +7,7 @@ import React, { useEffect, useState, useRef, useCallback } from 'react'
 import { createPortal } from 'react-dom'
 import { useTranslation } from 'react-i18next'
 import type { TutorialStep } from './types'
-import { getFloatingViewport } from '@/hooks/floatingViewport'
+import { getFloatingViewport, type FloatingViewport } from '@/hooks/floatingViewport'
 
 interface DemoTooltipProps {
   step: TutorialStep
@@ -22,6 +22,8 @@ const BUBBLE_PADDING_Y = 12
 export function DemoTooltip({ step, onSkip, onComplete }: DemoTooltipProps) {
   const { t } = useTranslation('tutorial')
   const [position, setPosition] = useState<{ top: number; left: number } | null>(null)
+  // Measured with the position, never in render: the first measurement installs the edge probe.
+  const [bounds, setBounds] = useState<FloatingViewport | null>(null)
   const [arrowStyle, setArrowStyle] = useState<React.CSSProperties>({})
   const [visible, setVisible] = useState(false)
   const [completed, setCompleted] = useState(false)
@@ -93,6 +95,7 @@ export function DemoTooltip({ step, onSkip, onComplete }: DemoTooltipProps) {
     top = Math.max((viewport.top ?? 0) + 12, Math.min(top, vh - tooltipRect.height - 12))
 
     setPosition({ top, left })
+    setBounds(viewport)
     setArrowStyle(arrowCss)
   }, [step.targetSelector, step.position])
 
@@ -172,7 +175,6 @@ export function DemoTooltip({ step, onSkip, onComplete }: DemoTooltipProps) {
     }
   }, [step, onComplete, onSkip])
 
-  const viewport = getFloatingViewport()
   const tooltipContent = (
     <div
       ref={tooltipRef}
@@ -220,10 +222,10 @@ export function DemoTooltip({ step, onSkip, onComplete }: DemoTooltipProps) {
             scroll: a scrolling bubble or frame would clip them. */}
         <div
           style={{
-            maxHeight: viewport.top
-              ? Math.max(0, viewport.height - viewport.top - 2 * TOOLTIP_MARGIN - 2 * BUBBLE_PADDING_Y)
+            maxHeight: bounds?.top
+              ? Math.max(0, bounds.height - bounds.top - 2 * TOOLTIP_MARGIN - 2 * BUBBLE_PADDING_Y)
               : undefined,
-            overflowY: viewport.top ? 'auto' : undefined,
+            overflowY: bounds?.top ? 'auto' : undefined,
           }}
         >
           <p style={{ margin: 0 }}>
