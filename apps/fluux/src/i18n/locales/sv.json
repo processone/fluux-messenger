@@ -260,6 +260,9 @@
                 "untrusted": "Inte betrodd"
             },
             "notUsedReason": {
+                "new-key": "Ny enhetsnyckel",
+                "changed-key": "Enhetens identitetsnyckel har ändrats",
+                "returning-device": "En borttagen enhet finns i listan igen. Det är inte bekräftat att den är tillbaka",
                 "awaiting-decision": "väntar på ditt beslut",
                 "distrusted": "du litar inte på den",
                 "no-key": "kontakten publicerar den inte längre",

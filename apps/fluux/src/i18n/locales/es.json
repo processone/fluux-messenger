@@ -262,6 +262,9 @@
                 "untrusted": "Sin confianza"
             },
             "notUsedReason": {
+                "new-key": "Nueva clave de dispositivo",
+                "changed-key": "La clave de identidad del dispositivo ha cambiado",
+                "returning-device": "Un dispositivo eliminado vuelve a aparecer. Su regreso no se ha confirmado",
                 "awaiting-decision": "esperando tu decisión",
                 "distrusted": "no confías en ella",
                 "no-key": "el contacto ya no la publica",

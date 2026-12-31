@@ -260,6 +260,9 @@
                 "untrusted": "Nepatikimas"
             },
             "notUsedReason": {
+                "new-key": "Naujas įrenginio raktas",
+                "changed-key": "Pasikeitė įrenginio tapatybės raktas",
+                "returning-device": "Pašalintas įrenginys vėl rodomas sąraše. Jo grįžimas nepatvirtintas",
                 "awaiting-decision": "laukiama jūsų sprendimo",
                 "distrusted": "jūs juo nepasitikite",
                 "no-key": "adresatas jo nebeskelbia",

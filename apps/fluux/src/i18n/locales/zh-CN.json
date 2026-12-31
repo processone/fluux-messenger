@@ -260,6 +260,9 @@
                 "untrusted": "不信任"
             },
             "notUsedReason": {
+                "new-key": "新设备密钥",
+                "changed-key": "设备的身份密钥已更改",
+                "returning-device": "已移除的设备再次出现在列表中，尚未确认其回归",
                 "awaiting-decision": "等待你的决定",
                 "distrusted": "你不信任它",
                 "no-key": "联系人不再发布它",

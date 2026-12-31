@@ -199,7 +199,11 @@ export function RoomOmemoControl({ account, room, policy, connected, revision, o
               {t('settings.encryption.omemoDevices.deviceId', { id: d.deviceId })} · {t('contacts.encryption.receivesNoMessages')} · {t('contacts.encryption.keyTrust.untrusted')}
             </p>)}
             {issues.filter(i => i.jid === jid).map(i => <p key={i.code + i.deviceId} className="text-xs">
-              {i.deviceId && t('settings.encryption.omemoDevices.deviceId', { id: i.deviceId })} {t(issueLabels[i.code])}
+              {i.deviceId && t('settings.encryption.omemoDevices.deviceId', { id: i.deviceId })} {
+                i.code === 'trust-required' && i.decisionReason
+                  ? t(`contacts.encryption.notUsedReason.${i.decisionReason}`)
+                  : t(issueLabels[i.code])
+              }
             </p>)}
           </li>)}
         </ul>

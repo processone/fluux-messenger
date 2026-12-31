@@ -262,6 +262,9 @@
                 "untrusted": "Ni zaupanja vreden"
             },
             "notUsedReason": {
+                "new-key": "Nov ključ naprave",
+                "changed-key": "Identitetni ključ naprave se je spremenil",
+                "returning-device": "Odstranjena naprava je znova na seznamu. Njena vrnitev ni potrjena",
                 "awaiting-decision": "čaka na vašo odločitev",
                 "distrusted": "ne zaupate mu",
                 "no-key": "stik ga ne objavlja več",

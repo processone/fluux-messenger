@@ -202,6 +202,12 @@ export function applyDeviceList(state: OwnerTrust, ids: number[], now: number, c
   for (const device of undecided.slice(0, Math.max(0, undecided.length - 5))) device.compacted = true
 }
 
+/** Explain a hold from device history, independently of the contact's verification status. */
+export function decisionReason(device: Device): NonNullable<PeerIdentity['decisionReason']> {
+  if (device.pendingReturn) return 'returning-device'
+  return device.previousFingerprints?.length ? 'changed-key' : 'new-key'
+}
+
 function identityId(id: number, device: Device): string {
   // Old numeric handles stay bound to the first key, even if an open dialog outlives a rotation.
   return device.fingerprint === device.firstFingerprint ? String(id) : `${id}:${device.fingerprint}`
@@ -241,6 +247,7 @@ export function identities(state: OwnerTrust, cap: number, ownDevice?: number): 
       ...(record ? { decisionSource: record.by } : {}),
       usedForEncryption: !notUsedReason,
       ...(notUsedReason ? { notUsedReason } : {}),
+      ...(notUsedReason === 'awaiting-decision' && { decisionReason: decisionReason(d) }),
       allowedDecisions: fp ? [
         ...(notUsedReason === 'protocol-downgrade' ? ['accept-downgrade' as const] : []),
         ...(['verified', 'tofu', 'untrusted'] as const).filter((v) => v !== trust),

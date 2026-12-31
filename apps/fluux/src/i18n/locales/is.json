@@ -260,6 +260,9 @@
                 "untrusted": "Ekki treyst"
             },
             "notUsedReason": {
+                "new-key": "Nýr tækislykill",
+                "changed-key": "Auðkennislykill tækisins hefur breyst",
+                "returning-device": "Fjarlægt tæki er aftur á listanum. Endurkoma þess er óstaðfest",
                 "awaiting-decision": "bíður ákvörðunar þinnar",
                 "distrusted": "þú treystir honum ekki",
                 "no-key": "tengiliðurinn birtir hann ekki lengur",

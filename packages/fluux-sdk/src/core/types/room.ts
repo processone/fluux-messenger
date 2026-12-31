@@ -5,6 +5,7 @@
  * @module Types/Room
  */
 
+import type { IdentityDecisionReason } from './identity'
 import type { PresenceShow } from './roster'
 import type { MentionReference } from './chat'
 import type { BaseMessage } from './message-base'
@@ -463,6 +464,8 @@ export interface OmemoRoomDevice {
 }
 
 export interface OmemoRoomDeviceIssue {
+  /** The same explanation as in the contact's device list for trust-required issues. */
+  readonly decisionReason?: IdentityDecisionReason
   readonly jid: string
   readonly deviceId?: number
   readonly code: 'list-unavailable' | 'no-devices' | 'all-refused' | 'trust-required'

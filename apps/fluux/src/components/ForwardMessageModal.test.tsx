@@ -251,7 +251,7 @@ describe('ForwardMessageModal', () => {
       const onClose = vi.fn()
       render(<ForwardMessageModal source={direct} onClose={onClose} />)
       pickAndSend('em')
-      await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('chat.encryption.heldKeys.all'))
+      await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('contacts.encryption.needsDecisionDescription'))
       expect(fixture.forward).toHaveBeenCalledOnce()
       fireEvent.click(screen.getByRole('button', { name: 'chat.encryption.heldKeys.review' }))
       expect(useContactSecurityRequestStore.getState().jid).toBe('emma@fluux.chat')

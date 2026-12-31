@@ -1238,7 +1238,7 @@ describe('ChatView', () => {
     // FLM-311: keys that wait for the trust data of an earlier version are
     // refused with their own reason, not as a changed key.
     it.each([
-      ['every key waits for a decision', { kind: 'unsupported', needsDecision: true } as const, 'chat.encryption.sendBlockedKeyChanged'],
+      ['every key waits for a decision', { kind: 'unsupported', needsDecision: true } as const, 'contacts.encryption.needsDecisionDescription'],
       [
         'every key waits for the trust data of an earlier version',
         { kind: 'unsupported', needsDecision: true, waiting: 1, pending: 1 } as const,
@@ -1296,6 +1296,37 @@ describe('ChatView', () => {
       ] }] }
       render(<ChatView onShowProfile={vi.fn()} />)
       expect(screen.getByRole('alert')).toHaveTextContent('chat.encryption.heldKeys.downgraded')
+    })
+
+    it('shows the reason for the blocked method even when no key can receive messages', () => {
+      const held = { id: '2', fingerprint: 'FP', trust: 'unknown' as const, usedForEncryption: false,
+        notUsedReason: 'awaiting-decision' as const, allowedDecisions: [] }
+      mockEncryptionState = {
+        kind: 'unsupported', protocolId: 'omemo:2', needsDecision: true, waiting: 1,
+        groups: [
+          { protocolId: 'other', displayName: 'Other', inUse: false, identities: [{ ...held, decisionReason: 'new-key' }] },
+          { protocolId: 'omemo:2', displayName: 'OMEMO', inUse: false, identities: [{ ...held, decisionReason: 'returning-device' }] },
+        ],
+      }
+      render(<ChatView onShowProfile={vi.fn()} />)
+      const notice = screen.getByRole('alert')
+      expect(notice).toHaveTextContent('contacts.encryption.notUsedReason.returning-device')
+      expect(notice).toHaveTextContent('contacts.encryption.needsDecisionDescription')
+      expect(notice).not.toHaveTextContent('notUsedReason.new-key')
+    })
+
+    it.each(['returning-device', 'changed-key', 'new-key'] as const)('explains %s without assuming prior verification', decisionReason => {
+      mockEncryptionState = {
+        kind: 'encrypted', protocolId: 'omemo:2', displayName: 'OMEMO', trust: 'tofu', waiting: 1,
+        groups: [{ protocolId: 'omemo:2', displayName: 'OMEMO', inUse: true, identities: [
+          { id: '2', fingerprint: 'FP', trust: 'unknown', usedForEncryption: false,
+            notUsedReason: 'awaiting-decision', decisionReason, allowedDecisions: ['verified'] },
+        ] }],
+      }
+      render(<ChatView onShowProfile={vi.fn()} />)
+      const notice = screen.getByRole('alert')
+      expect(notice).toHaveTextContent(`contacts.encryption.notUsedReason.${decisionReason}`)
+      expect(notice).not.toHaveTextContent('heldKeys.partial')
     })
 
     it('explains a verified contact\'s new key and opens their Security details to review it', () => {

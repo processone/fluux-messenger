@@ -260,6 +260,9 @@
                 "untrusted": "Niet vertrouwd"
             },
             "notUsedReason": {
+                "new-key": "Nieuwe apparaatsleutel",
+                "changed-key": "De identiteitssleutel van het apparaat is gewijzigd",
+                "returning-device": "Een verwijderd apparaat staat weer in de lijst. De terugkeer is niet bevestigd",
                 "awaiting-decision": "wacht op uw beslissing",
                 "distrusted": "u vertrouwt hem niet",
                 "no-key": "het contact publiceert hem niet meer",

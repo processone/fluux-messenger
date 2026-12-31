@@ -78,6 +78,7 @@ export type ConversationEncryptionState =
   | { kind: 'blocked'; pinnedFingerprint: string; advertisedFingerprint: string }
   | {
       kind: 'unsupported'
+      protocolId?: string
       groups?: PeerIdentityGroup[]
       needsDecision?: true
       waiting?: number
@@ -144,6 +145,7 @@ async function resolveState(manager: E2EEManager, peer: string, retry: () => voi
       return {
         kind: 'unsupported',
         needsDecision: true,
+        protocolId: security.protocolId,
         groups,
         ...(security.waiting > 0 ? { waiting: security.waiting } : {}),
         ...(security.pending > 0 ? { pending: security.pending } : {}),

@@ -262,6 +262,9 @@
                 "untrusted": "Nedůvěryhodný"
             },
             "notUsedReason": {
+                "new-key": "Nový klíč zařízení",
+                "changed-key": "Klíč identity zařízení se změnil",
+                "returning-device": "Odebrané zařízení je znovu na seznamu. Návrat nebyl potvrzen",
                 "awaiting-decision": "čeká na vaše rozhodnutí",
                 "distrusted": "nedůvěřujete mu",
                 "no-key": "kontakt jej už nezveřejňuje",

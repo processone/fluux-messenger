@@ -260,6 +260,9 @@
                 "untrusted": "Ikke klarert"
             },
             "notUsedReason": {
+                "new-key": "Ny enhetsnøkkel",
+                "changed-key": "Identitetsnøkkelen til enheten er endret",
+                "returning-device": "En fjernet enhet er på listen igjen. Det er ikke bekreftet at den er tilbake",
                 "awaiting-decision": "venter på avgjørelsen din",
                 "distrusted": "du stoler ikke på den",
                 "no-key": "kontakten publiserer den ikke lenger",

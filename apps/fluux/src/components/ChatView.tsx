@@ -1114,7 +1114,7 @@ export const MessageInput = memo(function MessageInput({
         'list-unavailable': unavailable.description ?? unavailable.title,
         'distrusted': 'chat.encryption.sendBlockedKeysDistrusted',
         'trust-pending': 'chat.encryption.sendBlockedTrustPending',
-        'awaiting-decision': 'chat.encryption.sendBlockedKeyChanged',
+        'awaiting-decision': 'contacts.encryption.needsDecisionDescription',
       }[sendBlock]
       useToastStore.getState().addToast('error', encryptionSendErrorMessage(toast, t(toast)))
       return false

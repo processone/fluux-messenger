@@ -263,6 +263,9 @@
                 "untrusted": "غير موثوق"
             },
             "notUsedReason": {
+                "new-key": "مفتاح جهاز جديد",
+                "changed-key": "تغيّر مفتاح هوية الجهاز",
+                "returning-device": "ظهر جهاز محذوف مجددًا ولم تتأكد عودته بعد",
                 "awaiting-decision": "في انتظار قرارك",
                 "distrusted": "أنت لا تثق به",
                 "no-key": "لم يعد جهة الاتصال تنشره",

@@ -260,6 +260,9 @@
                 "untrusted": "Ikke betroet"
             },
             "notUsedReason": {
+                "new-key": "Ny enhedsnøgle",
+                "changed-key": "Enhedens identitetsnøgle er ændret",
+                "returning-device": "En fjernet enhed er på listen igen. Dens tilbagevenden er ikke bekræftet",
                 "awaiting-decision": "venter på din beslutning",
                 "distrusted": "du stoler ikke på den",
                 "no-key": "kontakten udgiver den ikke længere",

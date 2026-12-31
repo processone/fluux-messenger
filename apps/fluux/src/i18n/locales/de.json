@@ -263,6 +263,9 @@
                 "untrusted": "Nicht vertraut"
             },
             "notUsedReason": {
+                "new-key": "Neuer Geräteschlüssel",
+                "changed-key": "Der Identitätsschlüssel des Geräts hat sich geändert",
+                "returning-device": "Ein entferntes Gerät ist wieder aufgelistet. Seine Rückkehr ist nicht bestätigt",
                 "awaiting-decision": "wartet auf Ihre Entscheidung",
                 "distrusted": "Sie vertrauen ihm nicht",
                 "no-key": "der Kontakt veröffentlicht ihn nicht mehr",

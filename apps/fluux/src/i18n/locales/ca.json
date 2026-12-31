@@ -262,6 +262,9 @@
                 "untrusted": "No és de confiança"
             },
             "notUsedReason": {
+                "new-key": "Clau nova de dispositiu",
+                "changed-key": "Ha canviat la clau d’identitat del dispositiu",
+                "returning-device": "Un dispositiu eliminat torna a aparèixer. El retorn no s’ha confirmat",
                 "awaiting-decision": "esperant la vostra decisió",
                 "distrusted": "no hi confieu",
                 "no-key": "el contacte ja no el publica",

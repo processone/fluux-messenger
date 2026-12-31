@@ -262,6 +262,9 @@
                 "untrusted": "Ei usaldata"
             },
             "notUsedReason": {
+                "new-key": "Uus seadme võti",
+                "changed-key": "Seadme identiteedivõti on muutunud",
+                "returning-device": "Eemaldatud seade on taas loendis. Selle naasmine pole kinnitatud",
                 "awaiting-decision": "ootab teie otsust",
                 "distrusted": "te ei usalda seda",
                 "no-key": "kontakt ei avalda seda enam",
