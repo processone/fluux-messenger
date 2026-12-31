@@ -44,7 +44,7 @@ export function ownerCoverage(jid: string, state: OwnerTrust, ownDevice: number 
     if (device.legacyRefusal || decision === 'untrusted') {
       result.excluded.push({ jid, deviceId })
     } else if (decision === 'held' || device.holdFirstKey || device.pendingReturn) {
-      result.issues.push({ jid, deviceId, code: 'trust-required', decisionReason: decisionReason(device) })
+      result.issues.push({ jid, deviceId, code: 'trust-required', decisionReason: decisionReason(device, decision === 'held') })
     } else if (isHeldByDowngrade(state, deviceId)) {
       result.issues.push({ jid, deviceId, code: 'downgrade' })
     } else if (protocol && !state.lists?.[protocol]?.includes(deviceId)) {

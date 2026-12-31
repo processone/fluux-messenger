@@ -21,7 +21,7 @@ interface Device {
   inactiveOrder?: number
   compacted?: true
   needsBundle?: true
-  /** An IQ alone cannot establish that a withdrawn device was republished. */
+  /** Only an explicit trust decision can authorize a returning device. */
   pendingReturn?: true
   holdFirstKey?: true
   legacyRefusal?: true
@@ -203,7 +203,8 @@ export function applyDeviceList(state: OwnerTrust, ids: number[], now: number, c
 }
 
 /** Explain a hold from device history, independently of the contact's verification status. */
-export function decisionReason(device: Device): NonNullable<PeerIdentity['decisionReason']> {
+export function decisionReason(device: Device, held: boolean): NonNullable<PeerIdentity['decisionReason']> {
+  if (held && device.previousFingerprints?.length) return 'changed-key'
   if (device.pendingReturn) return 'returning-device'
   return device.previousFingerprints?.length ? 'changed-key' : 'new-key'
 }
@@ -247,7 +248,7 @@ export function identities(state: OwnerTrust, cap: number, ownDevice?: number): 
       ...(record ? { decisionSource: record.by } : {}),
       usedForEncryption: !notUsedReason,
       ...(notUsedReason ? { notUsedReason } : {}),
-      ...(notUsedReason === 'awaiting-decision' && { decisionReason: decisionReason(d) }),
+      ...(notUsedReason === 'awaiting-decision' && { decisionReason: decisionReason(d, record?.decision === 'held') }),
       allowedDecisions: fp ? [
         ...(notUsedReason === 'protocol-downgrade' ? ['accept-downgrade' as const] : []),
         ...(['verified', 'tofu', 'untrusted'] as const).filter((v) => v !== trust),
