@@ -1705,6 +1705,20 @@ describe('MessageComposer', () => {
       expect(container.querySelector('[data-encryption-lock]')).toBeNull()
     })
 
+    it('keeps an unavailable key list visible where the composer stands alone', () => {
+      const { container } = render(<MessageComposer {...base} encryptionState={{ kind: 'listUnavailable', reason: 'registration' }} />)
+      expect(container.querySelector('[role="status"][aria-label]')).toBeInTheDocument()
+    })
+
+    // The chat header shows the same status; a second copy would be seen and announced twice.
+    it.each([
+      { kind: 'checking' },
+      { kind: 'listUnavailable', reason: 'registration' },
+    ] as const)('leaves the $kind status to the chat header', encryptionState => {
+      const { container } = render(<MessageComposer {...base} encryptionState={encryptionState} encryptionStatusInHeader />)
+      expect(container.querySelector('[role="status"]')).toBeNull()
+    })
+
     it('shows no lock when not encrypted', () => {
       const { container } = render(<MessageComposer {...base} encryptionState={{ kind: 'disabled' }} />)
       expect(container.querySelector('[data-encryption-lock]')).toBeNull()

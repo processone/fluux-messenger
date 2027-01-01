@@ -243,6 +243,11 @@ interface MessageComposerProps {
   /** Encryption state for the current conversation (badge on send button) */
   encryptionState?: ConversationEncryptionState
   /**
+   * The conversation header already shows the checking and unavailable states, so the
+   * composer leaves them out and the status is seen and announced once.
+   */
+  encryptionStatusInHeader?: boolean
+  /**
    * Small badge overlaid on the Send button (bottom-end corner), mirroring the
    * encryption padlock. Used to signal a non-default send mode — e.g. a whisper
    * (private message). Hidden when an encryption badge is shown (encryption wins).
@@ -305,6 +310,7 @@ export function MessageComposer({
   sendDisabled: sendGated = false,
   onEditLastMessage,
   encryptionState,
+  encryptionStatusInHeader,
   sendBadge,
   onEncryptionClick,
   resolveInput,
@@ -1373,12 +1379,12 @@ export function MessageComposer({
           )}
         </div>
 
-        {enc?.kind === 'checking' && (
+        {enc?.kind === 'checking' && !encryptionStatusInHeader && (
           <span role="status" aria-label={t('chat.encryption.checking')} className="p-1.5 [grid-area:lock] composer-drawer-item">
             <Loader2 className="size-4 animate-spin text-fluux-muted" />
           </span>
         )}
-        {enc?.kind === 'listUnavailable' && (
+        {enc?.kind === 'listUnavailable' && !encryptionStatusInHeader && (
           <span role="status" aria-label={t(encryptionUnavailableCopy(enc.reason).title)} className="p-1.5 [grid-area:lock] composer-drawer-item">
             <ShieldAlert className="size-4 text-fluux-yellow" />
           </span>

@@ -1225,6 +1225,7 @@ export const MessageInput = memo(function MessageInput({
         hasExternalOverlay={helpOpen}
         onEditLastMessage={onEditLastMessage}
         encryptionState={encryptionState}
+        encryptionStatusInHeader
         onEncryptionClick={onEncryptionClick}
       />
       {omemoPlaintext.dialog}

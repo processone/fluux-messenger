@@ -448,7 +448,8 @@ const { MockMessageComposer, mockComposerCallbacks } = vi.hoisted(() => {
   return {
     mockComposerCallbacks,
     MockMessageComposer: function MockMessageComposer(
-      { placeholder, onSend, editingMessage, pendingAttachment, onRemovePendingAttachment, onEncryptionClick, onComposingChange, onCancelEdit, replyingTo, replyQuoteHidden }: {
+      { placeholder, onSend, editingMessage, pendingAttachment, onRemovePendingAttachment, onEncryptionClick, onComposingChange, onCancelEdit, replyingTo, replyQuoteHidden, encryptionStatusInHeader }: {
+        encryptionStatusInHeader?: boolean
         onCancelEdit?: () => void
         replyingTo?: { body: string } | null
         replyQuoteHidden?: boolean
@@ -461,7 +462,7 @@ const { MockMessageComposer, mockComposerCallbacks } = vi.hoisted(() => {
         onRemovePendingAttachment?: () => void
       },
     ) {
-      mockComposerCallbacks({ onEncryptionClick, onComposingChange, onCancelEdit, replyingTo })
+      mockComposerCallbacks({ onEncryptionClick, onComposingChange, onCancelEdit, replyingTo, encryptionStatusInHeader })
       return React.createElement('div', { 'data-testid': 'message-composer', 'data-edit-id': editingMessage?.id, 'data-edit-row-id': editingMessage?.rowId },
         replyQuoteHidden && React.createElement('span', null, 'chat.replyQuoteHiddenEncrypted'),
         pendingAttachment && React.createElement('div', { 'data-testid': 'pending-attachment' },
@@ -525,6 +526,15 @@ describe('ChatView', () => {
     // Reset mock functions
     vi.clearAllMocks()
     mockUploadFile.mockReset()
+  })
+
+  // The header shows the checking status of a direct chat; the composer must not show it a second time.
+  it('shows the encryption check once, in the header', () => {
+    mockActiveConversation = { id: 'alice@example.com', name: 'Alice', type: 'chat', unreadCount: 0 }
+    mockEncryptionState = { kind: 'checking' }
+    render(<ChatView />)
+    expect(screen.getAllByRole('status', { name: 'chat.encryption.checking' })).toHaveLength(1)
+    expect(mockComposerCallbacks.mock.calls.at(-1)![0].encryptionStatusInHeader).toBe(true)
   })
 
   // Source: the callback-stabilization audit. This owns callback identities and
