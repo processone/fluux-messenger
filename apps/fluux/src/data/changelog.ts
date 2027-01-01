@@ -27,7 +27,6 @@ export const changelog: ChangelogEntry[] = [
       type: 'fixed',
       items: [
         'In Admin, the Add User focus outline now surrounds both the name you type and the server domain beside it.',
-        'On Android and iPhone, dialogs, toasts, menus and the image viewer now stay clear of the status bar, the navigation bar and the camera cutout, and a tall dialog shrinks to fit between the bars.',
         'When saved messages are full, a new save now waits for a pending removal to finish before deciding whether there is room.',
         'On Android, holding a message opens only the touch action menu; a second, smaller menu no longer appears behind it. Right-clicking with a mouse still opens the message menu.',
         'After a restart or a brief connection loss, Fluux can fill several gaps in a chat even when newer encrypted messages are already saved and waiting to be decrypted.',
@@ -73,6 +72,7 @@ export const changelog: ChangelogEntry[] = [
       type: 'fixed',
       items: [
         'With reduced motion turned on, menus now open in place instead of flashing for a moment where they last opened, or in a corner of the window the first time.',
+        'On Android and iPhone, dialogs, toasts, menus and the image viewer now stay clear of the status bar, the navigation bar and the camera cutout, and a tall dialog shrinks to fit between the bars.',
         'On iPhone, you can keep typing in Search after returning from the Home Screen, without tapping the search field again.',
         'Search now leaves out messages and mentions from people you ignore in a room, and replies quoting them, in results and previews. This also covers previously indexed replies when Fluux can identify the quoted message from local history. Older messages and reactions that carry only a nickname stay visible unless you ignored that person in a room that knows people only by nickname.',
         'On Android, if the first message from a contact was saved before Android stopped Fluux, the chat appears in Messages the next time you open the app. You do not need to tap the notification.',
