@@ -1867,6 +1867,8 @@ describe('Chat E2EE wiring', () => {
         captureStanza: (el) => captured.push(el),
         rooms: ['room@conf.example.com'],
       })
+      // A room correction needs an original known to be plaintext; this one is found in the cache.
+      Object.assign(roomBuilt.deps.stores!.room, { getMessageByReference: async () => ({ id: 'orig-id', body: 'fixd text' }) })
       await new Chat(roomBuilt.deps, new MAM(roomBuilt.deps)).sendCorrection('room@conf.example.com', 'orig-id', 'fixed text')
 
       expect(captured).toHaveLength(1)

@@ -10,7 +10,7 @@ import { useRoomStore } from '../react/storeHooks'
 import { useXMPPContext } from '../provider'
 import { logWarn } from '../core/logger'
 import { connectionStore } from '../stores/connectionStore'
-import type { Room, RoomMessage, ChatStateNotification, FileAttachment, HistoryQueryState, RoomFeatures, SendMessageOptions, ReplyTarget, QuotedMessage } from '../core/types'
+import type { Room, RoomMessage, ChatMessageTarget, ChatStateNotification, FileAttachment, HistoryQueryState, RoomFeatures, SendMessageOptions, ReplyTarget, QuotedMessage } from '../core/types'
 import { createFetchOlderHistory, createContinueCatchUp, pickOldestArchiveId } from './shared'
 import { getGapList } from '../stores/shared/mamGap'
 import { usePolls } from './usePolls'
@@ -276,8 +276,8 @@ export function useRoomActive() {
   )
 
   const sendCorrection = useCallback(
-    async (roomJid: string, messageId: string, newBody: string, attachment?: FileAttachment) => {
-      await client.messages.sendCorrection(roomJid, messageId, newBody, attachment)
+    async (roomJid: string, target: ChatMessageTarget, newBody: string, attachment?: FileAttachment) => {
+      await client.messages.sendCorrection(roomJid, target, newBody, attachment)
     },
     [client]
   )

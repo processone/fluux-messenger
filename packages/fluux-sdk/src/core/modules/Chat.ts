@@ -1135,12 +1135,17 @@ export class Chat extends BaseModule {
     return { kind: 'muc' as const, room: getBareJid(to), participants: [] }
   }
 
-  /** Reads a room row that left the resident window; our own sender ids are qualified by our current nickname. */
-  private async roomRowHoldsEncrypted(to: string, reference: string): Promise<boolean> {
+  /**
+   * Whether a room row that left the resident window cannot be shown to be plaintext. A row that
+   * is not found may have been encrypted, so it counts as such. Our own sender ids carry the
+   * nickname the row was sent under: the selected row's when the caller has it, else the current one.
+   */
+  private async roomRowNotKnownPlaintext(to: string, reference: string, selected?: Partial<RoomMessage>): Promise<boolean> {
     const room = getBareJid(to)
     const nickname = this.deps.stores?.room.getRoom(room)?.nickname
-    const row = await this.deps.stores?.room.getMessageByReference?.(room, reference, [], nickname ? `${room}/${nickname}` : '')
-    return !!row && (isEncryptedSource(row) || !!row.forwarded?.fromEncrypted)
+    const from = selected?.from ?? (nickname ? `${room}/${nickname}` : '')
+    const row = await this.deps.stores?.room.getMessageByReference?.(room, reference, [], from)
+    return !row || isEncryptedSource(row) || !!row.forwarded?.fromEncrypted
   }
 
   private isOmemoRoom(to: string): boolean {
@@ -2069,9 +2074,11 @@ export class Chat extends BaseModule {
     // was opened on; read the encryption requirement from it when the store has no row.
     const editedRow = original ?? (type === 'chat' && typeof target !== 'string'
       ? target as Partial<Pick<Message, 'forwarded' | 'securityContext' | 'encryptedPayload' | 'unsupportedEncryption' | 'body' | 'references'>> : undefined)
+    // A room edit may carry the row it was opened on, which stays the reference when it left the resident window.
+    const selectedRoomRow = type === 'groupchat' && typeof target !== 'string' ? target as Partial<RoomMessage> : undefined
     const referenceId = isWhisper
       ? whisper.referenceId
-      : senderReference({ originId: original?.originId, id: originalMessageId })
+      : senderReference({ originId: original?.originId ?? selectedRoomRow?.originId, id: originalMessageId })
 
     // Build the body text, preserving user text when there's an attachment
     let bodyText = newBody
@@ -2176,8 +2183,9 @@ export class Chat extends BaseModule {
     const editsEncrypted = type === 'chat'
       ? !!editedRow && holdsEncrypted(editedRow) || !correctionSecurityContext && typeof target === 'string' &&
         !!await this.deps.stores?.chat.resolveReactionTarget?.(recipient, target, row => row.isOutgoing && holdsEncrypted(row))
-      // A room correction always goes out in cleartext, even after the room's protection is off.
-      : !!original && holdsEncrypted(original) || !original && await this.roomRowHoldsEncrypted(to, originalMessageId)
+      // A room correction always goes out in cleartext, even after the room's protection is off, so
+      // it needs an original known to be plaintext.
+      : original ? holdsEncrypted(original) : await this.roomRowNotKnownPlaintext(to, originalMessageId, selectedRoomRow)
     if ((attachment?.encryption || editsEncrypted) && !correctionSecurityContext) {
       throw new E2EEEncryptionRequiredError(type === 'groupchat' ? this.roomTarget(to) : { kind: 'direct', peer: recipient })
     }

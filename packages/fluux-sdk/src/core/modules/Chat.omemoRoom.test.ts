@@ -170,6 +170,31 @@ describe('room corrections', () => {
     expect(wire).toHaveLength(0)
   })
 
+  // Review finding: a row that cannot be found may have been encrypted.
+  it('refuses to correct a row that cannot be found', async () => {
+    const { chat, wire, state, stores } = setup()
+    state.pinned = false
+    Object.assign(stores.room, { getMessageByReference: vi.fn(async () => null) })
+    await expect(chat.sendCorrection(room, 'sent-1', 'edited text')).rejects.toMatchObject({ name: 'E2EEEncryptionRequiredError' })
+    expect(wire).toHaveLength(0)
+  })
+
+  // Review finding: a row sent under an earlier nickname is found with the selected row's sender.
+  it('corrects a selected cleartext row that left the resident window under its own sender', async () => {
+    const { chat, wire, state, stores } = setup()
+    state.pinned = false
+    const { securityContext: _, ...plainRow } = encryptedRow
+    const selected: RoomMessage = { ...plainRow, id: 'client-1', originId: 'origin-1', from: `${room}/oldnick`, nick: 'oldnick' }
+    const getMessageByReference = vi.fn(async (_room: string, _reference: string, _additional: unknown, from: string) =>
+      from === selected.from ? selected : null)
+    Object.assign(stores.room, { getMessageByReference })
+    await chat.sendCorrection(room, selected, 'edited public text')
+    expect(getMessageByReference).toHaveBeenCalledWith(room, 'client-1', [], `${room}/oldnick`)
+    expect(wire).toHaveLength(1)
+    expect(wire[0].getChild('replace')?.attrs.id).toBe('origin-1')
+    expect(wire[0].getChildText('body')).toBe('edited public text')
+  })
+
   it('still corrects a row that was sent in cleartext', async () => {
     const { chat, wire, state, stores } = setup()
     state.pinned = false
