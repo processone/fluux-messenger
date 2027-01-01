@@ -101,6 +101,30 @@ it('restores a previously authenticated room row by archive ID without reopening
   }
 })
 
+// A saved row is reused only for the author it was authenticated for, so another member's entry cannot borrow its text.
+it('opens a room archive entry again when its saved row was authenticated for another author', async () => {
+  const { stanza, manager, decrypt } = setup()
+  // The message cache keeps rows between tests, so this entry has its own IDs.
+  stanza.attrs.id = 'm-other'
+  stanza.getChild('stanza-id', NS_STANZA_ID)!.attrs.id = 'archive-other'
+  stanza.children.push(xml('x', { xmlns: NS_MUC_USER }, xml('item', { jid: author })))
+  setStorageScopeJid(manager.getAccountJid())
+  try {
+    await saveMessage('room', {
+      type: 'groupchat', from: room + '/nick', nick: 'nick', id: 'm-other', isOutgoing: false,
+      originId: undefined, occupantId: undefined, roomJid: room, stanzaId: 'archive-other', body: 'saved text', timestamp: new Date(),
+      securityContext: { protocolId: 'omemo:2', trust: 'tofu', authenticatedDevice: { jid: 'other@example.org', deviceId: '2', fingerprint: 'fp2' } },
+    })
+    _resetDBForTesting()
+    await decryptStanzaInPlace(stanza, manager, room, 'archive', { roomStore: roomStore.getState() })
+    expect(decrypt).toHaveBeenCalledOnce()
+    expect(stanza.getChildText('body')).toBe('private text')
+  } finally {
+    _resetDBForTesting()
+    setStorageScopeJid(null)
+  }
+})
+
 it.each(['legacy', 'omemo2'])('offers %s repair only for a live author and waits for confirmation', async version => {
   const stores = createMockStores()
   const joined = createMockRoom(room, { joined: true })
