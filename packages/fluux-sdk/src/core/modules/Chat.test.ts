@@ -2587,6 +2587,16 @@ describe('XMPPClient Message', () => {
     })
   })
 
+  // A protected room takes no plaintext from any writer, including those that do not check the room themselves.
+  it('refuses a plaintext write to a protected room where the stanza is written', async () => {
+    xmppClient = new XMPPClient({ debug: false, requiresRoomOmemo: (_account, room) => room === 'room@conference.example.com' })
+    bindStoresForTesting(xmppClient, mockStores)
+    await connectClient()
+    await expect(xmppClient.messages.sendEasterEgg('room@conference.example.com', 'confetti'))
+      .rejects.toMatchObject({ name: 'E2EEEncryptionRequiredError' })
+    expect(mockXmppClientInstance.send).not.toHaveBeenCalled()
+  })
+
   describe('sendCorrection (XEP-0308)', () => {
     it('should throw error if not connected', async () => {
       await expect(
