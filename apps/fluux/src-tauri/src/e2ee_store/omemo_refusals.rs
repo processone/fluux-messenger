@@ -7,6 +7,7 @@ use serde_json::{json, Value};
 use std::collections::BTreeSet;
 
 const PREFIX: &str = "e2ee/omemo:2\0device-trust/2/";
+const MOBILE: bool = cfg!(any(target_os = "ios", target_os = "android"));
 
 type Fingerprints = BTreeSet<String>;
 
@@ -16,9 +17,7 @@ pub(super) struct Refusals {
 }
 
 fn digest(bytes: &[u8]) -> Result<String> {
-    let mut hash = HashAlgorithm::SHA256.context()?.for_digest();
-    hash.update(bytes);
-    Ok(hex::encode(hash.into_digest()?))
+    Ok(store_hex(&Sha256::digest(bytes)))
 }
 
 fn slot(account: &Account) -> Result<String> {
@@ -68,11 +67,11 @@ fn refused(value: &Value) -> Result<Fingerprints> {
 impl Refusals {
     pub(super) fn write(&self, store: &Store, account: &Account) -> Result<()> {
         let result = if self.owners.is_empty() {
-            store.secrets.delete(&self.slot)
+            store.secrets.delete_key(&self.slot)
         } else {
             store
                 .secrets
-                .set(&self.slot, &serde_json::to_string(&self.owners)?)
+                .write_key(&self.slot, &serde_json::to_string(&self.owners)?)
         };
         result.map_err(|e| store.key_read_error(account, e))
     }
@@ -85,11 +84,13 @@ impl Store {
         namespace: &str,
         key: &str,
     ) -> Result<Option<(Refusals, String)>> {
-        if namespace != "omemo" || !key.starts_with(PREFIX) {
+        // Android and iPhone master-key stores hold one sealed-store key per
+        // account, not other keychain slots, so only desktop keeps this copy.
+        if MOBILE || namespace != "omemo" || !key.starts_with(PREFIX) {
             return Ok(None);
         }
         let slot = slot(account)?;
-        let owners: BTreeMap<String, Fingerprints> = match self.secrets.get(&slot) {
+        let owners: BTreeMap<String, Fingerprints> = match self.secrets.read_key(&slot) {
             Ok(Some(raw)) => serde_json::from_str(&raw)
                 .map_err(|_| anyhow!("{TAMPERED}: invalid OMEMO refusals"))?,
             Ok(None) => BTreeMap::new(),
@@ -219,8 +220,11 @@ impl Store {
     }
 
     pub(super) fn erase_refusals(&self, account: &Account) -> Result<()> {
+        if MOBILE {
+            return Ok(());
+        }
         self.secrets
-            .delete(&slot(account)?)
+            .delete_key(&slot(account)?)
             .map_err(|e| self.key_read_error(account, e))
     }
 }
