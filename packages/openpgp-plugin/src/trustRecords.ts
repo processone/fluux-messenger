@@ -52,7 +52,7 @@ export interface TrustRecordsData {
   peers: Record<string, Record<string, KeyTrustRecord>>
   /** Contact bare JID → certificates that failed validation. */
   rejections: Record<string, CertRejection[]>
-  /** Keys whose local verification change still needs a PEP acknowledgement. */
+  /** Keys whose local verification or refusal change still needs a PEP acknowledgement. */
   pendingPublications?: Record<string, string[]>
   /** Highest verification-sync version applied or reserved; `-1` when none. */
   syncVersion: number
@@ -494,9 +494,17 @@ export class TrustRecordStore {
 
   /** Every key held here, by contact, in the form {@link parseKeyLists} gives. */
   heldKeys(): Record<string, string[]> {
+    return this.keysWithDecision('held')
+  }
+
+  refusedKeys(): Record<string, string[]> {
+    return this.keysWithDecision('untrusted')
+  }
+
+  private keysWithDecision(decision: KeyDecision): Record<string, string[]> {
     const held: Record<string, string[]> = {}
     for (const [peer, keys] of Object.entries(this.data.peers)) {
-      const fps = Object.entries(keys).filter(([, r]) => r.decision === 'held').map(([fp]) => fp)
+      const fps = Object.entries(keys).filter(([, r]) => r.decision === decision).map(([fp]) => fp)
       if (fps.length > 0) held[peer] = fps
     }
     return parseKeyLists(held)
@@ -582,16 +590,19 @@ export class TrustRecordStore {
       if (current === 'verified' || change.decision === 'verified') verified = true
     }
     if (!next) return null
-    if (local && verified) {
+    if (local) {
       const pending = this.pendingPublications()
       for (const { peer, fingerprint } of changes) {
         const fp = canonicalFingerprint(fingerprint)
         if (!fp) continue
-        if ((next[peer]?.[fp]?.decision === 'verified') !== this.isVerified(peer, fp)) {
+        const before = this.decisionOf(peer, fp)
+        const after = next[peer]?.[fp]?.decision
+        if ((before === 'verified') !== (after === 'verified') ||
+            (before === 'untrusted') !== (after === 'untrusted')) {
           pending[peer] = [...new Set([...(pending[peer] ?? []), fp])].sort()
         }
       }
-      this.data = { ...this.data, pendingPublications: pending }
+      if (Object.keys(pending).length) this.data = { ...this.data, pendingPublications: pending }
     }
     return this.commitPeers(next, peers, verified, local)
   }

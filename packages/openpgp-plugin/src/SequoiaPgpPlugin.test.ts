@@ -6393,7 +6393,7 @@ describe('SequoiaPgpPlugin', () => {
       }
     })
 
-    it('does not publish for an approval or a refusal', async () => {
+    it('does not publish for an approval', async () => {
       vi.useFakeTimers()
       try {
         const { ctx, published } = makeContext('me@example.com')
@@ -6401,10 +6401,66 @@ describe('SequoiaPgpPlugin', () => {
         await vi.advanceTimersByTimeAsync(0)
 
         trustRecordsOf(plugin).setDecision('carol@example.com', CAROL_FP, 'tofu')
-        trustRecordsOf(plugin).setDecision('carol@example.com', DAVE_FP, 'untrusted')
         await vi.advanceTimersByTimeAsync(600)
 
         expect(setsPublishes(published)).toEqual([])
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+
+    it('restores an explicit refusal on a fresh profile with the same private key', async () => {
+      const account = 'me@example.com'
+      const peer = 'dave@example.com'
+      ownKey('3E46E00000000000000000000000000000000023')
+      const first = makeContext(account)
+      const server = serverNodes(first)
+      await plugin.init(first.ctx)
+      installDavePep(first).announce([validDaveKey(DAVE_FP)])
+      await plugin.probePeer(peer)
+      await plugin.setIdentityTrust(peer, DAVE_FP, 'untrusted')
+      await vi.waitFor(() => expect(server.nodes.sets).not.toBeNull(), { timeout: 2000 })
+      await plugin.shutdown()
+
+      const fresh = makeContext(account)
+      serverNodes(fresh).nodes.sets = server.nodes.sets
+      const restored = new SequoiaPgpPlugin({ ...desktopHost(), invoke: fake.invoke })
+      try {
+        await restored.init(fresh.ctx)
+        await vi.waitFor(() => expect(restored.getKeyDecisions(peer)[DAVE_FP]).toBe('untrusted'))
+        installDavePep(fresh).announce([validDaveKey(DAVE_FP)])
+        await restored.probePeer(peer)
+        expect(await restored.listPeerIdentities(peer)).toContainEqual(expect.objectContaining({
+          id: DAVE_FP, usedForEncryption: false, notUsedReason: 'distrusted',
+        }))
+        const handle = await restored.openConversation({ kind: 'direct', peer })
+        await expect(restored.encrypt(handle, encodeBodyAsPayload('blocked'))).rejects.toMatchObject({
+          code: 'peer-keys-distrusted',
+        })
+      } finally {
+        await restored.shutdown()
+      }
+    })
+
+    it('upgrades a local refusal when the server only has a hold for that key', async () => {
+      vi.useFakeTimers()
+      try {
+        const peer = 'dave@example.com'
+        const fp = '3E46E00000000000000000000000000000000023'
+        ownKey(fp)
+        const built = makeContext('me@example.com')
+        const server = serverNodes(built)
+        await plugin.init(built.ctx)
+        await vi.advanceTimersByTimeAsync(1000)
+        // Older profiles have a local refusal without a publication token.
+        trustRecordsOf(plugin).setDecision(peer, DAVE_FP, 'untrusted')
+        await vi.advanceTimersByTimeAsync(600)
+        server.nodes.sets = setsWithHeld(fp, {}, { [peer]: [DAVE_FP] }, 2)
+        server.notify(SETS_NODE)
+        await vi.advanceTimersByTimeAsync(1000)
+        expect(decodePublished(server.nodes.sets!)).toMatchObject({
+          version: 3, refused: { [peer]: [DAVE_FP] },
+        })
       } finally {
         vi.useRealTimers()
       }
@@ -7104,7 +7160,9 @@ describe('SequoiaPgpPlugin', () => {
         await vi.advanceTimersByTimeAsync(1500)
         expect(getTrustStateStatus(restarted)).toBe('sealed')
         expect(trustRecordsOf(restarted).decisionOf(peer, DAVE_FP)).toBe('untrusted')
-        expect(decodePublished(again.nodes.sets!)).toMatchObject({ version: 4, verified: {} })
+        expect(decodePublished(again.nodes.sets!)).toMatchObject({
+          version: 4, verified: {}, refused: { [peer]: [DAVE_FP] }, held: { [peer]: [DAVE_FP] },
+        })
         expect(trustRecordsOf(restarted).pendingPublications()).toEqual({})
         again.notify(SETS_NODE)
         await vi.advanceTimersByTimeAsync(1000)

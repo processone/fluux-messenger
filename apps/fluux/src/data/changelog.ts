@@ -44,6 +44,7 @@ export const changelog: ChangelogEntry[] = [
     }, {
       type: 'fixed',
       items: [
+        'After restoring your OpenPGP private key, Fluux recovers contact keys you explicitly refused if those decisions were synced to your server.',
         'Desktop remembers which accounts have saved trust data. If the OMEMO or OpenPGP storage folder disappears, Fluux blocks that method until you restore the data or explicitly reset it.',
         'Direct chats and contact profiles show when OpenPGP keys or OMEMO devices are still being checked after reconnecting or unlocking the keychain.',
         'On macOS, you can retry OpenPGP setup in Encryption settings after unlocking the keychain without restarting Fluux.',

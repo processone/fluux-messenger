@@ -1112,7 +1112,9 @@ export abstract class OpenPGPPluginBase implements E2EEPlugin {
    */
   private onTrustRecordsChanged(change: TrustRecordsChange): void {
     if (change.loaded) return
-    const publish = (change.verified || (change.decisions && this.hasUnsharedHolds())) && this._syncingFromRemoteCount === 0
+    const publish = this._syncingFromRemoteCount === 0 && (
+      change.verified || (change.decisions && (this.trustRecords.publicationToken() || this.hasUnsharedHolds()))
+    )
     if (!this.trustStateAccepted()) {
       if (publish) this._verifiedChangedBeforeAccepted = true
       return
@@ -2507,7 +2509,9 @@ export abstract class OpenPGPPluginBase implements E2EEPlugin {
         // stand in for its missing IQ result.
         if (pending && read.version === this.trustRecords.syncVersion() &&
             Object.entries(this.trustRecords.pendingPublications()).every(([peer, keys]) =>
-              keys.every(fp => !!read.sets[peer]?.includes(fp) === this.trustRecords.isVerified(peer, fp)))) {
+              keys.every(fp =>
+                !!read.sets[peer]?.includes(fp) === this.trustRecords.isVerified(peer, fp) &&
+                !!read.refused?.[peer]?.includes(fp) === (this.trustRecords.decisionOf(peer, fp) === 'untrusted')))) {
           await this.trustRecords.acknowledgePublication(pending)
           if (!current()) return
         }
@@ -2570,9 +2574,10 @@ export abstract class OpenPGPPluginBase implements E2EEPlugin {
     }
   }
 
-  /** Read the account's verification list again later, while it is not known this session. */
+  /** Retry a missing first read or a local decision still awaiting publication. */
   private scheduleVerificationsRetry(): void {
-    if (this._verificationsKnown || this._verificationsRetryTimeout !== null || !this._trustRecordsSyncUnsub) return
+    if (this._verificationsRetryTimeout !== null || !this._trustRecordsSyncUnsub) return
+    if (this._verificationsKnown && !this.trustRecords.publicationToken()) return
     this._verificationsRetryTimeout = setTimeout(() => {
       this._verificationsRetryTimeout = null
       void this.syncVerificationsFromServer()
@@ -2617,15 +2622,26 @@ export abstract class OpenPGPPluginBase implements E2EEPlugin {
     this._syncingFromRemoteCount++
     try {
       if (remote.version > local) {
-        const before = new Set(Object.keys(this.trustRecords.verifiedSets()))
-        // A sibling can verify a fingerprint but cannot revoke a local refusal.
-        // Consume the version and apply unrelated changes normally.
-        const changes = planVerifiedSetsUpdate(remote.sets, this.trustRecords.verifiedSets())
+        const verified = this.trustRecords.verifiedSets()
+        const before = new Set(Object.keys(verified))
         const pending = this.trustRecords.pendingPublications()
-        this.recordDecisions(changes.filter(({ peer, fingerprint, decision }) =>
+        const refused = remote.refused ?? {}
+        // Apply the whole decision set together, before approving other
+        // active keys. A refusal supersedes a verification removal's usual
+        // TOFU fallback. Never undo a local refusal or a pending decision.
+        const changes = planVerifiedSetsUpdate(remote.sets, verified).filter(({ peer, fingerprint, decision }) =>
           this.trustRecords.decisionOf(peer, fingerprint) !== 'untrusted' &&
-          !(decision === 'verified' && pending[peer]?.includes(fingerprint)),
-        ))
+          !(decision === 'verified' && pending[peer]?.includes(fingerprint)) &&
+          !refused[peer]?.includes(fingerprint),
+        )
+        for (const [peer, fingerprints] of Object.entries(refused)) {
+          if (peer === ownJid) continue
+          for (const fingerprint of fingerprints) {
+            if (pending[peer]?.includes(fingerprint)) continue
+            changes.push({ peer, fingerprint, decision: 'untrusted' })
+          }
+        }
+        this.recordDecisions(changes)
         holdListed()
         for (const peer of Object.keys(remote.sets)) {
           if (!before.has(peer) && this.trustRecords.hasVerified(peer)) this.approveUnrecordedActiveKeys(peer)
@@ -2643,14 +2659,25 @@ export abstract class OpenPGPPluginBase implements E2EEPlugin {
     }
   }
 
-  /** The keys held here, by contact; our own account's keys are never held. */
+  private contactRefusals(): Record<string, string[]> {
+    const refused = this.trustRecords.refusedKeys()
+    if (this.ctx) delete refused[getBareJid(this.ctx.account.jid)]
+    return refused
+  }
+
+  /** Older readers need a hold for each refused key too. */
   private ownHolds(): Record<string, string[]> {
     const ownJid = this.ctx ? getBareJid(this.ctx.account.jid) : null
-    return Object.fromEntries(Object.entries(this.trustRecords.heldKeys()).filter(([peer]) => peer !== ownJid))
+    const blocked = unionKeyLists(this.trustRecords.heldKeys(), this.contactRefusals())
+    return Object.fromEntries(Object.entries(blocked).filter(([peer]) => peer !== ownJid))
   }
 
   /** Whether `list` lacks a key held on the account's devices, as this device knows them. */
   private listLacksHolds(list: VerificationSetsSnapshot): boolean {
+    // A previous client can preserve the hold but omit its reason.
+    if (Object.entries(this.contactRefusals()).some(([peer, fps]) =>
+      fps.some(fp => !list.refused?.[peer]?.includes(fp)),
+    )) return true
     const listed = parseKeyLists(list.held ?? {})
     return Object.entries(this.accountHoldsToPublish(this.trustRecords.verifiedSets())).some(([peer, fps]) =>
       fps.some((fp) => !listed[peer]?.includes(fp)),
@@ -2728,6 +2755,7 @@ export abstract class OpenPGPPluginBase implements E2EEPlugin {
       sets,
       nextVersion,
       held,
+      this.contactRefusals(),
     )
     if (!current() || this.trustRecords.syncVersion() !== nextVersion) return
     this.trustRecords.adoptSets()

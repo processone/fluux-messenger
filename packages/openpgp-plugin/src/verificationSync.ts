@@ -1,7 +1,7 @@
 /**
  * Cross-device synchronisation of peer verifications.
  *
- * Publishes every contact's verified keys to a private PEP node
+ * Publishes contacts’ verified and explicitly refused keys to a private PEP node
  * (`urn:xmpp:fluux:verifications:1`, `accessModel='whitelist'`) sign+encrypted
  * to the user's own OpenPGP key. Other devices of the same account receive a
  * PEP headline, fetch the node, decrypt it, and reconcile their records.
@@ -25,12 +25,17 @@
  * Sync strategy: **versioned snapshot, last-writer-wins**. An applied snapshot
  * replaces the verified keys, except that a local refusal takes precedence
  * over an incoming verification. Only a local decision can lift it. A
- * revocation of the last verification publishes an empty (but signed +
+ * revocation of the last verification publishes an empty verified set (signed +
  * versioned) snapshot rather than skipping the publish, so the entry cannot
  * resurface on resync. Two concurrent verifications made offline on different
  * devices collapse to the later publisher's snapshot (the other is lost and
  * must be re-done) — a fail-safe direction (under-trust → re-verify), never
  * resurrection of a revoked key.
+ *
+ * Refusals travel in the same authenticated snapshot as verifications.
+ * The held list also includes them so readers predating the refused field
+ * can still block automatic trust on a new profile. An absent refusal
+ * never clears a refusal already recorded on this device.
  *
  * # Held keys
  *
@@ -41,7 +46,7 @@
  * same snapshot. A device that reads the list holds each listed key it has no
  * decision about, before it approves the keys of a contact verified for the
  * first time there, so a device that joins later holds what another device
- * holds. Trusting or refusing a held key stays a decision of one device. A
+ * holds. An explicit approval stays local. A
  * held key only stops messages, so the list is also merged from a snapshot of
  * the same version as the one applied, such as one published at the same
  * time by another device; an older one changes nothing.
@@ -101,6 +106,8 @@ export interface VerificationSetsSnapshot {
   version: number
   /** The keys held on the account's devices, by contact; absent from the older node. */
   held?: Record<string, string[]>
+  /** Explicit refusals by contact. Older readers see a hold. */
+  refused?: Record<string, string[]>
 }
 
 /** What a read of the set node found. */
@@ -115,6 +122,7 @@ interface VerificationSetsPayload {
   version: number
   verified: Record<string, string[]>
   held: Record<string, string[]>
+  refused?: Record<string, string[]>
 }
 
 // ---------------------------------------------------------------------------
@@ -219,6 +227,7 @@ export async function publishVerificationSets(
   sets: Record<string, string[]>,
   version: number,
   held: Record<string, string[]> = {},
+  refused: Record<string, string[]> = {},
 ): Promise<void> {
   const json = JSON.stringify({
     v: 1,
@@ -226,6 +235,7 @@ export async function publishVerificationSets(
     version,
     verified: sets,
     held,
+    ...(Object.keys(refused).length ? { refused } : {}),
   } satisfies VerificationSetsPayload)
 
   const armored = await encryptFn(json, ownPublicArmored)
@@ -270,7 +280,12 @@ export async function fetchVerificationSets(
   }
   // A snapshot of an earlier build of this format has no held keys.
   const held = parseKeyLists(obj.held)
-  return { kind: 'snapshot', sets, version: obj.version, ...(Object.keys(held).length > 0 ? { held } : {}) }
+  const refused = parseKeyLists(obj.refused)
+  return {
+    kind: 'snapshot', sets, version: obj.version,
+    ...(Object.keys(held).length ? { held } : {}),
+    ...(Object.keys(refused).length ? { refused } : {}),
+  }
 }
 
 /**
