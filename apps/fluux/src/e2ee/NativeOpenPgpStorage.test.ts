@@ -30,11 +30,14 @@ it('migrates only the current account and ignores a stale webview copy on restar
 
 it('preserves the original on failed migration and never falls back on native read failure', async () => {
   await legacy().put('trust-records', bytes)
-  const invoke = vi.fn().mockResolvedValueOnce(null).mockRejectedValue(new Error('unavailable'))
-  for (let i = 0; i < 2; i++) {
-    await expect(new NativeOpenPgpStorage(jid, invoke).list('')).rejects.toThrow('unavailable')
-    expect(await legacy().get('trust-records')).toEqual(bytes)
-  }
+  const failedCommit = vi.fn().mockResolvedValueOnce(null).mockRejectedValueOnce(new Error('unavailable'))
+  await expect(new NativeOpenPgpStorage(jid, failedCommit).list('')).rejects.toThrow('unavailable')
+  expect(await legacy().get('trust-records')).toEqual(bytes)
+  // A commit would succeed here, so importing the webview copy after the failed read would be visible.
+  const failedRead = vi.fn().mockRejectedValueOnce(new Error('unavailable')).mockResolvedValue(1)
+  await expect(new NativeOpenPgpStorage(jid, failedRead).list('')).rejects.toThrow('unavailable')
+  expect(failedRead).toHaveBeenCalledOnce()
+  expect(await legacy().get('trust-records')).toEqual(bytes)
 })
 
 it('keeps the previous snapshot until a batch is durably acknowledged', async () => {

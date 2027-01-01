@@ -367,10 +367,11 @@ describe('performLogout', () => {
     try {
       setRoomOmemo(JID, room, true, 'legacy')
       setRoomOmemo(other, room, true, 'omemo2')
-      const disconnect = vi.fn(async () => {
-        expect(roomProtocol(JID, room)).toBe('legacy')
-      })
+      // performLogout carries on after a failed disconnect, so the reading is asserted after it returns.
+      let protocolAtDisconnect: string | undefined
+      const disconnect = vi.fn(async () => { protocolAtDisconnect = roomProtocol(JID, room) })
       await performLogout({ jid: JID, shouldCleanLocalData: true, disconnect, removeOmemoDevice: client })
+      expect(protocolAtDisconnect).toBe('legacy')
       expect(remove).toHaveBeenCalledBefore(disconnect)
       expect(roomProtocol(JID, room)).toBeUndefined()
       expect(roomProtocol(other, room)).toBe('omemo2')
