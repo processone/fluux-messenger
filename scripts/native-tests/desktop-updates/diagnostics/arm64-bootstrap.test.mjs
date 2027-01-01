@@ -202,7 +202,12 @@ test('a Node process started by name, as the workflow starts it, clears only its
   const runner=processRunner({jobStartedAt:Date.now()})
   const root=await mkdtemp(join(tmpdir(),'arm64-bootstrap-sweep-'))
   // The runner's stop ends and awaits every child it started, the launcher included, before their programs go.
-  t.after(async()=>{await runner.stop();await rm(root,{recursive:true,force:true})})
+  // Its kill grace can lapse without an exit report; a child it could not confirm keeps the folder and fails.
+  t.after(async()=>{
+    await runner.stop()
+    if(runner.unconfirmed)throw new Error('A fixture process was not confirmed stopped')
+    await rm(root,{recursive:true,force:true})
+  })
   const derived=join(root,'arm64-bootstrap-derived')
   const owned=join(derived,'Build','Products','ProofUITests-Runner'),sibling=join(`${derived}-copy`,'ProofUITests-Runner')
   // A copied system program is refused by macOS; a link started by its own path is listed by that path.
