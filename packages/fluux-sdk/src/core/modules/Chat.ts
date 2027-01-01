@@ -94,7 +94,7 @@ import { checkForMention, mentionsAll } from '../mentionDetection'
 import { parsePollElement, parsePollClosedElement } from '../poll'
 import { logWarn } from '../logger'
 import { parseXMPPError, formatXMPPError, UNCONFIRMED_DELIVERY_ERROR } from '../../utils/xmppError'
-import { archiveReference, chatMessageAuthor, messageReferences, resolveMessageReference, selectRoomReference, senderReference } from '../../utils/messageIdentity'
+import { archiveIdentityConflict, archiveReference, chatMessageAuthor, messageReferences, resolveMessageReference, roomMessageAuthor, roomScope, sameLogicalMessage, selectRoomReference, senderReference } from '../../utils/messageIdentity'
 import { signalAuthentication } from '../../utils/signalAuthentication'
 import type { MAM } from './MAM'
 import type { CorrectionReceipts } from './CorrectionReceipts'
@@ -1139,23 +1139,38 @@ export class Chat extends BaseModule {
    * The one outgoing room row a correction names. It is looked up by the strongest identity the
    * selected row carries, since rows can share a client id, and a client id is qualified by the
    * sender the row was sent under (the selected row's, else our current nickname). The row must be
-   * ours and agree with every identity the selected row carries. The resident window answers first,
-   * so editing a row on screen needs no cache read; a row that left it comes from the cache.
-   * Undefined when no single row qualifies.
+   * ours, carry that archive or origin id itself, and agree with every other identity the selected
+   * row carries. Only such a row on screen is taken without a cache read; a bare client id, or a
+   * row that left the window, is resolved against the saved rows too. Undefined when no single row
+   * qualifies, or when the id other clients find it by also names another row of ours.
    */
   private async roomCorrectionOriginal(to: string, reference: string, selected?: Partial<RoomMessage>): Promise<RoomMessage | undefined> {
     const room = getBareJid(to)
     const nickname = this.deps.stores?.room.getRoom(room)?.nickname
     const from = selected?.from ?? (nickname ? `${room}/${nickname}` : '')
     if (!from) return undefined
-    const key = messageReferences({ ...selected, id: reference }, 'archive-first')[0]
-    const qualifies = (row: RoomMessage | null | undefined): row is RoomMessage => !!row?.isOutgoing &&
-      (['occupantId', 'originId', 'stanzaId'] as const).every(field => !selected?.[field] || !row[field] || selected[field] === row[field])
+    const strongest = (row: Partial<RoomMessage> & { id: string }) => messageReferences(row, 'archive-first')[0]
     const resident = this.deps.stores?.room.getAllRoomMessages?.()?.find(entry => entry.jid === room)?.messages ?? []
-    const onScreen = selectRoomReference(resolveMessageReference(resident, key, 'archive-first'), from, true)
-    if (onScreen) return qualifies(onScreen) ? onScreen : undefined
-    const stored = await this.deps.stores?.room.getMessageByReference?.(room, key, [], from)
-    return qualifies(stored) ? stored : undefined
+    const onScreen = (ref: string, sender: string) => selectRoomReference(resolveMessageReference(resident, ref, 'archive-first'), sender, true)
+    const lookUp = this.deps.stores?.room.getMessageByReference
+    const saved = async (ref: string, sender: string) => await lookUp?.(room, ref, [], sender) ?? undefined
+    const key = strongest({ ...selected, id: reference })
+    // A lookup falls back to weaker tiers, so a selected archive id can match another row's client id.
+    const tier = selected?.stanzaId ? 'stanzaId' as const : selected?.originId ? 'originId' as const : undefined
+    const shown = tier ? onScreen(key, from) : undefined
+    const row = tier && shown?.[tier] === key ? shown : await saved(key, from)
+    const agrees = (field: 'occupantId' | 'originId' | 'stanzaId') => !selected?.[field] || !row?.[field] || selected[field] === row[field]
+    if (!row?.isOutgoing || tier && row[tier] !== key || !agrees('occupantId') || !agrees('originId') || !agrees('stanzaId')) return undefined
+    // Other clients find the original by the id its sender gave it (XEP-0308), so a correction naming
+    // an id another row of ours also carries could edit that row there. Every row of ours counts,
+    // whoever it went to: a whisper's member also reads the room.
+    const wire = senderReference(row)
+    const actor = { actorJid: row.from, actorOccupantId: row.occupantId }
+    const copyOfRow = (other: RoomMessage) => !archiveIdentityConflict(row, other) && sameLogicalMessage(roomScope(room), row, other)
+    if (resident.some(other => roomMessageAuthor(other, actor) && (other.originId === wire || other.id === wire) && !copyOfRow(other))) return undefined
+    // A row on screen is edited without a readable cache; the window is then all that is known.
+    const named = !lookUp ? row : row === shown ? await saved(wire, row.from).catch(() => row) : await saved(wire, row.from)
+    return named && copyOfRow(named) ? row : undefined
   }
 
   private isOmemoRoom(to: string): boolean {
@@ -2223,8 +2238,9 @@ export class Chat extends BaseModule {
         correctionRevision: { ids: [`id:${correctionStanzaId}`, `origin:${correctionStanzaId}`], supersedes: [], receiveOrder },
       }
       if (roomOriginal) {
-        // The strongest identity keeps the update on this row when another of ours shares its client id.
-        this.deps.emitSDK('room:message-updated', { roomJid: to, messageId: messageReferences(roomOriginal, 'archive-first')[0], updates, correctionActor: { actorJid: roomOriginal.from, actorOccupantId: roomOriginal.occupantId } })
+        // The update names the row as the correction does, an id the lookup keeps to this row. Its archive
+        // id could fall to another row's client id in the window when this row has left it.
+        this.deps.emitSDK('room:message-updated', { roomJid: to, messageId: referenceId, updates, correctionActor: { actorJid: roomOriginal.from, actorOccupantId: roomOriginal.occupantId } })
       } else {
         this.deps.emitSDK('chat:message-updated', { conversationId: to, messageId: originalMessageId, ...(typeof target !== 'string' && { target }), updates, correctionActor: { actorJid: original?.from ?? getBareJid(jid ?? '') } })
       }
