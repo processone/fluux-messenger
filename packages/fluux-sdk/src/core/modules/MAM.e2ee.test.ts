@@ -1341,7 +1341,7 @@ describe('MAM preview refresh E2EE (sidebar preview)', () => {
   })
 })
 
-it.each(['preview', 'byId'] as const)('preserves the existing %s room decryption boundary', async path => {
+it.each(['preview', 'byId'] as const)('decrypts the archived room entry fetched by %s', async path => {
   const jid = 'me@example.com'
   const roomJid = 'encryption@conference.example.com'
   const manager = await makeManagerWithDummyPlugin(jid)
@@ -1365,12 +1365,11 @@ it.each(['preview', 'byId'] as const)('preserves the existing %s room decryption
   expect(connectionStore.getState().updates.rooms?.owners ?? 0).toBe(0)
   connectionStore.getState().reset()
   if (path === 'preview') {
-    expect(decrypt).not.toHaveBeenCalled()
-    expect(stores.room.updateLastMessagePreview).toHaveBeenCalledWith(roomJid, expect.objectContaining({ body: 'Encrypted placeholder' }))
+    expect(stores.room.updateLastMessagePreview).toHaveBeenCalledWith(roomJid, expect.objectContaining({ body: 'Decrypted secret' }))
   } else {
-    expect(decrypt).toHaveBeenCalledTimes(1)
     expect(result).toMatchObject({ body: 'Decrypted secret' })
   }
+  expect(decrypt).toHaveBeenCalledTimes(1)
 })
 
 it.each([['own-occ', true], ['other-occ', false]] as const)(
