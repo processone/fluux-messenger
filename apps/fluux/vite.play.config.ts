@@ -1,5 +1,5 @@
 import { defineConfig, mergeConfig } from 'vite'
-import base from './vite.config'
+import base from './vite.config.ts'
 
 // Only the Google Play build selects this file (`npm run build:play`, started by the Play
 // configuration overlay), so About, copied version info and diagnostics report the Play
