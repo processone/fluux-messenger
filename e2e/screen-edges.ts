@@ -415,11 +415,12 @@ test.describe('Android landscape: every overlay clears all four bars', () => {
   })
 
   test('the account menu pins below the status bar and its items work', async ({ page }) => {
-    const open = async () => {
+    const open = async (top: number) => {
       await page.evaluate(recordFirstMenuBox)
       await page.getByTestId('account-row').click()
       const menu = page.getByRole('menu')
       await expect(menu).toBeVisible()
+      await expect.poll(async () => (await menu.boundingBox())?.y).toBe(top)
       const box = (await menu.boundingBox())!
       // Under the reduced motion boot() emulates, a transition on the script-set placement
       // would lay the menu out at its previous place first and paint it there for a frame.
@@ -428,16 +429,14 @@ test.describe('Android landscape: every overlay clears all four bars', () => {
       expect(first.y, 'the menu is first laid out where it settles').toBeCloseTo(box.y, 0)
       return { menu, box }
     }
-    const withoutBars = await open()
-    expect(withoutBars.box.y).toBe(MENU_MARGIN)
+    const withoutBars = await open(MENU_MARGIN)
     await page.keyboard.press('Escape')
     await expect(withoutBars.menu).toBeHidden()
 
     await publish(page, 'top', BAR.top)
     await publish(page, 'bottom', BAR.bottom)
     await publish(page, 'left', BAR.left)
-    const { menu, box } = await open()
-    expect(box.y).toBe(BAR.top + MENU_MARGIN)
+    const { menu, box } = await open(BAR.top + MENU_MARGIN)
     expect(box.x).toBeGreaterThanOrEqual(BAR.left + MENU_MARGIN)
     // The bottom bar bounds the menu too, never the window's raw height.
     expect(box.y + box.height).toBeLessThanOrEqual(LANDSCAPE.height - BAR.bottom - MENU_MARGIN)
