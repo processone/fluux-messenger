@@ -1699,6 +1699,12 @@ describe('MessageComposer', () => {
   describe('Aurora encryption lock', () => {
     const base = { placeholder: 'Type a message', onSend: vi.fn().mockResolvedValue(true) }
 
+    it('shows verification in progress without claiming an encrypted route', () => {
+      const { container } = render(<MessageComposer {...base} encryptionState={{ kind: 'checking' }} />)
+      expect(container.querySelector('[role="status"][aria-label]')).toBeInTheDocument()
+      expect(container.querySelector('[data-encryption-lock]')).toBeNull()
+    })
+
     it('shows no lock when not encrypted', () => {
       const { container } = render(<MessageComposer {...base} encryptionState={{ kind: 'disabled' }} />)
       expect(container.querySelector('[data-encryption-lock]')).toBeNull()

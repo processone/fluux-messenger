@@ -16,6 +16,7 @@ vi.mock('@fluux/sdk', async (importOriginal) => ({
 }))
 
 import { E2EEPluginError, useConnectionStatus, useXMPPContext } from '@fluux/sdk'
+import { setPlatformForTesting } from '@/platform'
 import { useEncryptionSettingsStore } from '@/stores/encryptionSettingsStore'
 
 const PEER = 'bob@example.com'
@@ -32,6 +33,7 @@ function group(identities: PeerIdentity[] = [identity('1')]): PeerIdentityGroup 
 function fakeManager(security: ConversationSecurity | (() => Promise<ConversationSecurity>), identities: PeerIdentity[] = [identity('1')]) {
   let listener: ((peer: string | null) => void) | null = null
   const manager = {
+    getPlugin: vi.fn((): object | undefined => ({})),
     getConversationSecurity: vi.fn(typeof security === 'function' ? security : async () => security),
     listPeerIdentities: vi.fn(async (): Promise<PeerIdentityGroup[]> => [
       { protocolId: 'openpgp', displayName: 'OpenPGP', inUse: true, identities },
@@ -47,7 +49,8 @@ function fakeManager(security: ConversationSecurity | (() => Promise<Conversatio
 function wire(opts: { manager?: unknown; online?: boolean; enabled?: boolean; omemo?: boolean }) {
   vi.mocked(useConnectionStatus).mockReturnValue({ status: opts.online === false ? 'offline' : 'online' } as never)
   vi.mocked(useXMPPContext).mockReturnValue({ client: { e2ee: opts.manager ?? null } } as never)
-  useEncryptionSettingsStore.setState({ openpgpEnabled: opts.enabled ?? true, omemoEnabled: opts.omemo ?? false })
+  useEncryptionSettingsStore.setState({ openpgpEnabled: opts.enabled ?? true, omemoEnabled: opts.omemo ?? false,
+    omemoRegistered: !!opts.omemo, registrationError: null, omemoRegistrationError: null })
 }
 
 const encrypted = (over: Partial<Extract<ConversationSecurity, { kind: 'encrypted' }>> = {}): ConversationSecurity => ({
@@ -63,7 +66,10 @@ async function stateFor(security: ConversationSecurity | (() => Promise<Conversa
 }
 
 describe('useConversationEncryptionState', () => {
-  beforeEach(() => vi.clearAllMocks())
+  beforeEach(() => {
+    vi.clearAllMocks()
+    return setPlatformForTesting({ shell: 'desktop', os: 'macos' })
+  })
 
   it('subscribes to connection via the narrow useConnectionStatus', () => {
     wire({ manager: fakeManager(encrypted()).manager })
@@ -90,6 +96,58 @@ describe('useConversationEncryptionState', () => {
     wire({ manager, enabled: false, omemo: true })
     const { result } = renderHook(() => useConversationEncryptionState(PEER, 'chat'))
     await waitFor(() => expect(result.current).toMatchObject({ kind: 'encrypted', protocolId: 'omemo:2', displayName: 'OMEMO 2' }))
+  })
+
+  it.each(['openpgp', 'omemo:2'])('keeps %s pending until registration and distinguishes a locked keychain', async protocol => {
+    const { manager } = fakeManager({ kind: 'unsupported' })
+    const pgp = protocol === 'openpgp'
+    manager.getPlugin.mockReturnValue(undefined)
+    wire({ manager, enabled: pgp, omemo: !pgp })
+    useEncryptionSettingsStore.setState({ omemoRegistered: false })
+    const { result } = renderHook(() => useConversationEncryptionState(PEER, 'chat'))
+    await act(async () => {})
+    expect(result.current.kind).toBe('checking')
+    const failure = { kind: 'transient' as const, code: 'e2ee-keychain-refused' }
+    await act(async () => {
+      if (pgp) useEncryptionSettingsStore.getState().notifyPluginRegistrationFailed(failure)
+      else useEncryptionSettingsStore.getState().setOmemoRegistration(false, failure)
+    })
+    expect(result.current).toMatchObject({ kind: 'listUnavailable', reason: 'keychain' })
+    manager.getPlugin.mockReturnValue({})
+    manager.getConversationSecurity.mockResolvedValue(encrypted({ protocolId: protocol }))
+    await act(async () => {
+      if (pgp) useEncryptionSettingsStore.getState().notifyPluginRegistered()
+      else useEncryptionSettingsStore.getState().setOmemoRegistration(true)
+    })
+    expect(result.current).toMatchObject({ kind: 'encrypted', protocolId: protocol })
+  })
+
+  it('hides the previous security verdict until a fresh peer lookup settles', async () => {
+    const { manager, emit } = fakeManager({ kind: 'unsupported' })
+    wire({ manager })
+    const { result } = renderHook(() => useConversationEncryptionState(PEER, 'chat'))
+    await waitFor(() => expect(result.current.kind).toBe('unsupported'))
+    let resolve!: (security: ConversationSecurity) => void
+    manager.getConversationSecurity.mockReturnValueOnce(new Promise(done => { resolve = done }))
+    await emit(PEER)
+    expect(result.current.kind).toBe('checking')
+    await act(async () => { resolve(encrypted()) })
+    expect(result.current.kind).toBe('encrypted')
+  })
+
+  it('rechecks the same peer after reconnecting with the same manager', async () => {
+    const { manager } = fakeManager(encrypted({ trust: 'verified' }))
+    wire({ manager })
+    const { result, rerender } = renderHook(() => useConversationEncryptionState(PEER, 'chat'))
+    await waitFor(() => expect(result.current.kind).toBe('encrypted'))
+    vi.mocked(useConnectionStatus).mockReturnValue({ status: 'reconnecting' } as never)
+    rerender()
+    expect(result.current.kind).toBe('checking')
+    manager.getConversationSecurity.mockResolvedValueOnce({ kind: 'unsupported' })
+    vi.mocked(useConnectionStatus).mockReturnValue({ status: 'online' } as never)
+    rerender()
+    expect(result.current.kind).toBe('checking')
+    await waitFor(() => expect(result.current.kind).toBe('unsupported'))
   })
 
   it('stays disabled while no manager exists', () => {
@@ -122,7 +180,7 @@ describe('useConversationEncryptionState', () => {
     const unavailable = result.current
     expect(unavailable).toMatchObject({ kind: 'listUnavailable', reason: 'strategy-unavailable' })
     expect(encryptionSendBlock(unavailable)).toBe('list-unavailable')
-    if (unavailable.kind !== 'listUnavailable') throw new Error('Expected the retry state')
+    if (unavailable.kind !== 'listUnavailable' || !unavailable.retry) throw new Error('Expected the retry state')
     act(unavailable.retry)
     await waitFor(() => expect(result.current.kind).toBe('encrypted'))
   })
@@ -289,7 +347,7 @@ describe('useConversationEncryptionState', () => {
     const unavailable = result.current
     expect(unavailable).toMatchObject({ kind: 'listUnavailable', groups: saved })
     expect(encryptionSendBlock(unavailable)).toBe('list-unavailable')
-    if (unavailable.kind !== 'listUnavailable') throw new Error('device list was not reported unavailable')
+    if (unavailable.kind !== 'listUnavailable' || !unavailable.retry) throw new Error('device list was not reported unavailable')
 
     manager.getConversationSecurity.mockResolvedValueOnce(encrypted({ protocolId: 'omemo:2', displayName: 'OMEMO 2', trust: 'verified' }))
     act(unavailable.retry)

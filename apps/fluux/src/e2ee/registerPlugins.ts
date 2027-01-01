@@ -92,6 +92,11 @@ export function registerE2EEPlugins(client: XMPPClient): Promise<void> {
     manager.getDiagnosticLogger().info('OpenPGP registration: state=ready phase=already-registered elapsedMs=0')
     return Promise.resolve()
   }
+  // A retry can outlive the Settings view. Contact and chat indicators
+  // should show a pending check until this attempt supplies its own result.
+  if (useEncryptionSettingsStore.getState().registrationError) {
+    useEncryptionSettingsStore.setState({ registrationError: null })
+  }
   const controller = new AbortController()
   const promise = registerPluginsOnManager(client, manager, controller.signal).finally(() => {
     pendingRegistrations.delete(manager)

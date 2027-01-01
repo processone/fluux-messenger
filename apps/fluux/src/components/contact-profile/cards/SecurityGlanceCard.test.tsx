@@ -21,6 +21,11 @@ describe('SecurityGlanceCard', () => {
     expect(screen.getByRole('button', { name: 'contacts.encryption.unavailableNowTitle' })).toBeInTheDocument()
   })
 
+  it('does not label a failed lookup as plaintext', () => {
+    render(<SecurityGlanceCard state={{ kind: 'unsupported', listError: { retry: vi.fn() } }} onOpen={() => {}} />)
+    expect(screen.getByRole('button', { name: 'contacts.encryption.listErrorTitle' })).toBeVisible()
+  })
+
   it('renders nothing for the disabled state', () => {
     const { container } = render(<SecurityGlanceCard state={{ kind: 'disabled' }} onOpen={() => {}} />)
     expect(container).toBeEmptyDOMElement()

@@ -44,6 +44,7 @@ export const changelog: ChangelogEntry[] = [
     }, {
       type: 'fixed',
       items: [
+        'Direct chats and contact profiles show when OpenPGP keys or OMEMO devices are still being checked after reconnecting or unlocking the keychain.',
         'On macOS, you can retry OpenPGP setup in Encryption settings after unlocking the keychain without restarting Fluux.',
         'Desktop moves existing OpenPGP trust decisions into encrypted native storage. Fluux saves each decision and its pending verification update together so that an interrupted update can resume after a restart.',
         'Verifying an OpenPGP key on another device no longer overrides your decision to distrust that key on this device.',

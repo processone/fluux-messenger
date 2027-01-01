@@ -3,7 +3,7 @@ import { Loader2, Shield, ShieldAlert, ShieldCheck, ShieldOff, ShieldX } from 'l
 import type { IdentityTrustDecision, PeerIdentity, PeerIdentityGroup } from '@fluux/sdk'
 import { waitsOnlyForTrustData, type ConversationEncryptionState } from '@/hooks/useConversationEncryptionState'
 import { trustVisual } from '@/e2ee/trustVisual'
-import { encryptionUnavailableCopy } from '@/e2ee/encryptionSendError'
+import { encryptionUnavailableCopy, type EncryptionUnavailableReason } from '@/e2ee/encryptionSendError'
 import { OMEMO_ID } from '@/e2ee/omemoProtocolPreference'
 import { ResetSessionButton } from '@/components/ResetSessionButton'
 
@@ -188,7 +188,7 @@ function unsupportedExplanation(
   return { title: t('contacts.encryption.needsDecisionTitle'), description: t('contacts.encryption.needsDecisionDescription') }
 }
 
-function ListError({ retry, reason }: { retry: () => void; reason?: 'strategy-unavailable' }) {
+function ListError({ retry, reason }: { retry?: () => void; reason?: EncryptionUnavailableReason }) {
   const { t } = useTranslation()
   const copy = encryptionUnavailableCopy(reason)
   return (
@@ -199,13 +199,13 @@ function ListError({ retry, reason }: { retry: () => void; reason?: 'strategy-un
         description={copy.description ? t(copy.description) : undefined}
         tone="warning"
       />
-      <button
+      {retry && <button
         type="button"
         onClick={retry}
         className="w-full flex items-center justify-center gap-2 px-4 py-2.5 bg-fluux-bg hover:bg-fluux-hover text-fluux-text border border-fluux-border rounded-lg transition-colors text-sm min-h-[44px]"
       >
         {t('contacts.encryption.tryAgain')}
-      </button>
+      </button>}
     </>
   )
 }

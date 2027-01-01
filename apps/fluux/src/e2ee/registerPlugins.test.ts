@@ -111,6 +111,14 @@ describe('registerE2EEPlugins failure surfacing', () => {
     })
   })
 
+  it('clears the stale keychain warning as soon as setup retries', async () => {
+    useEncryptionSettingsStore.getState().notifyPluginRegistrationFailed({ kind: 'transient', code: 'e2ee-keychain-refused' })
+    const operation = registerE2EEPlugins(makeClient(async () => {}))
+    const duringRetry = useEncryptionSettingsStore.getState().registrationError
+    await operation
+    expect(duringRetry).toBeNull()
+  })
+
   it('clears a previous failure when registration succeeds', async () => {
     useEncryptionSettingsStore
       .getState()
