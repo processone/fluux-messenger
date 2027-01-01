@@ -33,11 +33,13 @@ export interface UnreadMarkerBrowserAdapterOptions {
   refreshScrollPresentation?: () => void
   log?: (action: string, data?: Record<string, unknown>) => void
   /**
-   * Set for Jump to last read, which returns the reader to the divider: a landing inside the
-   * at-bottom band settles the visit there instead of handing it over to a bottom pin. Otherwise
-   * such a landing goes on to the latest message, as entry and the first Scroll to bottom press
-   * need: the band hides the Scroll to bottom button, so settling there would leave no press to
-   * finish on.
+   * Set for Jump to last read, which returns the reader to the divider. A landing then resolves at
+   * the live edge, handing the visit over to a bottom pin, only within the pin's own tolerance of
+   * the bottom, where the landing already is the latest message; elsewhere in the at-bottom band the
+   * pin would scroll the divider away, so the visit settles at the divider. Without it, any landing
+   * inside the band goes on to the latest message, as entry and the first Scroll to bottom press
+   * need: the band hides the Scroll to bottom button, so settling short of the bottom would leave
+   * no press to finish on.
    */
   stayAtDivider?: boolean
 }
@@ -152,9 +154,8 @@ export class UnreadMarkerBrowserAdapter {
     const distanceFromBottom =
       scroller.scrollHeight - scrollTop - scroller.clientHeight
     this.options.setMeasuredAtBottom(distanceFromBottom < AT_BOTTOM_THRESHOLD)
-    // A visit that resolves at the live edge hands over to a bottom pin. Staying at the divider
-    // resolves there only when this measured landing is within the pin's tolerance of the bottom:
-    // a cutoff on the landing, not a bound on how far the pin moves the list once layout changes.
+    // The pin tolerance is a cutoff on this measured landing, not a bound on how far the pin moves
+    // the list once layout changes.
     const atLiveEdge = this.options.stayAtDivider
       ? distanceFromBottom <= BOTTOM_PIN_TOLERANCE
       : distanceFromBottom < AT_BOTTOM_THRESHOLD
