@@ -153,7 +153,7 @@ The list needs your key. Until it is unlocked (on the web, with your passphrase)
 
 On Linux and Windows the secret key falls back to a file with restricted permissions if the OS keychain is unavailable.
 
-On the web, the encrypted key stays in the browser when you log out, even if you choose to clear local data. Without your passphrase it cannot be unlocked. If you tick **Keep my passphrase on this device for 24 hours** when you unlock, the browser also keeps your passphrase, encrypted, until it expires or you log out, and anyone with access to that browser could use your key until then. To remove the key from a browser, for example on a shared computer, clear Fluux's site data in the browser's settings.
+On the web, the encrypted key stays in the browser when you log out, even if you choose to clear local data. It cannot be unlocked without your passphrase. If you tick **Keep my passphrase on this device for 24 hours** when you unlock, the browser also keeps your passphrase, encrypted, and Fluux uses it to unlock the key by itself when you come back within 24 hours. Until then, anyone who opens Fluux in that browser with your account signed in can use your key without typing the passphrase. Logging out normally deletes the kept passphrase. The 24 hours only limit these automatic unlocks: a page where the key is already unlocked stays unlocked after they pass, until you close or reload it or log out. To remove the key from a browser, for example on a shared computer, clear Fluux's site data in the browser's settings. This also deletes everything else Fluux keeps in that browser, such as messages, settings and the keys of other accounts.
 
 ## What encryption does and doesn't protect
 
