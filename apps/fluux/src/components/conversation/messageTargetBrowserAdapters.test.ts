@@ -248,49 +248,60 @@ describe('UnreadMarkerBrowserAdapter', () => {
       landedTop: 1_395,
     })
     virtualizer = mounted.virtualizer
-    expect(executor.positionFrame(unreadRequest('start'), lease())).toMatchObject({
+    expect(executor.positionFrame(unreadRequest('start'), lease())).toEqual({
       kind: 'positioned',
       scrollTop: 1_395,
+      atLiveEdge: true,
     })
     expect(mounted.scrollToIndex).toHaveBeenCalledWith(5, { align: 'start', owner: anOwner() })
     expect(measured).toHaveBeenLastCalledWith(true)
   })
 
-  // Jump to last read returns the reader to the divider. Geometry read from Linux WebKit on a
-  // 286 px visible phone area: two new messages leave 131 px below the divider's landing.
-  it('resolves a divider visit at the live edge only when the landing is already the bottom', () => {
-    const phone = scrollerHarness({ scrollTop: 1_667, scrollHeight: 1_789, clientHeight: 122 })
-    const measured = vi.fn()
-    let virtualizer = virtualizerHarness(phone.scroller, { offset: 1_536.5, landedTop: 1_536 }).virtualizer
-    let scroller = phone.scroller
-    const executor = new UnreadMarkerBrowserAdapter({
-      getScroller: () => scroller,
-      getVirtualizer: () => virtualizer,
-      getWindowFacts: () => ({ hasRows: true, windowAtLiveEdge: true }),
-      getPassiveContext: () => ({ conversationId: 'room-a', virtualizer }),
-      beginLoop: loopHarness().beginLoop,
-      setMeasuredAtBottom: measured,
-      recordProgrammaticWrite: vi.fn(),
-    }).createExecutor({} as LiveEdgeExecutor)
+  // Jump to last read returns the reader to the divider; entry and the first Scroll to bottom press
+  // go on to the latest message from a landing the band hides that button in.
+  it('resolves a landing inside the at-bottom band at the live edge unless the visit stays at the divider', () => {
+    const visit = (
+      geometry: { scrollHeight: number; clientHeight: number; landedTop: number },
+      stayAtDivider?: boolean,
+    ) => {
+      const { scroller } = scrollerHarness({ scrollHeight: geometry.scrollHeight, clientHeight: geometry.clientHeight })
+      const { virtualizer } = virtualizerHarness(scroller, { offset: geometry.landedTop, landedTop: geometry.landedTop })
+      const measured = vi.fn()
+      const executor = new UnreadMarkerBrowserAdapter({
+        getScroller: () => scroller,
+        getVirtualizer: () => virtualizer,
+        getWindowFacts: () => ({ hasRows: true, windowAtLiveEdge: true }),
+        getPassiveContext: () => ({ conversationId: 'room-a', virtualizer }),
+        beginLoop: loopHarness().beginLoop,
+        setMeasuredAtBottom: measured,
+        recordProgrammaticWrite: vi.fn(),
+        stayAtDivider,
+      }).createExecutor({} as LiveEdgeExecutor)
+      return { frame: executor.positionFrame(unreadRequest('start'), lease()), measured: measured.mock.calls }
+    }
+    // Linux WebKit on a phone with the keyboard open: 131 px left below the divider's landing.
+    const phone = { scrollHeight: 1_789, clientHeight: 122, landedTop: 1_536 }
+    // One pixel past the bottom pin's tolerance.
+    const nearBottom = { scrollHeight: 2_000, clientHeight: 600, landedTop: 1_395 }
+    // A taller screen, where the landing is already the bottom.
+    const bottom = { scrollHeight: 1_789, clientHeight: 600, landedTop: 1_189 }
 
-    expect(executor.positionFrame(unreadRequest('start'), lease())).toEqual({
-      kind: 'positioned',
-      scrollTop: 1_536,
-      atLiveEdge: false,
+    expect(visit(phone)).toEqual({
+      frame: { kind: 'positioned', scrollTop: 1_536, atLiveEdge: true },
+      measured: [[true]],
     })
-    expect(measured).toHaveBeenLastCalledWith(true)
-
-    // The same conversation on a taller screen: the browser clamps the divider's landing to the
-    // bottom, so the live edge shows the divider too.
-    const tall = scrollerHarness({ scrollTop: 1_189, scrollHeight: 1_789, clientHeight: 600 })
-    scroller = tall.scroller
-    virtualizer = virtualizerHarness(tall.scroller, { offset: 1_536.5, landedTop: 1_189 }).virtualizer
-    expect(executor.positionFrame(unreadRequest('start'), lease())).toEqual({
-      kind: 'positioned',
-      scrollTop: 1_189,
-      atLiveEdge: true,
+    expect(visit(phone, true)).toEqual({
+      frame: { kind: 'positioned', scrollTop: 1_536, atLiveEdge: false },
+      measured: [[true]],
     })
-    expect(measured).toHaveBeenLastCalledWith(true)
+    expect(visit(nearBottom, true)).toEqual({
+      frame: { kind: 'positioned', scrollTop: 1_395, atLiveEdge: false },
+      measured: [[true]],
+    })
+    expect(visit(bottom, true)).toEqual({
+      frame: { kind: 'positioned', scrollTop: 1_189, atLiveEdge: true },
+      measured: [[true]],
+    })
   })
 
   it('opens the settle window whenever it moves scrollTop, and only then', () => {

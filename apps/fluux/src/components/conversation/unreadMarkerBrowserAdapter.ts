@@ -32,6 +32,13 @@ export interface UnreadMarkerBrowserAdapterOptions {
   /** Re-reads live geometry for presentation that otherwise follows scroll events only. */
   refreshScrollPresentation?: () => void
   log?: (action: string, data?: Record<string, unknown>) => void
+  /**
+   * Set for Jump to last read, which returns the reader to the divider: a landing inside the
+   * at-bottom band stays there. Otherwise such a landing goes on to the latest message, as entry
+   * and the first Scroll to bottom press need: the band hides the Scroll to bottom button, so a
+   * stop there would leave no press to finish on.
+   */
+  stayAtDivider?: boolean
 }
 
 export class UnreadMarkerBrowserAdapter {
@@ -144,11 +151,12 @@ export class UnreadMarkerBrowserAdapter {
     const distanceFromBottom =
       scroller.scrollHeight - scrollTop - scroller.clientHeight
     this.options.setMeasuredAtBottom(distanceFromBottom < AT_BOTTOM_THRESHOLD)
-    // A visit that resolves at the live edge hands over to a bottom pin. Only a landing the browser
-    // already clamped to the bottom keeps its divider in view through that pin: elsewhere in the
-    // at-bottom band the divider sits at the top with unread rows below it, and on a short screen
-    // the pin scrolls it out of view.
-    const atLiveEdge = distanceFromBottom <= BOTTOM_PIN_TOLERANCE
+    // A visit that resolves at the live edge hands over to a bottom pin, which moves the list by the
+    // landing's distance from the bottom. Staying at the divider resolves there only within the
+    // pin's own tolerance, so the pin moves the divider by at most that much.
+    const atLiveEdge = this.options.stayAtDivider
+      ? distanceFromBottom <= BOTTOM_PIN_TOLERANCE
+      : distanceFromBottom < AT_BOTTOM_THRESHOLD
     this.options.recordProgrammaticWrite(request.conversationId)
     // A landing whose content grows below an unmoved scrollTop delivers no scroll event.
     this.options.refreshScrollPresentation?.()
