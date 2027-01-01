@@ -44,7 +44,9 @@ function canRetryDiscovery(result: OmemoRoomDevices): boolean {
 export function RoomOmemoControl({ account, room, policy, connected, revision, onReady, onShowProfile }: Props) {
   const { t } = useTranslation()
   const { client } = useXMPPContext()
-  const registered = useEncryptionSettingsStore(s => s.omemoEnabled && s.omemoRegistered)
+  // Room protection is offered on desktop only. Phones register OMEMO for one-to-one
+  // chats, but private room text has not been qualified there.
+  const registered = useEncryptionSettingsStore(s => s.omemoEnabled && s.omemoRegistered) && platform().shell === 'desktop'
   const [open, setOpen] = useState(false)
   const [confirm, setConfirm] = useState(false)
   const [failed, setFailed] = useState(false)

@@ -1,6 +1,7 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
-import { afterEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { requiresRoomOmemo, roomProtocol, useRoomOmemoPolicy } from '@/e2ee/roomOmemoPolicy'
+import { setPlatformForTesting } from '@/platform'
 import { RoomOmemoControl } from './RoomOmemoControl'
 
 const account = 'me@example.org'
@@ -20,7 +21,12 @@ function Control() {
   const policy = useRoomOmemoPolicy(account, room)
   return <RoomOmemoControl account={account} room={room} policy={policy} connected revision={0} onReady={ready} />
 }
+let restorePlatform: () => void
+beforeEach(() => {
+  restorePlatform = setPlatformForTesting({ shell: 'desktop', os: 'macos' })
+})
 afterEach(() => {
+  restorePlatform()
   cleanup()
   vi.useRealTimers()
   localStorage.clear()
@@ -121,4 +127,16 @@ it('previews a version before enabling and keeps protection when the selected ve
   await screen.findByText('rooms.omemoMismatch')
   expect(requiresRoomOmemo(account, room)).toBe(true)
   expect(ready).toHaveBeenLastCalledWith(false)
+})
+
+// Private room OMEMO is documented for desktops only, although phones now register OMEMO for one-to-one chats.
+it('keeps room protection unavailable on a phone where OMEMO is registered', async () => {
+  restorePlatform()
+  restorePlatform = setPlatformForTesting({ shell: 'mobile', os: 'android' })
+  render(<Control />)
+  fireEvent.click(screen.getByRole('button', { name: /OMEMO/ }))
+  expect(await screen.findByText('contacts.encryption.unavailableNowTitle')).toBeTruthy()
+  expect(screen.getByRole('combobox', { name: 'rooms.omemoProtocol' }).hasAttribute('disabled')).toBe(true)
+  expect(screen.getByText('settings.encryption.omemo.label').hasAttribute('disabled')).toBe(true)
+  expect(resolve).not.toHaveBeenCalled()
 })
