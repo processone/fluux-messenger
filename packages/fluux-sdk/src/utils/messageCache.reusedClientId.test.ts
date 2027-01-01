@@ -741,11 +741,14 @@ describe('selected room corrections through protocol, bindings, store and cache'
   })
 
   // The cache finds a row by its archive id, then by client id, so a row on screen that was never
-  // saved can name a saved row whose client id is that archive id.
-  it('corrects a row on screen with no saved copy and writes no saved row', async () => {
-    await load([], [ours({ id: 'sA', originId: 'w-origin', stanzaId: 'sW', body: 'other client' })])
+  // saved can name a saved row by its client id alone.
+  it.each([
+    ['whose client id is the archive id of the row on screen', { id: 'c-A', stanzaId: 'sA' }, { id: 'sA', originId: 'w-origin', stanzaId: 'sW' }],
+    ['sharing its client id, with no archive id and another origin id', { id: 'X', stanzaId: 'X' }, { id: 'X', originId: 'w-origin' }],
+  ])('corrects a row on screen with no saved copy and writes no saved row %s', async (_case, shown, other) => {
+    await load([], [ours({ ...other, body: 'other client' })])
     roomStore.setState(state => ({ messages: new Map(state.messages).set(ROOM,
-      [ours({ id: 'c-A', originId: 'A', stanzaId: 'sA', body: 'selected', timestamp: new Date(T + 1000) })]) }))
+      [ours({ ...shown, originId: 'A', body: 'selected', timestamp: new Date(T + 1000) })]) }))
     const { module, sent } = localRoomHarness()
     await module.sendCorrection(ROOM, resident()[0], 'edited')
     await settle()

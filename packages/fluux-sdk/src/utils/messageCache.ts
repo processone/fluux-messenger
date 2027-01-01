@@ -3193,8 +3193,9 @@ async function roomApplyCorrection(
   const store = tx.store
   const resolution = await findRoomRowsByReference(store, roomJid, targetId)
   // A lookup falls back to weaker tiers, so without a saved copy of the selected row it can find
-  // another row whose client id is the selected archive id; that row is never written.
-  const existing = resolution?.candidates.find(row => roomMessageAuthor(row, actor) && (!selected || roomRowBelongsToMessage(row, selected)))
+  // another row by its client id alone; a row whose archive or origin id contradicts it is never written.
+  const existing = resolution?.candidates.find(row => roomMessageAuthor(row, actor) &&
+    (!selected || !archiveIdentityConflict(row, selected) && roomRowBelongsToMessage(row, selected)))
   let result: (RoomMessage & MessageImplState) | 'refused' | null | undefined = existing || resolution?.authoritative ? null : undefined
   if (existing && refusesCleartextEdit(existing, updates, scopeJid)) result = 'refused'
   else if (existing) {
