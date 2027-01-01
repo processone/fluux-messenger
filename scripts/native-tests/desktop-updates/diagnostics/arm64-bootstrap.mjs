@@ -240,8 +240,10 @@ export const PROCESS_LISTER='/bin/ps'
 // On macOS, ps -axo pid=,comm= prints each process's first argument: a program started by path shows that
 // path, one started by name shows only the name. Only programs inside our private folder match.
 // A listing counts only when it shows the listing's own ps, under the process number it was started with and
-// the path it was started from, so an empty, cut or differently formatted reading throws instead of passing
-// for "nothing left running". This Node process cannot vouch for the listing: the workflow starts it by name.
+// the path it was started from: that proves the reading came from that ps and prints started paths, so an
+// empty, foreign or name-only reading throws instead of passing for "nothing left running". It does not prove
+// the reading is whole; a failed, timed-out or overflowing read is refused before this check.
+// This Node process cannot vouch for the listing: the workflow starts it by name.
 export function ownedPids(listing,folder,lister) {
   const rows=listing.split('\n').flatMap(row=>{
     const match=/^\s*(\d+)\s+(.+)$/.exec(row)

@@ -1,7 +1,7 @@
 import test from 'node:test'
-import childProcess,{spawn} from 'node:child_process'
+import childProcess from 'node:child_process'
 import {syncBuiltinESMExports} from 'node:module'
-import {EventEmitter,once} from 'node:events'
+import {EventEmitter} from 'node:events'
 import assert from 'node:assert/strict'
 import fsPromises,{appendFile,mkdir,mkdtemp,readFile,readdir,rename,rm,symlink,writeFile} from 'node:fs/promises'
 import {basename,dirname,join} from 'node:path'
@@ -190,7 +190,7 @@ test('The process sweep selects only programs inside the private derived-data fo
     ' 4812 /Applications/Xcode_16.4.app/Contents/Developer/usr/bin/xcodebuild',
   ]
   assert.deepEqual(ownedPids(rows.join('\n'),derived,LISTER_PID),[4810])
-  // An empty, cut, name-only or foreign listing proves nothing about what is still running.
+  // An empty, name-only or foreign listing, or one without its ps row, proves nothing about what is still running.
   assert.throws(()=>ownedPids('',derived,LISTER_PID),/Unverified process listing/)
   assert.throws(()=>ownedPids(rows.filter(row=>row!==` ${LISTER_PID} /bin/ps`).join('\n'),derived,LISTER_PID),/Unverified process listing/)
   assert.throws(()=>ownedPids(` 2207 node\n ${LISTER_PID} ps\n 4810 ProofUITests-Runner\n`,derived,LISTER_PID),/Unverified process listing/)
@@ -199,15 +199,24 @@ test('The process sweep selects only programs inside the private derived-data fo
 })
 
 test('a Node process started by name, as the workflow starts it, clears only its owned program from a real ps listing (goal: verified cleanup when launched by its workflow)',{skip:process.platform!=='darwin'&&'macOS ps only',timeout:30_000},async t=>{
+  const runner=processRunner({jobStartedAt:Date.now()})
   const root=await mkdtemp(join(tmpdir(),'arm64-bootstrap-sweep-'))
+  // The runner's stop ends and awaits every child it started, the launcher included, before their programs go.
+  t.after(async()=>{await runner.stop();await rm(root,{recursive:true,force:true})})
   const derived=join(root,'arm64-bootstrap-derived')
   const owned=join(derived,'Build','Products','ProofUITests-Runner'),sibling=join(`${derived}-copy`,'ProofUITests-Runner')
   // A copied system program is refused by macOS; a link started by its own path is listed by that path.
   for(const program of [owned,sibling]){await mkdir(dirname(program),{recursive:true});await symlink('/bin/sleep',program)}
-  const [ownedChild,siblingChild]=[owned,sibling].map(program=>spawn(program,['60'],{stdio:'ignore'}))
-  t.after(async()=>{for(const child of [ownedChild,siblingChild])child.kill('SIGKILL');await rm(root,{recursive:true,force:true})})
-  const ownedExit=once(ownedChild,'exit')
-  await Promise.all([once(ownedChild,'spawn'),once(siblingChild,'spawn')])
+  const start=program=>{
+    let started
+    const ended=runner.run(program,['60'],{timeoutMs:25_000,onStart:()=>started()})
+    const ready=Promise.race([new Promise(resolve=>{started=resolve}),ended.then(result=>{throw new Error(`Fixture ended before it started: ${JSON.stringify(result)}`)})])
+    return {ready,ended}
+  }
+  const ownedRun=start(owned),siblingRun=start(sibling)
+  let siblingEnded=false
+  siblingRun.ended.then(()=>{siblingEnded=true})
+  await Promise.all([ownedRun.ready,siblingRun.ready])
   const script=`
     const [bootstrap,supervisor,folder]=process.argv.slice(1)
     const {execFileSync}=await import('node:child_process')
@@ -218,15 +227,12 @@ test('a Node process started by name, as the workflow starts it, clears only its
     catch(error) {console.log(JSON.stringify({self,reason:error.reason??'unclassified'}))}
     finally {await runner.stop()}`
   const modules=['./arm64-bootstrap.mjs','./diagnostic-process.mjs'].map(path=>new URL(path,import.meta.url).href)
-  const launch=spawn('node',['--input-type=module','--eval',script,...modules,derived],{env:{...process.env,PATH:`${dirname(process.execPath)}:${process.env.PATH}`},stdio:['ignore','pipe','inherit']})
-  let output=''
-  launch.stdout.on('data',chunk=>{output+=chunk})
-  const [code]=await once(launch,'close')
-  assert.equal(code,0)
-  assert.deepEqual(JSON.parse(output),{self:'node',owned:1})
-  assert.deepEqual(await ownedExit,[null,'SIGKILL'])
-  assert.equal(siblingChild.exitCode,null)
-  assert.equal(siblingChild.signalCode,null)
+  const launch=await runner.run('node',['--input-type=module','--eval',script,...modules,derived],{env:{...process.env,PATH:`${dirname(process.execPath)}:${process.env.PATH}`},timeoutMs:20_000,capture:true})
+  assert.equal(launch.exitCode,0,launch.stderr)
+  assert.deepEqual(JSON.parse(launch.stdout),{self:'node',owned:1})
+  const ownedEnd=await ownedRun.ended
+  assert.deepEqual([ownedEnd.signal,ownedEnd.timedOut],['SIGKILL',false])
+  assert.equal(siblingEnded,false)
 })
 
 test('Child processes get the original private environment without credential-like variables (goal: no secret values)',()=>{
