@@ -15,6 +15,7 @@ vi.mock('@/utils/featureFlags', () => ({ isFeatureEnabled: () => false }))
 import { render, screen, fireEvent, waitFor, act, within } from '@testing-library/react'
 import { RoomView } from './RoomView'
 import { setRoomOmemo } from '@/e2ee/roomOmemoPolicy'
+import { setPlatformForTesting } from '@/platform'
 import { DRAFT_SAVE_DELAY_MS } from '@/constants/ui'
 import { useConversationDraft } from '@/hooks/useConversationDraft'
 import { useMessageHoverState } from '@/hooks/useMessageHoverState'
@@ -159,6 +160,8 @@ vi.mock('@fluux/sdk', async (importOriginal) => ({
   canSaveMessage: (await importOriginal<typeof import('@fluux/sdk')>()).canSaveMessage,
   findSavedEntry: (await importOriginal<typeof import('@fluux/sdk')>()).findSavedEntry,
   savedStore: (await importOriginal<typeof import('@fluux/sdk')>()).savedStore,
+  // On desktop the message list subscribes to live arrivals; keep the real chat store.
+  chatStore: (await importOriginal<typeof import('@fluux/sdk')>()).chatStore,
   findRoomMessageLink: (await importOriginal<typeof import('@fluux/sdk')>()).findRoomMessageLink,
   getResource: (await importOriginal<typeof import('@fluux/sdk')>()).getResource,
   findMentionRanges: (await importOriginal<typeof import('@fluux/sdk')>()).findMentionRanges,
@@ -721,6 +724,7 @@ describe('RoomView', () => {
     mockSendText = 'https://example.org/private'
     mockSendMessage.mockResolvedValue('protected-id')
     setRoomOmemo(mockAccount, mockActiveRoom.jid, true)
+    const restorePlatform = setPlatformForTesting({ shell: 'desktop', os: 'macos' })
     const { unmount } = render(<RoomView />)
     try {
       await screen.findByText('settings.encryption.omemoDevices.protocol.legacy')
@@ -729,6 +733,7 @@ describe('RoomView', () => {
       expect(mockSendMessage).toHaveBeenCalledExactlyOnceWith(mockActiveRoom.jid, mockSendText, { requireOmemoRoom: true })
       expect(mockLinkPreview).not.toHaveBeenCalled()
     } finally {
+      restorePlatform()
       unmount()
       setRoomOmemo(mockAccount, mockActiveRoom.jid, false)
       mockAccount = null
