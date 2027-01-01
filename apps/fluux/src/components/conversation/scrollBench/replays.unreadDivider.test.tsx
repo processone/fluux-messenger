@@ -37,6 +37,8 @@ function mountPhoneConversation() {
 }
 
 const pill = () => document.querySelector<HTMLElement>('[data-jump-to-last-read] button')
+const dividerInRow = () => bench.element()
+  .querySelector(`[data-message-row-id="${DIVIDER}"] [data-new-message-marker]`)
 const scrollToBottom = () => document.querySelector<HTMLElement>('button[aria-label="chat.scrollToBottom"]')!
 
 it('U1 Jump to last read stays at a divider that lands inside the at-bottom band, through the composer growing', () => {
@@ -47,12 +49,14 @@ it('U1 Jump to last read stays at a divider that lands inside the at-bottom band
 
   fireEvent.click(pill()!)
   bench.scroller.settle()
+  expect(dividerInRow()).not.toBeNull()
   expect(bench.viewportTop(DIVIDER)).toBe(0)
   expect(bench.distanceFromEnd(), 'the landing, 131 px short of the latest message').toBe(131)
 
   // The composer grows after the visit has settled and takes 48 px from the list.
   bench.scroller.setViewportHeight(74)
   bench.scroller.settle()
+  expect(dividerInRow()).not.toBeNull()
   expect(bench.viewportTop(DIVIDER)).toBe(0)
   expect(bench.distanceFromEnd()).toBe(179)
 })

@@ -2616,8 +2616,8 @@ export function useMessageListScroll({
   }, [scrollToBottom, scrollToTop])
 
   // Public jump-to-last-read entry point: issue the controller-owned unread request conversation
-  // entry uses, except that a landing near the bottom stays at the divider. No-op without a live
-  // marker.
+  // entry uses, except that a landing inside the at-bottom band settles at the divider instead of
+  // handing over to the live edge. No-op without a live marker.
   const scrollToMarker = useCallback(() => {
     if (!firstNewMessageId) return
     engine.session.recordUserInput(conversationId, Date.now())
