@@ -94,7 +94,7 @@ import { checkForMention, mentionsAll } from '../mentionDetection'
 import { parsePollElement, parsePollClosedElement } from '../poll'
 import { logWarn } from '../logger'
 import { parseXMPPError, formatXMPPError, UNCONFIRMED_DELIVERY_ERROR } from '../../utils/xmppError'
-import { archiveReference, chatMessageAuthor, senderReference } from '../../utils/messageIdentity'
+import { archiveReference, chatMessageAuthor, messageReferences, resolveMessageReference, selectRoomReference, senderReference } from '../../utils/messageIdentity'
 import { signalAuthentication } from '../../utils/signalAuthentication'
 import type { MAM } from './MAM'
 import type { CorrectionReceipts } from './CorrectionReceipts'
@@ -1136,18 +1136,26 @@ export class Chat extends BaseModule {
   }
 
   /**
-   * The one outgoing room row a correction names, resident or not. A client id can repeat across
-   * occupants, so the lookup is qualified by the sender the row was sent under (the selected row's,
-   * else our current nickname), and the row must agree with every identity the selected row
-   * carries. Undefined when no single row qualifies.
+   * The one outgoing room row a correction names. It is looked up by the strongest identity the
+   * selected row carries, since rows can share a client id, and a client id is qualified by the
+   * sender the row was sent under (the selected row's, else our current nickname). The row must be
+   * ours and agree with every identity the selected row carries. The resident window answers first,
+   * so editing a row on screen needs no cache read; a row that left it comes from the cache.
+   * Undefined when no single row qualifies.
    */
   private async roomCorrectionOriginal(to: string, reference: string, selected?: Partial<RoomMessage>): Promise<RoomMessage | undefined> {
     const room = getBareJid(to)
     const nickname = this.deps.stores?.room.getRoom(room)?.nickname
     const from = selected?.from ?? (nickname ? `${room}/${nickname}` : '')
-    const row = from ? await this.deps.stores?.room.getMessageByReference?.(room, reference, [], from) : null
-    const agrees = (key: 'occupantId' | 'originId' | 'stanzaId') => !selected?.[key] || !row?.[key] || selected[key] === row[key]
-    return row?.isOutgoing && agrees('occupantId') && agrees('originId') && agrees('stanzaId') ? row : undefined
+    if (!from) return undefined
+    const key = messageReferences({ ...selected, id: reference }, 'archive-first')[0]
+    const qualifies = (row: RoomMessage | null | undefined): row is RoomMessage => !!row?.isOutgoing &&
+      (['occupantId', 'originId', 'stanzaId'] as const).every(field => !selected?.[field] || !row[field] || selected[field] === row[field])
+    const resident = this.deps.stores?.room.getAllRoomMessages?.()?.find(entry => entry.jid === room)?.messages ?? []
+    const onScreen = selectRoomReference(resolveMessageReference(resident, key, 'archive-first'), from, true)
+    if (onScreen) return qualifies(onScreen) ? onScreen : undefined
+    const stored = await this.deps.stores?.room.getMessageByReference?.(room, key, [], from)
+    return qualifies(stored) ? stored : undefined
   }
 
   private isOmemoRoom(to: string): boolean {
@@ -2078,13 +2086,13 @@ export class Chat extends BaseModule {
     // XEP-0045 §7.5: if the target is a whisper, address the correction privately
     // to the one occupant (type=chat to room/nick + muc#user + no-store) instead of
     // broadcasting to the room. Throws WhisperCounterpartGoneError if they have left.
-    const whisper = roomOriginal ? this.resolveWhisperRouting(to, originalMessageId, roomOriginal) : null
+    const whisper = roomOriginal ? this.resolveWhisperRouting(to, roomOriginal.id, roomOriginal) : null
     const isWhisper = whisper !== null
     const recipient = isWhisper ? whisper.recipient : (type === 'chat' ? getBareJid(to) : to)
     const wireType: 'chat' | 'groupchat' = isWhisper ? 'chat' : type
     const referenceId = isWhisper
       ? whisper.referenceId
-      : senderReference({ originId: original?.originId, id: originalMessageId })
+      : senderReference({ originId: original?.originId, id: roomOriginal?.id ?? originalMessageId })
 
     // Build the body text, preserving user text when there's an attachment
     let bodyText = newBody
@@ -2215,7 +2223,8 @@ export class Chat extends BaseModule {
         correctionRevision: { ids: [`id:${correctionStanzaId}`, `origin:${correctionStanzaId}`], supersedes: [], receiveOrder },
       }
       if (roomOriginal) {
-        this.deps.emitSDK('room:message-updated', { roomJid: to, messageId: originalMessageId, updates, correctionActor: { actorJid: roomOriginal.from, actorOccupantId: roomOriginal.occupantId } })
+        // The strongest identity keeps the update on this row when another of ours shares its client id.
+        this.deps.emitSDK('room:message-updated', { roomJid: to, messageId: messageReferences(roomOriginal, 'archive-first')[0], updates, correctionActor: { actorJid: roomOriginal.from, actorOccupantId: roomOriginal.occupantId } })
       } else {
         this.deps.emitSDK('chat:message-updated', { conversationId: to, messageId: originalMessageId, ...(typeof target !== 'string' && { target }), updates, correctionActor: { actorJid: original?.from ?? getBareJid(jid ?? '') } })
       }

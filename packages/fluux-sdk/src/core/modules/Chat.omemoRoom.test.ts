@@ -212,7 +212,7 @@ describe('room corrections', () => {
     const selected: RoomMessage = { ...plainRow, id: 'client-1', originId: 'origin-1', from: `${room}/oldnick`, nick: 'oldnick' }
     const getMessageByReference = storeRows(stores, [selected])
     await chat.sendCorrection(room, selected, 'edited public text')
-    expect(getMessageByReference).toHaveBeenCalledWith(room, 'client-1', [], `${room}/oldnick`)
+    expect(getMessageByReference).toHaveBeenCalledWith(room, 'origin-1', [], `${room}/oldnick`)
     expect(wire).toHaveLength(1)
     expect(wire[0].getChild('replace')?.attrs.id).toBe('origin-1')
     expect(wire[0].getChildText('body')).toBe('edited public text')
@@ -236,10 +236,11 @@ describe('room corrections', () => {
     expect(wire).toHaveLength(0)
   })
 
-  it('writes no correction when the room becomes protected while the original is looked up', async () => {
+  it('writes no correction when the room becomes protected as the write begins', async () => {
     const { chat, wire, state, stores } = setup()
     state.pinned = false
-    Object.assign(stores.room, { getMessageByReference: vi.fn(async () => { state.pinned = true; return plainRow }) })
+    storeRows(stores, [plainRow])
+    state.preflight = () => { state.pinned = true }
     await expect(chat.sendCorrection(room, 'sent-1', 'edited text')).rejects.toMatchObject({ name: 'E2EEEncryptionRequiredError' })
     expect(wire).toHaveLength(0)
   })

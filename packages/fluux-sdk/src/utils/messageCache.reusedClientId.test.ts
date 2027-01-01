@@ -14,6 +14,8 @@ import * as searchIndex from './searchIndex'
 import { _clearRetractedIdentitiesForTesting } from './retractedIdentities'
 import { _resetStorageScopeForTesting, buildScopedStorageKey, setStorageScopeJid } from './storageScope'
 import { chatStore } from '../stores/chatStore'
+import { roomStore } from '../stores/roomStore'
+import { createDefaultStoreBindings } from '../core/defaultStoreBindings'
 import { Chat } from '../core/modules/Chat'
 import { MAM } from '../core/modules/MAM'
 import type { ModuleDependencies } from '../core/modules/BaseModule'
@@ -581,7 +583,7 @@ describe('selected local actions through protocol, bindings, store and cache', (
     expect(rows[0].isRetracted).toBeFalsy()
     if (action === 'correction') {
       expect(rows[1]).toMatchObject({ body: 'edited second', originalBody: 'second' })
-      expect(sent[0].getChild('replace')?.attrs.id).toBe('X')
+    expect(sent[0].getChild('replace')?.attrs.id).toBe('X')
     } else {
       expect(rows[1].isRetracted).toBe(true)
       expect(sent[0].getChild('retract')?.attrs.id).toBe('X')
@@ -596,5 +598,64 @@ describe('selected local actions through protocol, bindings, store and cache', (
     await settle()
     expect((chatStore.getState().messages.get(CONV) ?? []).map(row => !!row.isRetracted)).toEqual([false, true])
     expect((await stored()).map(row => !!row.isRetracted)).toEqual([false, true])
+  })
+})
+
+function localRoomHarness() {
+  const handlers = new Map<keyof SDKEvents, (payload: never) => void>()
+  const source: SDKEventSource = {
+    subscribe(event, handler) {
+      handlers.set(event, handler as (payload: never) => void)
+      return () => { handlers.delete(event) }
+    },
+  }
+  createStoreBindings(source, () => ({ chat: chatStore.getState(), room: roomStore.getState() }) as StoreRefs)
+  const sent: Element[] = []
+  const deps: ModuleDependencies = {
+    stores: createDefaultStoreBindings(),
+    presence: createPresenceReader(),
+    sendStanza: async stanza => { sent.push(stanza) },
+    sendIQ: async () => xml('iq'),
+    getCurrentJid: () => `${SCOPE}/web`,
+    getXmpp: () => null,
+    emit: () => {},
+    emitSDK: (event, payload) => { handlers.get(event)?.(payload as never) },
+  }
+  return { module: new Chat(deps, new MAM(deps)), sent }
+}
+
+describe('selected room corrections through protocol, bindings, store and cache', () => {
+  const ours = (over: Partial<RoomMessage>) => room({ from: `${ROOM}/me`, nick: 'me', isOutgoing: true, ...over })
+  const bodies = (rows: RoomMessage[]) => rows.map(row => row.body)
+  beforeEach(async () => {
+    roomStore.getState().reset()
+    roomStore.getState().addRoom({ jid: ROOM, name: 'room', nickname: 'me', joined: true, occupants: new Map(),
+      unreadCount: 0, mentionsCount: 0, typingUsers: new Set(), isBookmarked: false })
+    await cache.saveMessages('room', [ours({ stanzaId: 's1', body: 'first' }), ours({ stanzaId: 's2', body: 'second', timestamp: new Date(T + 1000) })])
+    await roomStore.getState().loadMessagesFromCache(ROOM)
+  })
+  const selectedSecond = () => roomStore.getState().messages.get(ROOM)!.find(row => row.stanzaId === 's2')!
+
+  // Two rows of ours can share a client id; the archive id of the selected one tells them apart.
+  it('corrects the selected row of two sharing a client id, and names its sender id on the wire', async () => {
+    const { module, sent } = localRoomHarness()
+    await module.sendCorrection(ROOM, selectedSecond(), 'edited second')
+    await settle()
+    expect(sent[0].getChild('replace')?.attrs.id).toBe('X')
+    expect(bodies(roomStore.getState().messages.get(ROOM) ?? [])).toEqual(['first', 'edited second'])
+    expect(bodies(await cache.getMessages('room', ROOM, {}))).toEqual(['first', 'edited second'])
+  })
+
+  // As on main, editing a row on screen needs no cache read, so it works while the cache cannot be read.
+  it('corrects a resident row while the cache cannot be read', async () => {
+    const read = vi.spyOn(cache, 'getMessageByReference').mockRejectedValue(new Error('IndexedDB unavailable'))
+    try {
+      const { module, sent } = localRoomHarness()
+      await module.sendCorrection(ROOM, selectedSecond(), 'edited second')
+      expect(sent.map(stanza => stanza.getChildText('body'))).toEqual(['edited second'])
+      expect(bodies(roomStore.getState().messages.get(ROOM) ?? [])).toEqual(['first', 'edited second'])
+    } finally {
+      read.mockRestore()
+    }
   })
 })
