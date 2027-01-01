@@ -12,8 +12,11 @@ vi.mock('@fluux/sdk', () => ({ useXMPPContext: () => ({ client: { e2ee: manager 
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }))
 
 it('requires explicit confirmation and scopes the notice to the account and room', async () => {
-  const renderNotice = (account: string) => <SessionRepairNotice account={account} conversation="room@conference.test" />
+  const renderNotice = (account: string, conversation = 'room@conference.test') =>
+    <SessionRepairNotice account={account} conversation={conversation} />
   const view = render(renderNotice('other@test'))
+  expect(screen.queryByRole('button')).toBeNull()
+  view.rerender(renderNotice('me@test', 'other-room@conference.test'))
   expect(screen.queryByRole('button')).toBeNull()
   view.rerender(renderNotice('me@test'))
   expect(screen.getByText(/alice@test/)).toBeVisible()
