@@ -3,6 +3,7 @@ import { E2EEPluginError, InMemoryStorageBackend, createPluginStorage, type Plug
 import {
   TRUST_SEAL_STORAGE_KEY,
   canonicalJson,
+  prepareTrustSeal,
   sealTrustState,
   verifyTrustStateSeal,
 } from './trustStateIntegrity'
@@ -84,6 +85,33 @@ describe('verifyTrustStateSeal: key-unavailable classification', () => {
     }
     const res = await verifyTrustStateSeal(storage, records, decryptUnavailable, OWN_PUBLIC, OWN_FP)
     expect(res.status).toBe('compromised')
+  })
+})
+
+describe('recovery of signed verification changes', () => {
+  it('accepts a matching prepared seal after the records write and checks later changes', async () => {
+    records.setDecision(PEER, PEER_FP, 'verified')
+    await seal()
+    await records.saveDecisions([{ peer: PEER, fingerprint: PEER_FP, decision: 'untrusted' }])
+    await prepareTrustSeal(storage, records, passthroughEncrypt, OWN_PUBLIC)
+    expect(await verify()).toEqual({ status: 'sealed' })
+    records.setDecision(PEER, PEER_FP, 'verified')
+    expect((await verify()).status).toBe('compromised')
+  })
+
+  it('detects removal of a pending publication even when its decision is intact', async () => {
+    await records.saveDecisions([{ peer: PEER, fingerprint: PEER_FP, decision: 'verified' }])
+    await seal()
+    await records.acknowledgePublication(records.publicationToken())
+    expect(await verify()).toEqual({ status: 'compromised', details: ['pending verification publications differ'] })
+  })
+
+  it('keeps a later removal pending when a previous verification is acknowledged', async () => {
+    await records.saveDecisions([{ peer: PEER, fingerprint: PEER_FP, decision: 'verified' }])
+    const earlier = records.publicationToken()
+    await records.saveDecisions([{ peer: PEER, fingerprint: PEER_FP, decision: 'tofu' }])
+    await records.acknowledgePublication(earlier)
+    expect(records.pendingPublications()).toEqual({ [PEER]: [PEER_FP] })
   })
 })
 

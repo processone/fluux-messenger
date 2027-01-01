@@ -52,6 +52,8 @@ export interface TrustRecordsData {
   peers: Record<string, Record<string, KeyTrustRecord>>
   /** Contact bare JID → certificates that failed validation. */
   rejections: Record<string, CertRejection[]>
+  /** Keys whose local verification change still needs a PEP acknowledgement. */
+  pendingPublications?: Record<string, string[]>
   /** Highest verification-sync version applied or reserved; `-1` when none. */
   syncVersion: number
   /**
@@ -183,6 +185,8 @@ export function parseTrustRecords(bytes: Uint8Array): TrustRecordsData | null {
     data.syncVersion = parsed.syncVersion
   }
   data.setsAdopted = parsed.setsAdopted === true
+  const publications = parseKeyLists(parsed.pendingPublications)
+  if (Object.keys(publications).length) data.pendingPublications = publications
   const pending = parseKeyLists(parsed.pendingReturns)
   if (Object.keys(pending).length) data.pendingReturns = pending
   const accountHolds = parseKeyLists(parsed.accountHolds)
@@ -309,6 +313,8 @@ export class TrustRecordStore {
   /** The records as `storage` holds them (see the module comment). */
   private saved: TrustRecordsData = emptyTrustRecords()
   private storage: PluginStorage | null = null
+  /** Prepare a signed recovery copy before committing a change to the records. */
+  prepareSeal?: (storage: PluginStorage, state: TrustStateReading) => Promise<(() => Promise<void>) | undefined>
   private writes: Promise<void> = Promise.resolve()
   /**
    * Bumped each time every record is replaced at once (`setData`): a failed
@@ -360,6 +366,13 @@ export class TrustRecordStore {
   /** Wait for every write queued so far. */
   flush(): Promise<void> {
     return this.writes
+  }
+
+  /** Keep deferred seal writes in the same order as decision commits. */
+  async sealSaved(write: (state: TrustStateReading) => Promise<void>): Promise<void> {
+    const operation = this.writes.then(() => write(this.savedState()))
+    this.writes = operation.catch(() => {})
+    await operation
   }
 
   subscribe(listener: TrustRecordsListener): () => void {
@@ -423,8 +436,12 @@ export class TrustRecordStore {
    * comment). Read it after {@link flush} to include the writes queued so far.
    */
   savedState(): TrustStateReading {
-    const saved = this.saved
+    return this.reading(this.saved)
+  }
+
+  private reading(saved: TrustRecordsData): TrustStateReading {
     return {
+      pendingPublications: () => parseKeyLists(saved.pendingPublications),
       decisions: () => decisionsOf(saved),
       syncVersion: () => saved.syncVersion,
       setsAdopted: () => saved.setsAdopted,
@@ -522,7 +539,7 @@ export class TrustRecordStore {
     if (!pendingReturns[peer].length) delete pendingReturns[peer]
     this.data = { ...this.data, pendingReturns }
     try {
-      await this.persist()
+      await this.persist(true)
     } catch (error) {
       if (replacements === this.replacements) this.holdReturns(peer, [fp])
       throw error
@@ -545,7 +562,7 @@ export class TrustRecordStore {
    * Apply decisions to the records in memory. Returns the write that saves
    * them, or null when none of them changed anything.
    */
-  private recordDecisions(changes: readonly KeyDecisionChange[], now: string): Promise<void> | null {
+  private recordDecisions(changes: readonly KeyDecisionChange[], now: string, local = false): Promise<void> | null {
     const peers = new Set<string>()
     let verified = false
     let next: Record<string, Record<string, KeyTrustRecord>> | null = null
@@ -564,7 +581,18 @@ export class TrustRecordStore {
       if (current === 'verified' || change.decision === 'verified') verified = true
     }
     if (!next) return null
-    return this.commitPeers(next, peers, verified)
+    if (local && verified) {
+      const pending = this.pendingPublications()
+      for (const { peer, fingerprint } of changes) {
+        const fp = canonicalFingerprint(fingerprint)
+        if (!fp) continue
+        if ((next[peer]?.[fp]?.decision === 'verified') !== this.isVerified(peer, fp)) {
+          pending[peer] = [...new Set([...(pending[peer] ?? []), fp])].sort()
+        }
+      }
+      this.data = { ...this.data, pendingPublications: pending }
+    }
+    return this.commitPeers(next, peers, verified, local)
   }
 
   /**
@@ -576,13 +604,18 @@ export class TrustRecordStore {
   async saveDecisions(changes: readonly KeyDecisionChange[], now: string = new Date().toISOString()): Promise<void> {
     const before = this.data.peers
     const replacements = this.replacements
-    const write = this.recordDecisions(changes, now)
+    const previous = this.data.pendingPublications
+    const write = this.recordDecisions(changes, now, true)
+    const pending = this.data.pendingPublications
     if (!write) return
     const after = this.data.peers
     try {
       await write
     } catch (err) {
-      if (this.replacements === replacements) this.restoreDecisions(before, after)
+      if (this.replacements === replacements) {
+        if (this.data.pendingPublications === pending) this.data = { ...this.data, pendingPublications: previous }
+        this.restoreDecisions(before, after)
+      }
       throw err
     }
   }
@@ -603,10 +636,34 @@ export class TrustRecordStore {
     this.emit({ peers: [peer], decisions: false, verified: false, syncVersion: false, loaded: false })
   }
 
-  setSyncVersion(version: number): void {
+  pendingPublications(): Record<string, string[]> {
+    return parseKeyLists(this.data.pendingPublications)
+  }
+
+  /** A later decision, even about the same key, belongs to another publish. */
+  publicationToken(): object | undefined {
+    return this.data.pendingPublications
+  }
+
+  async acknowledgePublication(token: object | undefined): Promise<void> {
+    if (!token || token !== this.data.pendingPublications) return
+    const pending = this.data.pendingPublications
+    const replacements = this.replacements
+    this.data = { ...this.data, pendingPublications: undefined }
+    try {
+      await this.persist(true)
+    } catch (error) {
+      if (this.replacements === replacements) {
+        this.data = { ...this.data, pendingPublications: unionKeyLists(pending ?? {}, this.pendingPublications()) }
+      }
+      throw error
+    }
+  }
+
+  setSyncVersion(version: number, publishing = false): void {
     if (version === this.data.syncVersion) return
     this.data = { ...this.data, syncVersion: version }
-    this.persist()
+    this.persist(publishing)
     this.emit({ peers: [], decisions: false, verified: false, syncVersion: true, loaded: false })
   }
 
@@ -682,10 +739,11 @@ export class TrustRecordStore {
     next: TrustRecordsData['peers'],
     peers: ReadonlySet<string>,
     verified: boolean,
+    local = false,
   ): Promise<void> {
     this.data = { ...this.data, peers: next }
     for (const peer of peers) this.decisionViews.delete(peer)
-    const write = this.persist()
+    const write = this.persist(local)
     this.emit({ peers: [...peers], decisions: true, verified, syncVersion: false, loaded: false })
     return write
   }
@@ -714,16 +772,21 @@ export class TrustRecordStore {
    * Returns that write: it rejects when the write fails, which also reaches
    * {@link onPersistError}.
    */
-  private persist(): Promise<void> {
+  private persist(seal = false): Promise<void> {
     const storage = this.storage
     if (!storage) return Promise.resolve()
     const data = this.data
     const bytes = serializeTrustRecords(data)
-    const write = this.writes
-      .then(() => storage.put(TRUST_RECORDS_STORAGE_KEY, bytes))
-      .then(() => {
-        if (this.storage === storage) this.saved = data
-      })
+    const write = this.writes.then(async () => {
+      // Intervening writes also carry the pending changes in the same blob.
+      const finish = (seal || data.pendingPublications) && this.storage === storage
+        ? await this.prepareSeal?.(storage, this.reading(data))
+        : undefined
+      await storage.put(TRUST_RECORDS_STORAGE_KEY, bytes)
+      if (this.storage === storage) this.saved = data
+      // The records are committed. If promotion fails, the signed copy survives.
+      if (finish) await finish().catch(error => this.onPersistError?.(error))
+    })
     this.writes = write.catch((err: unknown) => {
       this.onPersistError?.(err)
     })

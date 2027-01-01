@@ -1509,7 +1509,11 @@ describe('SequoiaPgpPlugin', () => {
       let started!: () => void
       const encrypting = new Promise<void>(resolve => { started = resolve })
       plugin = new SequoiaPgpPlugin({ ...desktopHost(), invoke: async (cmd, args) => {
-        if (cmd === 'openpgp_encrypt') { started(); await gate }
+        // Stall the outgoing message only. Saving the refusal also encrypts a local seal.
+        if (cmd === 'openpgp_encrypt' && (args?.recipientPublicArmored as string[]).length > 1) {
+          started()
+          await gate
+        }
         return fake.invoke(cmd, args)
       } })
       await plugin.init(built.ctx)
@@ -2503,9 +2507,10 @@ describe('SequoiaPgpPlugin', () => {
         bobPep.announce(keys)
         await plugin.probePeer(PEER)
         await plugin.setIdentityTrust(PEER, keys[0].fingerprint, 'verified')
-        // The publication of the verified keys that follows changes the sync
-        // state, which postpones the seal.
+        // The decision is sealed immediately. Also wait for its publication
+        // before testing failures of subsequent writes.
         await vi.waitFor(async () => {
+          expect(trustRecordsOf().publicationToken()).toBeUndefined()
           expect(getTrustStateStatus()).toBe('sealed')
           expect(await storage.get(TRUST_SEAL_STORAGE_KEY)).not.toBeNull()
         }, { timeout: 10_000 })
@@ -7025,6 +7030,46 @@ describe('SequoiaPgpPlugin', () => {
     // The last seal is written while the account leaves; a publish timer
     // expiring meanwhile used to reserve a newer version after the seal read
     // the records, and the next start reported the state as compromised.
+    it('recovers a saved verification removal before its first publication', async () => {
+      vi.useFakeTimers()
+      const restarted = new SequoiaPgpPlugin({ ...desktopHost(), invoke: fake.invoke })
+      try {
+        const me = 'me@example.com'
+        const peer = 'dave@example.com'
+        const fp = '5D0E000000000000000000000000000000000026'
+        ownKey(fp)
+        const built = makeContext(me)
+        const server = serverNodes(built)
+        server.nodes.sets = setsItem(fp, { [peer]: [DAVE_FP] }, 3)
+        installDavePep(built).announce([validDaveKey(DAVE_FP)])
+        await plugin.init(built.ctx)
+        await vi.advanceTimersByTimeAsync(1000)
+        await plugin.probePeer(peer)
+        await plugin.setIdentityTrust(peer, DAVE_FP, 'untrusted')
+
+        // Only writes completed when the user decision resolved survive.
+        const next = makeContext(me)
+        for (const key of await built.ctx.storage.list('')) {
+          await next.ctx.storage.put(key, (await built.ctx.storage.get(key))!)
+        }
+        const again = serverNodes(next)
+        again.nodes.sets = server.nodes.sets
+        await plugin.shutdown()
+        await restarted.init(next.ctx)
+        await vi.advanceTimersByTimeAsync(1500)
+        expect(getTrustStateStatus(restarted)).toBe('sealed')
+        expect(trustRecordsOf(restarted).decisionOf(peer, DAVE_FP)).toBe('untrusted')
+        expect(decodePublished(again.nodes.sets!)).toMatchObject({ version: 4, verified: {} })
+        expect(trustRecordsOf(restarted).pendingPublications()).toEqual({})
+        again.notify(SETS_NODE)
+        await vi.advanceTimersByTimeAsync(1000)
+        expect(setsPublishes(next.published)).toHaveLength(1)
+      } finally {
+        await restarted.shutdown()
+        vi.useRealTimers()
+      }
+    })
+
     it('stops publishing before the last seal of a shutdown, so the next start finds the state sealed', async () => {
       vi.useFakeTimers()
       try {

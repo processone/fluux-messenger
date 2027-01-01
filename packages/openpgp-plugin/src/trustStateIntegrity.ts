@@ -24,6 +24,8 @@ import { parseKeyLists } from './trustRecords'
 import type { KeyDecision, TrustStateVerdict } from './trustTypes'
 import type { DecryptFn, EncryptFn } from './verificationSync'
 
+/** Signed next state, written before its records and removed after promotion. */
+const PREPARED_SEAL = 'trust-seal-next'
 /** Plugin storage key of the armored seal. */
 export const TRUST_SEAL_STORAGE_KEY = 'trust-seal'
 /** Plugin storage key of the flag saying a seal was written for this account. */
@@ -37,6 +39,7 @@ interface TrustStateSealPayload {
   setsAdopted: boolean
   /** Absent from a seal written before held keys were synced: none then. */
   accountHolds?: Record<string, string[]>
+  pendingPublications?: Record<string, string[]>
   pendingReturns?: Record<string, string[]>
 }
 
@@ -50,6 +53,7 @@ export interface TrustStateReading {
   setsAdopted(): boolean
   /** The keys held on the account's devices, in the form `parseKeyLists` gives. */
   accountHolds(): Record<string, string[]>
+  pendingPublications?(): Record<string, string[]>
   pendingReturns?(): Record<string, string[]>
 }
 
@@ -59,11 +63,13 @@ export function copyTrustState(records: TrustStateReading): TrustStateReading {
   const syncVersion = records.syncVersion()
   const setsAdopted = records.setsAdopted()
   const accountHolds = canonicalJson(records.accountHolds())
+  const publications = canonicalJson(records.pendingPublications?.() ?? {})
   const pending = canonicalJson(records.pendingReturns?.() ?? {})
   return {
     decisions: () => JSON.parse(decisions) as Record<string, Record<string, KeyDecision>>,
     syncVersion: () => syncVersion,
     setsAdopted: () => setsAdopted,
+    pendingPublications: () => JSON.parse(publications),
     pendingReturns: () => JSON.parse(pending) as Record<string, string[]>,
     accountHolds: () => JSON.parse(accountHolds) as Record<string, string[]>,
   }
@@ -75,6 +81,7 @@ export function sameTrustState(a: TrustStateReading, b: TrustStateReading): bool
     canonicalJson(a.decisions()) === canonicalJson(b.decisions()) &&
     a.syncVersion() === b.syncVersion() &&
     a.setsAdopted() === b.setsAdopted() &&
+    canonicalJson(a.pendingPublications?.() ?? {}) === canonicalJson(b.pendingPublications?.() ?? {}) &&
     canonicalJson(a.pendingReturns?.() ?? {}) === canonicalJson(b.pendingReturns?.() ?? {}) &&
     canonicalJson(a.accountHolds()) === canonicalJson(b.accountHolds())
   )
@@ -107,6 +114,30 @@ export async function sealTrustState(
   encryptFn: EncryptFn,
   ownPublicArmored: string,
 ): Promise<void> {
+  const seal = await createSeal(records, encryptFn, ownPublicArmored)
+  await writeSeal(storage, seal)
+}
+
+async function writeSeal(storage: PluginStorage, seal: Uint8Array): Promise<void> {
+  await storage.put(TRUST_SEAL_STORAGE_KEY, seal)
+  await storage.put(TRUST_SEAL_WRITTEN_STORAGE_KEY, encodeText('1'))
+}
+
+export async function prepareTrustSeal(
+  storage: PluginStorage,
+  records: TrustStateReading,
+  encryptFn: EncryptFn,
+  ownPublicArmored: string,
+): Promise<() => Promise<void>> {
+  const seal = await createSeal(records, encryptFn, ownPublicArmored)
+  await storage.put(PREPARED_SEAL, seal)
+  return async () => {
+    await writeSeal(storage, seal)
+    await storage.delete(PREPARED_SEAL)
+  }
+}
+
+async function createSeal(records: TrustStateReading, encryptFn: EncryptFn, ownPublicArmored: string): Promise<Uint8Array> {
   const payload: TrustStateSealPayload = {
     v: 2,
     sealedAt: new Date().toISOString(),
@@ -114,11 +145,11 @@ export async function sealTrustState(
     syncVersion: records.syncVersion(),
     setsAdopted: records.setsAdopted(),
     accountHolds: records.accountHolds(),
+    pendingPublications: records.pendingPublications?.(),
     pendingReturns: records.pendingReturns?.(),
   }
   const armored = await encryptFn(JSON.stringify(payload), ownPublicArmored)
-  await storage.put(TRUST_SEAL_STORAGE_KEY, encodeText(armored))
-  await storage.put(TRUST_SEAL_WRITTEN_STORAGE_KEY, encodeText('1'))
+  return encodeText(armored)
 }
 
 /**
@@ -156,14 +187,41 @@ export async function verifyTrustStateSeal(
   ownFingerprint: string,
   isKeyUnavailable: (err: unknown) => boolean = () => false,
 ): Promise<TrustStateVerdict> {
+  const prepared = await storage.get(PREPARED_SEAL)
+  if (prepared) {
+    // A crash can leave either side of the records write. Only promote an
+    // exact, signed match. Never bless a mismatch by re-signing local bytes.
+    const next = await checkSeal(storage, prepared, records, decryptFn, ownPublicArmored, ownFingerprint, isKeyUnavailable)
+    if (next.status === 'awaiting-key') return next
+    if (next.status === 'sealed') {
+      await writeSeal(storage, prepared)
+      await storage.delete(PREPARED_SEAL)
+      return next
+    }
+  }
+  const current = await storage.get(TRUST_SEAL_STORAGE_KEY)
+  return checkSeal(storage, current, records, decryptFn, ownPublicArmored, ownFingerprint, isKeyUnavailable)
+}
+
+async function checkSeal(
+  storage: PluginStorage,
+  seal: Uint8Array | null,
+  records: TrustStateReading,
+  decryptFn: DecryptFn,
+  ownPublicArmored: string,
+  ownFingerprint: string,
+  isKeyUnavailable: (err: unknown) => boolean,
+): Promise<TrustStateVerdict> {
   const pending = records.pendingReturns?.() ?? {}
-  const empty = Object.keys(records.decisions()).length === 0 && Object.keys(pending).length === 0
-  const sealArmored = decodeText(await storage.get(TRUST_SEAL_STORAGE_KEY))
+  const publications = records.pendingPublications?.() ?? {}
+  const empty = Object.keys(records.decisions()).length === 0 && Object.keys(pending).length === 0 &&
+    Object.keys(publications).length === 0
+  const sealArmored = decodeText(seal)
 
   if (!sealArmored) {
     if (empty) return { status: 'uninitialized' }
     const written = decodeText(await storage.get(TRUST_SEAL_WRITTEN_STORAGE_KEY)) === '1'
-    if (!written) return { status: 'pending-seal' }
+    if (!written && !Object.keys(publications).length) return { status: 'pending-seal' }
     return { status: 'compromised', details: ['Trust state seal was removed but trust records contain data'] }
   }
 
@@ -202,6 +260,9 @@ export async function verifyTrustStateSeal(
   const decisions = records.decisions()
   const sealedDecisions = withoutHoldsAddedSince(decisions, payload.decisions)
   if (canonicalJson(payload.decisions) !== canonicalJson(sealedDecisions)) details.push('trust decisions differ')
+  if (canonicalJson(parseKeyLists(payload.pendingPublications)) !== canonicalJson(publications)) {
+    details.push('pending verification publications differ')
+  }
   if (payload.syncVersion !== records.syncVersion()) details.push('verification sync version differs')
   if ((payload.setsAdopted === true) !== records.setsAdopted()) details.push('verification sync format differs')
   if (canonicalJson(parseKeyLists(payload.accountHolds)) !== canonicalJson(records.accountHolds())) {

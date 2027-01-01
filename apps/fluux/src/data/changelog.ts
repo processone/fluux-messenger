@@ -44,6 +44,7 @@ export const changelog: ChangelogEntry[] = [
     }, {
       type: 'fixed',
       items: [
+        'OpenPGP keeps your trust decisions after a restart and retries interrupted verification updates, including when you remove a verification.',
         'Verifying an OpenPGP key on another device no longer overrides your decision to distrust that key on this device.',
         'When a withdrawn OpenPGP key reappears, Fluux waits for your approval before sending to it again, even if you previously verified it.',
         'After reconnecting, Fluux checks OMEMO devices and OpenPGP keys again before sending, even when the previous session resumes. This prevents missed notifications from keeping withdrawn recipients on the list.',
