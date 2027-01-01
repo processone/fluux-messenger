@@ -2615,8 +2615,8 @@ export function useMessageListScroll({
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [scrollToBottom, scrollToTop])
 
-  // Public jump-to-last-read entry point: issue the same controller-owned unread request used by
-  // conversation entry. No-op without a live marker.
+  // Public jump-to-last-read entry point: issue the controller-owned unread request conversation
+  // entry also uses. No-op without a live marker.
   const scrollToMarker = useCallback(() => {
     if (!firstNewMessageId) return
     engine.session.recordUserInput(conversationId, Date.now())
@@ -2627,7 +2627,7 @@ export function useMessageListScroll({
         unreadMarkerNeedsVisit: true,
         unreadMarkerAlign: live.virtualizer ? 'start' : 'top-third',
       },
-      executor: buildUnreadMarkerExecutor(),
+      executor: buildUnreadMarkerExecutor({ stayAtDivider: true }),
     })
   }, [firstNewMessageId, conversationId, buildUnreadMarkerExecutor])
 

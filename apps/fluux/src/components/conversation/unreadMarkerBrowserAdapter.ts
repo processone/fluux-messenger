@@ -8,6 +8,7 @@ import type {
 import type { UnreadMarkerRequest } from './scrollPositionModel'
 import { deriveReachabilityForDesired } from './scrollPositionFacts'
 import { findMessageRowElement } from './messageRowIdentity'
+import { BOTTOM_PIN_TOLERANCE } from './liveEdgeBrowserAdapter'
 import { AT_BOTTOM_THRESHOLD } from '@/utils/scrollStateManager'
 
 export interface UnreadMarkerWindowFacts {
@@ -31,6 +32,16 @@ export interface UnreadMarkerBrowserAdapterOptions {
   /** Re-reads live geometry for presentation that otherwise follows scroll events only. */
   refreshScrollPresentation?: () => void
   log?: (action: string, data?: Record<string, unknown>) => void
+  /**
+   * Set for Jump to last read, which returns the reader to the divider. A landing then resolves at
+   * the live edge, handing the visit over to a bottom pin, only within the pin's own tolerance of
+   * the bottom, where the landing already is the latest message; elsewhere in the at-bottom band the
+   * pin would scroll the divider away, so the visit settles at the divider. Without it, any landing
+   * inside the band goes on to the latest message, as entry and the first Scroll to bottom press
+   * need: the band hides the Scroll to bottom button, so settling short of the bottom would leave
+   * no press to finish on.
+   */
+  stayAtDivider?: boolean
 }
 
 export class UnreadMarkerBrowserAdapter {
@@ -142,8 +153,12 @@ export class UnreadMarkerBrowserAdapter {
     const scrollTop = scroller.scrollTop
     const distanceFromBottom =
       scroller.scrollHeight - scrollTop - scroller.clientHeight
-    const atLiveEdge = distanceFromBottom < AT_BOTTOM_THRESHOLD
-    this.options.setMeasuredAtBottom(atLiveEdge)
+    this.options.setMeasuredAtBottom(distanceFromBottom < AT_BOTTOM_THRESHOLD)
+    // The pin tolerance is a cutoff on this measured landing, not a bound on how far the pin moves
+    // the list once layout changes.
+    const atLiveEdge = this.options.stayAtDivider
+      ? distanceFromBottom <= BOTTOM_PIN_TOLERANCE
+      : distanceFromBottom < AT_BOTTOM_THRESHOLD
     this.options.recordProgrammaticWrite(request.conversationId)
     // A landing whose content grows below an unmoved scrollTop delivers no scroll event.
     this.options.refreshScrollPresentation?.()

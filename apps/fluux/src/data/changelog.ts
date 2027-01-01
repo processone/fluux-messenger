@@ -71,6 +71,7 @@ export const changelog: ChangelogEntry[] = [
     }, {
       type: 'fixed',
       items: [
+        'Jump to last read now stays at the New messages divider when only a little unread history is left below it, as on a phone with the keyboard open, instead of sliding on to the latest message and hiding the divider.',
         'With reduced motion turned on, menus now open in place instead of flashing for a moment where they last opened, or in a corner of the window the first time.',
         'On Android and iPhone, dialogs, toasts, menus and the image viewer now stay clear of the status bar, the navigation bar and the camera cutout, and a tall dialog shrinks to fit between the bars.',
         'On iPhone, you can keep typing in Search after returning from the Home Screen, without tapping the search field again.',
