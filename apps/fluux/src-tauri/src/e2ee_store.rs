@@ -18,6 +18,7 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 pub mod commands;
+mod omemo_refusals;
 mod openpgp_trust;
 #[cfg(any(target_os = "linux", test))]
 mod storage_mode;
@@ -305,14 +306,15 @@ impl Store {
     fn get(&self, jid: &str, namespace: &str, key: &str) -> Result<Option<Vec<u8>>> {
         validate_namespace(namespace)?;
         let account = self.account(jid)?;
-        let Some((cipher, records)) = self.load(&account, false)? else {
-            return Ok(None);
+        let stored = match self.load(&account, false)? {
+            Some((cipher, records)) => records
+                .get(namespace)
+                .and_then(|values| values.get(key))
+                .map(|value| open(&cipher, &record_aad(&account, namespace, key)?, value))
+                .transpose()?,
+            None => None,
         };
-        records
-            .get(namespace)
-            .and_then(|values| values.get(key))
-            .map(|value| open(&cipher, &record_aad(&account, namespace, key)?, value))
-            .transpose()
+        self.recover_refusals(&account, namespace, key, stored)
     }
 
     fn put(&self, jid: &str, namespace: &str, key: String, value: &[u8]) -> Result<()> {
@@ -322,11 +324,16 @@ impl Store {
             .load(&account, true)?
             .context("Missing initialized store")?;
         let sealed = seal(&cipher, &record_aad(&account, namespace, &key)?, value)?;
+        let update = self.prepare_refusals(&account, namespace, &key, value)?;
         records
             .entry(namespace.into())
             .or_default()
             .insert(key, sealed);
-        save(&account, &cipher, &records)
+        save(&account, &cipher, &records)?;
+        if let Some(update) = update {
+            update.write(self, &account)?;
+        }
+        Ok(())
     }
 
     fn delete(&self, jid: &str, namespace: &str, key: &str) -> Result<()> {
@@ -348,12 +355,16 @@ impl Store {
     fn list(&self, jid: &str, namespace: &str, prefix: &str) -> Result<Vec<String>> {
         validate_namespace(namespace)?;
         let account = self.account(jid)?;
-        Ok(self
-            .load(&account, false)?
-            .and_then(|(_, mut records)| records.remove(namespace))
+        let Some((cipher, records)) = self.load(&account, false)? else {
+            return Ok(Vec::new());
+        };
+        self.backfill_refusals(&account, namespace, prefix, &cipher, &records)?;
+        Ok(records
+            .get(namespace)
             .into_iter()
-            .flatten()
-            .filter_map(|(name, _)| name.starts_with(prefix).then_some(name))
+            .flat_map(|values| values.keys())
+            .filter(|name| name.starts_with(prefix))
+            .cloned()
             .collect())
     }
 
@@ -382,7 +393,13 @@ impl Store {
         let account = self.account(jid)?;
         #[cfg(any(target_os = "linux", test))]
         self.storage_modes.forget(&account.jid);
+        let fallback = self.no_provider.is_some() && account.fallback().try_exists()?;
         self.erase_files(&account)?;
+        if let Err(error) = self.erase_refusals(&account) {
+            if !fallback || !self.no_provider.is_some_and(|absent| absent()) {
+                return Err(error);
+            }
+        }
         remove_optional(&account.marker)?;
         sync_dir(account.marker.parent().context("No sealed store parent")?)
     }

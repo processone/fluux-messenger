@@ -44,6 +44,7 @@ export const changelog: ChangelogEntry[] = [
     }, {
       type: 'fixed',
       items: [
+        'Desktop remembers refused OMEMO and OMEMO 2 fingerprints in the system keychain. If you lose your profile, they stay blocked on the same computer when the keychain and profile location are unchanged. Erasing OMEMO data clears these refusals too.',
         'After restoring your OpenPGP private key, Fluux recovers contact keys you explicitly refused if those decisions were synced to your server.',
         'Desktop remembers which accounts have saved trust data. If the OMEMO or OpenPGP storage folder disappears, Fluux blocks that method until you restore the data or explicitly reset it.',
         'Direct chats and contact profiles show when OpenPGP keys or OMEMO devices are still being checked after reconnecting or unlocking the keychain.',

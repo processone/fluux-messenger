@@ -824,3 +824,87 @@ fn mobile_omemo_opt_in_reopens_and_fails_closed_when_missing() {
     reopened.erase_account(ALICE, true).unwrap();
     assert!(!reopened.mobile_opt_in(ALICE).unwrap());
 }
+
+#[test]
+fn omemo_refusal_survives_profile_loss_but_not_explicit_erasure() {
+    let fixture = Fixture::new();
+    let mut store = fixture.store(None);
+    let profile = fixture.root.join("profile");
+    store.root = profile.join("e2ee-store-v1");
+    let key = "e2ee/omemo:2\0device-trust/2/bob@example.org";
+    let refused = "ab".repeat(32);
+    let verified = "cd".repeat(32);
+    let state = json!({
+        "ids": [42], "devices": {"42": {"fingerprint": refused}},
+        "keys": {
+            (refused.clone()): {"decision":"untrusted", "by":"user"},
+            (verified.clone()): {"decision":"verified", "by":"user"}
+        }
+    });
+    store
+        .put(ALICE, NS, key.into(), &serde_json::to_vec(&state).unwrap())
+        .unwrap();
+    // Lose the entire profile, including the initialization marker.
+    fs::rename(profile, fixture.root.join("old")).unwrap();
+    assert!(store.get("eve@example.org", NS, key).unwrap().is_none());
+    let recovered = store
+        .get(ALICE, NS, key)
+        .unwrap()
+        .expect("recover refused keys");
+    let row: Value = serde_json::from_slice(&recovered).unwrap();
+    assert_eq!(
+        row,
+        json!({"ids":[], "devices":{}, "keys": {
+            (refused): {"decision":"untrusted","by":"user"}
+        }})
+    );
+    store.erase_account(ALICE, true).unwrap();
+    assert!(store.get(ALICE, NS, key).unwrap().is_none());
+}
+
+#[test]
+fn omemo_refusal_requires_explicit_approval_to_lift() {
+    let fixture = Fixture::new();
+    let store = fixture.store(None);
+    let key = "e2ee/omemo:2\0device-trust/2/bob@example.org";
+    let fp = "af".repeat(32);
+    let put = |decision: &str, by: &str| {
+        let state = json!({"ids":[], "devices":{}, "keys": {
+            (fp.clone()): {"decision":decision, "by":by}
+        }});
+        store.put(ALICE, NS, key.into(), &serde_json::to_vec(&state).unwrap())
+    };
+    put("untrusted", "user").unwrap();
+    put("tofu", "blind-trust").unwrap();
+    let recovered = store.get(ALICE, NS, key).unwrap().unwrap();
+    assert_eq!(
+        serde_json::from_slice::<Value>(&recovered).unwrap()["keys"][&fp]["decision"],
+        "untrusted"
+    );
+    put("tofu", "user").unwrap();
+    store.delete(ALICE, NS, key).unwrap();
+    assert!(store.get(ALICE, NS, key).unwrap().is_none());
+}
+
+#[test]
+fn omemo_refusals_from_older_profiles_are_preserved_on_owner_discovery() {
+    let fixture = Fixture::new();
+    let mut store = fixture.store(None);
+    let profile = fixture.root.join("profile");
+    store.root = profile.join("e2ee-store-v1");
+    let prefix = "e2ee/omemo:2\0device-trust/2/";
+    let key = format!("{prefix}bob@example.org");
+    let fp = "af".repeat(32);
+    let row = json!({"ids":[], "devices":{}, "keys": {
+        (fp.clone()): {"decision":"untrusted", "by":"user"}
+    }});
+    store
+        .put(ALICE, NS, key.clone(), &serde_json::to_vec(&row).unwrap())
+        .unwrap();
+    // Simulate an existing authenticated snapshot without a recovery slot.
+    store.erase_refusals(&store.account(ALICE).unwrap()).unwrap();
+    assert_eq!(store.list(ALICE, NS, prefix).unwrap(), [key.clone()]);
+    fs::rename(profile, fixture.root.join("old")).unwrap();
+    let recovered = store.get(ALICE, NS, &key).unwrap().expect("inactive contact");
+    assert_eq!(serde_json::from_slice::<Value>(&recovered).unwrap(), row);
+}
