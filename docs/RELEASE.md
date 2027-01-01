@@ -853,6 +853,11 @@ journal boundary requires every access field; unknown numeric codes are explicit
 `unknown` values, never zero or an inferred success. Raw paths, account identifiers,
 error descriptions and configuration contents stay private.
 
+A process sweep trusts a `ps` listing only when it shows the listing's own
+`/bin/ps` process, under the process number it started with. The diagnostic's own
+Node process cannot vouch for the listing: macOS `ps` shows a program's first
+argument, and the workflow starts Node by name. Owned processes are still only
+those whose listed path lies inside the private derived-data folder.
 Process-clearance failures retain fixed reason codes. Pending or failed phase
 clearance is latched before journal writes can reject, independently of whether
 the phase reaches its summary. A later zero process count cannot permit staging

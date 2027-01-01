@@ -164,10 +164,12 @@ async function modelHost(t,platform,arch) {
 
 for(const sweepVerified of [true,false])test(`real Mac preparation failure keeps receipt incomplete; staging held when sweep verified=${sweepVerified}`,async t=>{
   const temp=await modelHost(t,'darwin','arm64')
-  const runner={admit:()=>true,unconfirmed:false,stop:async()=>{},run:async(program)=>{
+  const runner={admit:()=>true,unconfirmed:false,stop:async()=>{},run:async(program,args,options)=>{
     if(program==='xcodegen')return {exitCode:17,signal:null,timedOut:false,stderr:'private generator detail'}
     assert.equal(program,'/bin/ps')
-    return {exitCode:sweepVerified?0:1,signal:null,timedOut:false,stdout:` ${process.pid} /usr/local/bin/node\n`}
+    // The shape of a real macOS reading with Node started by name, as the workflow starts it: no path for Node.
+    options.onStart?.({pid:5120})
+    return {exitCode:sweepVerified?0:1,signal:null,timedOut:false,stdout:' 2207 node\n 5120 /bin/ps\n'}
   }}
   const result=await executeDiagnostic({check:'arm64-bootstrap',head,temp,sourceRoot:fileURLToPath(new URL('../../../../',import.meta.url)),jobStartedAt:Date.now(),runner,probe:runArm64Bootstrap})
   const receipt=JSON.parse(await readFile(join(temp,'desktop-update-diagnostic-evidence','receipt.json'),'utf8'))
