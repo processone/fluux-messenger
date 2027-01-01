@@ -4274,7 +4274,7 @@ describe('buffered MAM completion ownership', () => {
       h.stores.room.updateLastMessagePreview.mockImplementation((...args) => roomStore.getState().updateLastMessagePreview(...args))
       const started = deferred(), release = deferred()
       const decrypt = manager.decryptArchive.bind(manager)
-      if (path !== 'room-preview') vi.spyOn(manager, 'decryptArchive').mockImplementationOnce(async (...args) => {
+      vi.spyOn(manager, 'decryptArchive').mockImplementationOnce(async (...args) => {
         started.resolve(); await release.promise; return decrypt(...args)
       })
       let collector!: (stanza: Element) => void
@@ -4284,17 +4284,17 @@ describe('buffered MAM completion ownership', () => {
         const message = h.stanza({ id: 'private-preview', body: 'private buffered content' })
         const replace = message.getChild('replace', 'urn:xmpp:message-correct:0')
         message.children = message.children.filter(child => child !== replace)
-        if (path !== 'room-preview') message.children.push(
+        message.children.push(
           xml('plain', { xmlns: 'urn:fluux:e2ee-dummy:0' }, Buffer.from('private buffered content').toString('base64')))
         collector(xml('message', {}, xml('result', { xmlns: 'urn:xmpp:mam:2', queryid: qid, id: 'private-preview' },
           xml('forwarded', { xmlns: 'urn:xmpp:forward:0' }, xml('delay', { xmlns: 'urn:xmpp:delay', stamp: T1 }), message))))
-        if (path === 'room-preview') { started.resolve(); await release.promise }
         return xml('iq', { type: 'result' }, xml('fin', { xmlns: 'urn:xmpp:mam:2', complete: 'true' }))
       }
       const work = path === 'chat-preview' ? h.mam.refreshConversationPreviews()
         : path === 'room-preview' ? h.mam.fetchPreviewForRoom(ROOM) : h.mam.fetchRoomMessageById(ROOM, 'private-preview')
-      await started.promise
       try {
+        const first = await Promise.race([started.promise.then(() => 'decrypting'), work.then(() => 'completed')])
+        expect(first).toBe('decrypting')
         if (change === 'account' || change === 'roundtrip') {
           setStorageScopeJid('other@example.test')
           if (change === 'roundtrip') setStorageScopeJid(SELF)

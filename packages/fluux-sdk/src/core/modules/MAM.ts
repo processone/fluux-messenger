@@ -3925,6 +3925,11 @@ export class MAM extends BaseModule {
 
   private async resolveRoomArchiveEntries(entries: RawArchiveEntry[], roomJid: string, me: RoomSelf, watermarkCurrent: () => boolean): Promise<RoomMessage[]> {
     const session = this.captureQuery()
+    for (const { forwarded, messageEl } of entries) {
+      await this.decryptArchiveEntryIfNeeded(messageEl, roomJid, 'room', this.extractForwardedTimestamp(forwarded))
+      session.assertCurrent()
+    }
+
     const messages: RoomMessage[] = []
     const modifications: MAMModifications = { retractions: [], corrections: [], fastenings: [], reactions: [] }
     for (const { forwarded, messageEl, archiveId } of entries) {
@@ -4704,10 +4709,6 @@ export class MAM extends BaseModule {
 
     let result: RoomMessage | null
     try {
-      for (const { forwarded, messageEl } of rawEntries) {
-        await this.decryptArchiveEntryIfNeeded(messageEl, roomJid, 'room', this.extractForwardedTimestamp(forwarded))
-        if (!session.isCurrent()) return null
-      }
       const messages = await this.resolveRoomArchiveEntries(rawEntries, roomJid, me, replayCurrent)
       if (!session.isCurrent()) return null
       result = messages.at(-1) ?? null

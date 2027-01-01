@@ -1341,7 +1341,7 @@ describe('MAM preview refresh E2EE (sidebar preview)', () => {
   })
 })
 
-it.each(['preview', 'byId'] as const)('preserves the existing %s room decryption boundary', async path => {
+it.each(['preview', 'byId'] as const)('decrypts the archived room entry fetched by %s', async path => {
   const jid = 'me@example.com'
   const roomJid = 'encryption@conference.example.com'
   const manager = await makeManagerWithDummyPlugin(jid)
@@ -1365,12 +1365,11 @@ it.each(['preview', 'byId'] as const)('preserves the existing %s room decryption
   expect(connectionStore.getState().updates.rooms?.owners ?? 0).toBe(0)
   connectionStore.getState().reset()
   if (path === 'preview') {
-    expect(decrypt).not.toHaveBeenCalled()
-    expect(stores.room.updateLastMessagePreview).toHaveBeenCalledWith(roomJid, expect.objectContaining({ body: 'Encrypted placeholder' }))
+    expect(stores.room.updateLastMessagePreview).toHaveBeenCalledWith(roomJid, expect.objectContaining({ body: 'Decrypted secret' }))
   } else {
-    expect(decrypt).toHaveBeenCalledTimes(1)
     expect(result).toMatchObject({ body: 'Decrypted secret' })
   }
+  expect(decrypt).toHaveBeenCalledTimes(1)
 })
 
 it.each([['own-occ', true], ['other-occ', false]] as const)(
@@ -1400,7 +1399,7 @@ it.each([['own-occ', true], ['other-occ', false]] as const)(
 // FLM-168: targeted retrieval must outlive the IQ reply until decryption and
 // integration finish. This executes the actual MAM orchestrator and collector.
 describe('scoped retrieval through archive integration', () => {
-  it.each((['chat', 'room'] as const).flatMap(kind => (kind === 'chat' ? ['catchup', 'preview'] : ['catchup']).map(operation => [kind, operation] as const)))('holds the %s %s scope until the encrypted archive is integrated', async (kind, operation) => {
+  it.each((['chat', 'room'] as const).flatMap(kind => (['catchup', 'preview'] as const).map(operation => [kind, operation] as const)))('holds the %s %s scope until the encrypted archive is integrated', async (kind, operation) => {
     connectionStore.getState().reset()
     connectionStore.getState().setStatus('online')
     const me = 'me@example.com'
@@ -1436,7 +1435,8 @@ describe('scoped retrieval through archive integration', () => {
       entry.getChild('result', 'urn:xmpp:mam:2')!.attrs.queryid = queryId
       collect(entry)
       h.resolveNextIQ(xml('iq', { type: 'result' }, xml('fin', { xmlns: 'urn:xmpp:mam:2', complete: 'true' })))
-      await decrypting
+      const first = await Promise.race([decrypting.then(() => 'decrypting'), work.then(() => 'completed')])
+      expect(first).toBe('decrypting')
       expect(connectionStore.getState().updates[`${kind}:${peer}`]?.owners ?? 0).toBe(operation === 'catchup' ? 1 : 0)
       expect(connectionStore.getState().updates[kind === 'chat' ? 'messages' : 'rooms']?.owners).toBeGreaterThan(0)
       expect(h.emitted.some(e => e.event === (kind === 'chat' ? 'chat:history-messages' : 'room:history-messages'))).toBe(false)
