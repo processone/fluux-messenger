@@ -573,7 +573,7 @@ Both binaries installed, launched and behaved the same except where noted:
 | `resume` | Partial. Returning from the home screen and losing the network while a message arrived delivered it exactly once through stream resumption. Screen lock was not tried. |
 | `files` | Partial. Attaching a file through the system picker uploaded bytes matching the fixture, and the contact received the link once. The upload went over cleartext HTTP to `localhost` on the emulator, forwarded to the host server with `adb reverse`; an ordinary HTTPS upload service was not tried. Download, cancelled saves, denied permission, paste and cached media were not tried. |
 | `notifications` | Failed. Alerts appear while connected and a tap brings the app forward, but the expanded alert hides the message text, the status bar shows a generic system icon, and a tap opens the conversation list instead of the conversation. On the debug build, sign-in continued after the permission was denied, and the prompt returned after relaunch. Whether a denied permission suppresses alerts was not checked. |
-| `shell` | Failed. Pressing Back on the root screen aborts the process (`FORTIFY: pthread_mutex_lock called on a destroyed mutex`), and in landscape the status bar overlaps the header. The composer stays above the keyboard, Back closes the keyboard before navigating, and an external link opens the browser and returns. Once, the keyboard capitalized the typed `tcp://` server address, which then failed to connect; four later attempts did not reproduce it. |
+| `shell` | Failed. Pressing Back on the root screen aborts the process (`FORTIFY: pthread_mutex_lock called on a destroyed mutex`), and in landscape the status bar overlaps the header. The composer stays above the keyboard, Back closes the keyboard before navigating, and an external link opens the browser and returns. Once, the keyboard capitalized the typed `tcp://` server address, which then failed to connect; four later attempts did not reproduce it. A [later check](#capitalized-server-address-check-2027-01-01) covers the fix. |
 | `secrets` | Passed, with a limitation. With Remember me, reopening after the process is killed restored the session through FAST. Without FAST the sign-in form returns with an empty password. That is the expected fallback: the Android app keeps the password only in WebView session storage for reloads, so nothing persists it after process death. The Remember me option does not tell the user so. After logout, relaunch shows the sign-in form. The [remembered sign-in](#remembered-sign-in) store, added after this run, keeps the password across process death. |
 
 On the debug build, whose console reaches logcat, the SDK logged `platform: desktop`
@@ -587,6 +587,25 @@ picker covers the app. Read conversations keep their Android notifications. "App
 not responding" dialogs for the app and the system appeared while the host was
 overloaded; they stopped after force-stopping the app and browser, did not return,
 and are not counted as an app result.
+
+### Capitalized server address check (2027-01-01)
+
+This emulator check covers the capitalized `tcp://` failure in the `shell` row
+above. It used the same Android image and WebView versions, a disposable local
+ejabberd with STARTTLS and a self-signed certificate, and a throwaway account.
+
+Passed on the debug APK built by CI from main at commit `589143216`. An address
+typed with `Tcp://` or `TCP://` signed in through the native proxy. After logout
+with **Clear local data** unticked, the Server field and the stored address both
+read `tcp://`. For `Tcp://`, with and without Remember me, they still did after
+the app was force-stopped and relaunched.
+
+In the same setup, the debug APK from main at commit `7ffac0e05`, which predates
+the fix, showed a connection error for `Tcp://`, never reached the server and
+saved the address as typed. With `tcp://` it reached the server.
+
+The address was entered as key events through ADB, not on the on-screen keyboard.
+A capitalized `tls://` address and a physical phone were not tried.
 
 ## Closed-app push bridge
 
