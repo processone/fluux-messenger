@@ -2,7 +2,7 @@ import { defineConfig } from 'vitest/config'
 import react from '@vitejs/plugin-react'
 import { resolve } from 'path'
 import { availableParallelism } from 'node:os'
-import { resolveAnomalyGate } from './src/anomaly/gate'
+import { resolveAnomalyGate } from './src/anomaly/gate.ts'
 
 export default defineConfig({
   plugins: [react()],
@@ -18,12 +18,12 @@ export default defineConfig({
   },
   resolve: {
     alias: {
-      '@': resolve(__dirname, 'src'),
-      '@fluux/sdk': resolve(__dirname, '../../packages/fluux-sdk/src'),
-      '@fluux/omemo-plugin/devices': resolve(__dirname, '../../packages/omemo-plugin/src/devices.ts'),
-      '@fluux/omemo-plugin': resolve(__dirname, '../../packages/omemo-plugin/src'),
-      '@fluux/omemo': resolve(__dirname, '../../packages/omemo/src'),
-      '@fluux/openpgp-plugin': resolve(__dirname, '../../packages/openpgp-plugin/src'),
+      '@': resolve(import.meta.dirname, 'src'),
+      '@fluux/sdk': resolve(import.meta.dirname, '../../packages/fluux-sdk/src'),
+      '@fluux/omemo-plugin/devices': resolve(import.meta.dirname, '../../packages/omemo-plugin/src/devices.ts'),
+      '@fluux/omemo-plugin': resolve(import.meta.dirname, '../../packages/omemo-plugin/src'),
+      '@fluux/omemo': resolve(import.meta.dirname, '../../packages/omemo/src'),
+      '@fluux/openpgp-plugin': resolve(import.meta.dirname, '../../packages/openpgp-plugin/src'),
     },
   },
   test: {

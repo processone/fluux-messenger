@@ -1,5 +1,5 @@
 import { defineConfig } from 'vite'
-import { reactCompilerOptions } from './scripts/reactCompilerOptions'
+import { reactCompilerOptions } from './scripts/reactCompilerOptions.ts'
 import react from '@vitejs/plugin-react'
 import babel from '@rolldown/plugin-babel'
 import { VitePWA } from 'vite-plugin-pwa'
@@ -7,15 +7,15 @@ import { execSync } from 'child_process'
 import { readFileSync, rmSync } from 'fs'
 import { resolve } from 'path'
 import { createRequire } from 'module'
-import { resolveAnomalyGate } from './src/anomaly/gate'
-import { anomalyBuildAudit } from './scripts/anomalyBuildAudit'
-import { xmppMiddlewareCompletion } from './scripts/xmppMiddlewareCompletion'
+import { resolveAnomalyGate } from './src/anomaly/gate.ts'
+import { anomalyBuildAudit } from './scripts/anomalyBuildAudit.ts'
+import { xmppMiddlewareCompletion } from './scripts/xmppMiddlewareCompletion.ts'
 
 // Resolve packages via Node's module resolution (walks up parent dirs) instead of
 // a hardcoded ../../node_modules path. The latter assumes apps/fluux sits directly
 // under the repo root and breaks in git worktrees (apps/fluux lives under
 // .claude/worktrees/<name>/), where ../../node_modules does not exist.
-const localRequire = createRequire(resolve(__dirname, 'package.json'))
+const localRequire = createRequire(resolve(import.meta.dirname, 'package.json'))
 const viteRequire = createRequire(localRequire.resolve('vite/package.json'))
 const { Features: cssFeatures } = viteRequire('lightningcss')
 
@@ -31,7 +31,7 @@ function getGitCommit(): string {
 // Get version from package.json
 function getVersion(): string {
   try {
-    const pkg = JSON.parse(readFileSync(resolve(__dirname, 'package.json'), 'utf-8'))
+    const pkg = JSON.parse(readFileSync(resolve(import.meta.dirname, 'package.json'), 'utf-8'))
     return pkg.version || '0.0.0'
   } catch {
     return '0.0.0'
@@ -77,7 +77,7 @@ export default defineConfig(({ mode }) => ({
       apply: 'build',
       closeBundle() {
         if (isE2EBuild) return
-        const dist = resolve(__dirname, 'dist')
+        const dist = resolve(import.meta.dirname, 'dist')
         rmSync(resolve(dist, 'demo'), { recursive: true, force: true })
         rmSync(resolve(dist, 'demo.html'), { force: true })
       },
@@ -140,12 +140,12 @@ export default defineConfig(({ mode }) => ({
     alias: {
       '@': '/src',
       // Alias SDK to source for chunk splitting (allows manualChunks to split core vs react)
-      '@fluux/sdk': resolve(__dirname, '../../packages/fluux-sdk/src'),
+      '@fluux/sdk': resolve(import.meta.dirname, '../../packages/fluux-sdk/src'),
       // Resolved from source like the SDK; no build step.
-      '@fluux/omemo-plugin/devices': resolve(__dirname, '../../packages/omemo-plugin/src/devices.ts'),
-      '@fluux/omemo-plugin': resolve(__dirname, '../../packages/omemo-plugin/src'),
-      '@fluux/omemo': resolve(__dirname, '../../packages/omemo/src'),
-      '@fluux/openpgp-plugin': resolve(__dirname, '../../packages/openpgp-plugin/src'),
+      '@fluux/omemo-plugin/devices': resolve(import.meta.dirname, '../../packages/omemo-plugin/src/devices.ts'),
+      '@fluux/omemo-plugin': resolve(import.meta.dirname, '../../packages/omemo-plugin/src'),
+      '@fluux/omemo': resolve(import.meta.dirname, '../../packages/omemo/src'),
+      '@fluux/openpgp-plugin': resolve(import.meta.dirname, '../../packages/openpgp-plugin/src'),
       // Override @xmpp/client's browser field which excludes SCRAM-SHA-1 from browser builds.
       // The sasl-scram-sha-1 package uses create-hash/create-hmac (browserify-era crypto)
       // which need buffer and stream polyfills. Without this, servers that only offer
@@ -186,11 +186,11 @@ export default defineConfig(({ mode }) => ({
     rolldownOptions: {
       input: isE2EBuild
         ? {
-            main: resolve(__dirname, 'index.html'),
-            demo: resolve(__dirname, 'demo.html'),
+            main: resolve(import.meta.dirname, 'index.html'),
+            demo: resolve(import.meta.dirname, 'demo.html'),
           }
         : {
-            main: resolve(__dirname, 'index.html'),
+            main: resolve(import.meta.dirname, 'index.html'),
           },
       onwarn(warning, warn) {
         // Suppress warnings about Node.js modules being externalized for browser compatibility
