@@ -151,6 +151,7 @@ fn omemo_fence_uses_the_canonical_store_account() {
     );
 }
 
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
 #[tauri::command]
 pub async fn openpgp_trust_reset_missing<R: Runtime>(
     window: WebviewWindow<R>,
@@ -160,6 +161,7 @@ pub async fn openpgp_trust_reset_missing<R: Runtime>(
     run(window, move |store| store.reset_missing_trust(&account, confirmed)).await
 }
 
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
 #[tauri::command]
 pub async fn openpgp_trust_read<R: Runtime>(
     window: WebviewWindow<R>,
@@ -168,6 +170,7 @@ pub async fn openpgp_trust_read<R: Runtime>(
     run(window, move |store| store.read_trust(&account)).await
 }
 
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
 #[tauri::command]
 pub async fn openpgp_trust_commit<R: Runtime>(
     window: WebviewWindow<R>,

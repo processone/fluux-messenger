@@ -19,6 +19,8 @@ use std::path::{Path, PathBuf};
 
 pub mod commands;
 mod omemo_refusals;
+// OpenPGP is a desktop feature: the Android and iPhone command lists never register its trust commands.
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
 mod openpgp_trust;
 #[cfg(any(target_os = "linux", test))]
 mod storage_mode;
