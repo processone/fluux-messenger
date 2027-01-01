@@ -748,8 +748,8 @@ describe('RoomView', () => {
     }
   })
 
-  // Review finding: text an interruption left unconfirmed goes out again only through the send that
-  // requires room encryption, never from the draft, and stays when that send is refused.
+  // Text an interruption left unconfirmed goes out again only through the send that requires room
+  // encryption, never from the draft, and stays when that send is refused.
   it('retries kept protected text only encrypted and keeps it when the room is no longer protected', async () => {
     const { useToastStore } = await import('@/stores/toastStore')
     const { E2EEEncryptionRequiredError } = await vi.importActual<typeof import('@fluux/sdk')>('@fluux/sdk')
@@ -781,7 +781,7 @@ describe('RoomView', () => {
     }
   })
 
-  // Review finding: a retry takes the same room check as any protected send, so a paused room holds the text.
+  // A retry takes the same room check as any protected send, so a paused room holds the text.
   it('holds kept protected text while the room check pauses sending', async () => {
     mockAccount = 'me@example.com'
     mockActiveRoom = createRoom({ omemoEligible: true })
@@ -809,6 +809,55 @@ describe('RoomView', () => {
       unmount()
       mockClient.e2ee.resolveOmemoRoomDevices = ready
       setRoomOmemo(mockAccount, mockActiveRoom.jid, false)
+      useRoomRetryStore.setState({ retries: {} })
+      mockAccount = null
+    }
+  })
+
+  // A retry under way outlasts the room view that began it, so reopening the room cannot send the
+  // text a second time, and a refused retry still leaves the text for a later try.
+  it('sends kept text once across leaving and reopening the room, and keeps it when refused', async () => {
+    const { E2EEEncryptionRequiredError } = await vi.importActual<typeof import('@fluux/sdk')>('@fluux/sdk')
+    mockAccount = 'me@example.com'
+    mockActiveRoom = createRoom({ omemoEligible: true })
+    useRoomRetryStore.getState().add(mockAccount, mockActiveRoom.jid, { id: 'lost-1', body: 'private words' })
+    let refuse: (err: unknown) => void = () => {}
+    mockSendMessage.mockImplementationOnce(() => new Promise((_resolve, reject) => { refuse = reject }))
+    const restorePlatform = setPlatformForTesting({ shell: 'desktop', os: 'macos' })
+    const first = render(<RoomView />)
+    let second: ReturnType<typeof render> | undefined
+    try {
+      await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'chat.retry' })) })
+      first.unmount()
+      second = render(<RoomView />)
+      await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'chat.retry' })) })
+      expect(mockSendMessage).toHaveBeenCalledTimes(1)
+      await act(async () => { refuse(new E2EEEncryptionRequiredError({ kind: 'muc', room: mockActiveRoom!.jid, participants: [] })) })
+      expect(screen.getByText('private words')).toBeTruthy()
+      expect((screen.getByRole('button', { name: 'chat.retry' }) as HTMLButtonElement).disabled).toBe(false)
+    } finally {
+      restorePlatform()
+      second?.unmount()
+      useRoomRetryStore.setState({ retries: {} })
+      mockAccount = null
+    }
+  })
+
+  // Like a public reply, a retry goes to the whole room, so the whisper composer does not offer it.
+  it('offers kept room text only after whispering ends', () => {
+    mockAccount = 'me@example.com'
+    mockActiveRoom = createRoom({ omemoEligible: true, occupantsList: [createOccupant({ nick: 'Alice' })] })
+    useRoomRetryStore.getState().add(mockAccount, mockActiveRoom.jid, { id: 'lost-1', body: 'private words' })
+    const { unmount } = render(<RoomView showOccupants />)
+    try {
+      fireEvent.click(screen.getByRole('button', { name: 'Whisper to Alice' }))
+      expect(screen.queryByText('private words')).toBeNull()
+      expect(screen.queryByRole('button', { name: 'chat.retry' })).toBeNull()
+      fireEvent.keyDown(screen.getByTestId('message-input'), { key: 'Escape' })
+      expect(screen.getByText('private words')).toBeTruthy()
+      expect(screen.getByRole('button', { name: 'chat.retry' })).toBeTruthy()
+    } finally {
+      unmount()
       useRoomRetryStore.setState({ retries: {} })
       mockAccount = null
     }
@@ -1070,7 +1119,7 @@ describe('RoomView', () => {
     expect(mockSendCorrection).not.toHaveBeenCalled()
   })
 
-  // Review finding: a room correction goes out in cleartext, so a message sent encrypted keeps its text as sent.
+  // A room correction goes out in cleartext, so a message sent encrypted keeps its text as sent.
   it('offers neither the Edit action nor edit-last for a room message sent encrypted', async () => {
     mockActiveRoom = createRoom()
     mockActiveMessages = [createRoomMessage({

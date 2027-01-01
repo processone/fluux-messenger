@@ -5,6 +5,8 @@ export interface RoomRetry {
   /** The id of the stanza that was never confirmed; a retry sends a new one. */
   id: string
   body: string
+  /** A retry of this text is under way; set in the store, so it outlasts the room view that began it. */
+  sending?: boolean
 }
 
 /**
@@ -16,6 +18,10 @@ interface RoomRetryState {
   retries: Record<string, RoomRetry[]>
   add: (account: string, room: string, retry: RoomRetry) => void
   remove: (account: string, room: string, id: string) => void
+  /** Reserves the text for one retry; false when a retry of it is already under way or it is gone. */
+  begin: (account: string, room: string, id: string) => boolean
+  /** Ends that retry: sent text leaves, refused text stays for a later try. */
+  settle: (account: string, room: string, id: string, sent: boolean) => void
   forgetAccount: (account: string) => void
 }
 
@@ -25,7 +31,13 @@ export function roomRetryKey(account: string, room: string): string {
   return `${account}\n${room}`
 }
 
-export const useRoomRetryStore = create<RoomRetryState>((set) => ({
+function markSending(retries: Record<string, RoomRetry[]>, key: string, id: string, sending: boolean) {
+  const kept = retries[key]
+  if (!kept?.some(item => item.id === id)) return retries
+  return { ...retries, [key]: kept.map(item => item.id === id ? { ...item, sending } : item) }
+}
+
+export const useRoomRetryStore = create<RoomRetryState>((set, get) => ({
   retries: {},
   add: (account, room, retry) => set((state) => {
     const key = roomRetryKey(account, room)
@@ -43,6 +55,17 @@ export const useRoomRetryStore = create<RoomRetryState>((set) => ({
     else delete retries[key]
     return { retries }
   }),
+  begin: (account, room, id) => {
+    const key = roomRetryKey(account, room)
+    const item = get().retries[key]?.find(kept => kept.id === id)
+    if (!item || item.sending) return false
+    set((state) => ({ retries: markSending(state.retries, key, id, true) }))
+    return true
+  },
+  settle: (account, room, id, sent) => {
+    if (sent) get().remove(account, room, id)
+    else set((state) => ({ retries: markSending(state.retries, roomRetryKey(account, room), id, false) }))
+  },
   forgetAccount: (account) => set((state) => ({
     retries: Object.fromEntries(Object.entries(state.retries).filter(([key]) => !key.startsWith(`${account}\n`))),
   })),

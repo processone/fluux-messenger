@@ -1891,6 +1891,8 @@ const RoomMessageInputContent = memo(function RoomMessageInputContent({
   const retryAccount = getStorageScopeJid()
   const retries = useRoomRetryStore(selectRoomRetries(retryAccount, roomJid))
   const removeRetry = useRoomRetryStore((s) => s.remove)
+  const beginRetry = useRoomRetryStore((s) => s.begin)
+  const settleRetry = useRoomRetryStore((s) => s.settle)
   // Narrow, reference-stable subscriptions: the composer re-renders on entity
   // changes (name/nickname) and occupant COUNT changes (join/leave), but NOT on
   // message churn nor on occupant metadata churn (show/avatar/presence flapping).
@@ -2161,19 +2163,22 @@ const RoomMessageInputContent = memo(function RoomMessageInputContent({
   }
 
   // A protected text an interruption left unconfirmed goes out again only through the send that
-  // requires room encryption; if that send is refused, the text stays for a later try.
+  // requires room encryption; if that send is refused, the text stays for a later try. The store
+  // holds the text while it is sent, so leaving and reopening the room cannot send it twice.
   const handleRetry = async (retry: RoomRetry): Promise<void> => {
     const sendingAccount = getStorageScopeJid()
-    if (!sendingAccount || sendingAccount !== retryAccount) return
+    if (!sendingAccount || sendingAccount !== retryAccount || !beginRetry(sendingAccount, roomJid, retry.id)) return
+    let sent = false
     try {
       const id = await sendMessage(roomJid, retry.body, { requireOmemoRoom: true })
-      removeRetry(sendingAccount, roomJid, retry.id)
+      sent = true
       onMessageIdSent?.(id)
       clearFirstNewMessageId(roomJid)
     } catch (err) {
       const key = encryptionSendErrorKey(err) ?? 'chat.encryption.omemoNotReady'
       addToast('error', encryptionSendErrorMessage(key, t(key)))
     } finally {
+      settleRetry(sendingAccount, roomJid, retry.id, sent)
       setRoomReady(false)
       recheck(n => n + 1)
     }
@@ -2509,7 +2514,8 @@ const RoomMessageInputContent = memo(function RoomMessageInputContent({
       {protectionAccount && <RoomOmemoControl key={protectionAccount} account={protectionAccount}
         room={roomJid} policy={protection} connected={isConnected} revision={revision}
         onReady={setRoomReady} onShowProfile={onShowProfile} />}
-      {retryAccount && <RoomRetryNotice retries={retries} blocked={protectedRoom && !roomReady} onRetry={handleRetry}
+      {/* Like a public reply, a retry goes to the whole room, so it waits until whispering ends. */}
+      {retryAccount && !whisperTarget && <RoomRetryNotice retries={retries} blocked={protectedRoom && !roomReady} onRetry={handleRetry}
         onDismiss={retry => removeRetry(retryAccount, roomJid, retry.id)} />}
       {!protectedRoom && showPollCreator && (
         <PollCreator
