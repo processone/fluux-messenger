@@ -1,7 +1,7 @@
 import { defineConfig } from 'vitest/config'
 import { resolve } from 'node:path'
 
-const sdk = resolve(__dirname, '../fluux-sdk/src')
+const sdk = resolve(import.meta.dirname, '../fluux-sdk/src')
 
 export default defineConfig({
   resolve: {
