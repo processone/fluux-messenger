@@ -10,7 +10,12 @@ import { makeFakeRust } from '../../../../packages/openpgp-plugin/src/testing/se
 import { OmemoPlugin } from '../../../../packages/omemo-plugin/src/OmemoPlugin'
 import { describeEncryptionPluginContract } from './testing/encryptionPluginContract'
 
-beforeEach(() => setSessionPassphrase('plugin-contract-test-only'))
+beforeEach(() => {
+  // Each test starts a new PEP network for the same JIDs. A withdrawal
+  // observed on one network must not carry over to the next fixture.
+  localStorage.clear()
+  setSessionPassphrase('plugin-contract-test-only')
+})
 afterEach(() => clearSessionPassphrase())
 
 describeEncryptionPluginContract('Web OpenPGP', () => ({

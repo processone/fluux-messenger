@@ -143,6 +143,19 @@ describe('verifyTrustStateSeal: no seal and tamper verdicts', () => {
     expect((await verify(earlier)).details).toEqual(['Trust state seal payload is malformed'])
   })
 
+  it('seals withdrawals independently of verification and detects removal of the hold', async () => {
+    records.setDecision(PEER, PEER_FP, 'verified')
+    await seal()
+    records.holdReturns(PEER, [PEER_FP])
+    expect(await verify()).toEqual({ status: 'pending-seal' })
+    await seal()
+    expect(await verify()).toEqual({ status: 'sealed' })
+    const edited = emptyTrustRecords()
+    edited.peers[PEER] = { [PEER_FP]: { decision: 'verified', decidedAt: '2024-01-01T00:00:00Z' } }
+    records.replace(edited)
+    expect(await verify()).toMatchObject({ status: 'compromised' })
+  })
+
   it('names a decision changed behind the plugin', async () => {
     records.setDecision(PEER, PEER_FP, 'untrusted')
     await seal()

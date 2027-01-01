@@ -67,6 +67,8 @@ export interface TrustRecordsData {
    * that joins later. Left out when there are none.
    */
   accountHolds?: Record<string, string[]>
+  /** Locally observed withdrawals. A synced verification cannot authorize a return. */
+  pendingReturns?: Record<string, string[]>
 }
 
 /** What one change to the records touched. */
@@ -181,6 +183,8 @@ export function parseTrustRecords(bytes: Uint8Array): TrustRecordsData | null {
     data.syncVersion = parsed.syncVersion
   }
   data.setsAdopted = parsed.setsAdopted === true
+  const pending = parseKeyLists(parsed.pendingReturns)
+  if (Object.keys(pending).length) data.pendingReturns = pending
   const accountHolds = parseKeyLists(parsed.accountHolds)
   if (Object.keys(accountHolds).length > 0) data.accountHolds = accountHolds
   return data
@@ -312,6 +316,8 @@ export class TrustRecordStore {
    */
   private replacements = 0
   private readonly listeners = new Set<TrustRecordsListener>()
+  // The trust record can change again before its write settles.
+  private readonly confirmingReturns = new Set<{ peer: string; fp: string }>()
   private readonly decisionViews = new Map<string, Readonly<Record<string, KeyDecision>>>()
 
   /**
@@ -423,6 +429,7 @@ export class TrustRecordStore {
       syncVersion: () => saved.syncVersion,
       setsAdopted: () => saved.setsAdopted,
       accountHolds: () => parseKeyLists(saved.accountHolds ?? {}),
+      pendingReturns: () => parseKeyLists(saved.pendingReturns),
     }
   }
 
@@ -475,6 +482,56 @@ export class TrustRecordStore {
       if (fps.length > 0) held[peer] = fps
     }
     return parseKeyLists(held)
+  }
+
+  pendingReturns(): Record<string, string[]> {
+    return parseKeyLists(this.data.pendingReturns)
+  }
+
+  hasPendingReturns(peer: string): boolean {
+    return !!this.data.pendingReturns?.[peer]?.length || [...this.confirmingReturns].some(entry => entry.peer === peer)
+  }
+
+  isReturnPending(peer: string, fingerprint: string): boolean {
+    const fp = canonicalFingerprint(fingerprint)
+    // Keep blocking during the write that confirms the key.
+    if (!fp) return false
+    return !!this.data.pendingReturns?.[peer]?.includes(fp) ||
+      [...this.confirmingReturns].some(entry => entry.peer === peer && entry.fp === fp)
+  }
+
+  /** Record withdrawals separately from trust, including previously verified keys. */
+  holdReturns(peer: string, fingerprints: string[]): void {
+    if (!fingerprints.length) return
+    const previous = this.data.pendingReturns ?? {}
+    const pendingReturns = unionKeyLists(previous, { [peer]: fingerprints })
+    if (pendingReturns[peer]?.length === previous[peer]?.length) return
+    this.data = { ...this.data, pendingReturns }
+    void this.persist()
+    this.emit({ peers: [peer], decisions: true, verified: false, syncVersion: false, loaded: false })
+  }
+
+  async confirmReturn(peer: string, fingerprint: string): Promise<void> {
+    const fp = canonicalFingerprint(fingerprint)
+    if (!fp || !this.data.pendingReturns?.[peer]?.includes(fp)) return
+    const replacements = this.replacements
+    const confirmation = { peer, fp }
+    this.confirmingReturns.add(confirmation)
+    const pendingReturns = this.pendingReturns()
+    pendingReturns[peer] = pendingReturns[peer].filter(key => key !== fp)
+    if (!pendingReturns[peer].length) delete pendingReturns[peer]
+    this.data = { ...this.data, pendingReturns }
+    try {
+      await this.persist()
+    } catch (error) {
+      if (replacements === this.replacements) this.holdReturns(peer, [fp])
+      throw error
+    } finally {
+      this.confirmingReturns.delete(confirmation)
+    }
+    if (replacements === this.replacements) {
+      this.emit({ peers: [peer], decisions: true, verified: false, syncVersion: false, loaded: false })
+    }
   }
 
   // ---- writes ----
@@ -647,6 +704,7 @@ export class TrustRecordStore {
     this.data = data
     if (saved) this.saved = data
     this.replacements++
+    this.confirmingReturns.clear()
     this.decisionViews.clear()
     this.emit({ peers: [...peers], decisions: true, verified: true, syncVersion: true, loaded: true })
   }

@@ -1298,14 +1298,14 @@ describe('ChatView', () => {
       expect(screen.getByRole('alert')).toHaveTextContent('chat.encryption.heldKeys.downgraded')
     })
 
-    it('shows the reason for the blocked method even when no key can receive messages', () => {
+    it.each(['omemo:2', 'openpgp'])('shows the reason for blocked %s when no key can receive messages', protocolId => {
       const held = { id: '2', fingerprint: 'FP', trust: 'unknown' as const, usedForEncryption: false,
         notUsedReason: 'awaiting-decision' as const, allowedDecisions: [] }
       mockEncryptionState = {
-        kind: 'unsupported', protocolId: 'omemo:2', needsDecision: true, waiting: 1,
+        kind: 'unsupported', protocolId, needsDecision: true, waiting: 1,
         groups: [
           { protocolId: 'other', displayName: 'Other', inUse: false, identities: [{ ...held, decisionReason: 'new-key' }] },
-          { protocolId: 'omemo:2', displayName: 'OMEMO', inUse: false, identities: [{ ...held, decisionReason: 'returning-device' }] },
+          { protocolId, displayName: protocolId === 'openpgp' ? 'OpenPGP' : 'OMEMO', inUse: false, identities: [{ ...held, decisionReason: 'returning-device' }] },
         ],
       }
       render(<ChatView onShowProfile={vi.fn()} />)

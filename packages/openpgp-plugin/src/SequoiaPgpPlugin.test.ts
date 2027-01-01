@@ -1844,7 +1844,34 @@ describe('SequoiaPgpPlugin', () => {
       expect(plugin.getPeerFingerprints(PEER)).toEqual([A.fingerprint])
     })
 
-    it('reactivates a re-announced inactive key across a transient data-node blip', async () => {
+    it('requires explicit approval before encrypting to a returning verified key', async () => {
+      const built = makeContext('me@example.com')
+      await plugin.init(built.ctx)
+      const pep = installPeerPep(built, PEER)
+      const key = validKey('AAAA000000000000000000000000000000000001')
+      pep.announce([key])
+      await plugin.probePeer(PEER)
+      await plugin.setIdentityTrust(PEER, key.fingerprint, 'verified')
+      pep.setAnnouncedFps([])
+      plugin.onPeerKeysChanged(PEER)
+      await flush()
+      expect(plugin.getPeerFingerprints(PEER)).toEqual([])
+      pep.announce([key])
+      plugin.onPeerKeysChanged(PEER)
+      await flush()
+      const handle = await openBob()
+      await expect(plugin.encrypt(handle, encodeBodyAsPayload('held'))).rejects.toMatchObject({
+        code: 'peer-keys-awaiting-decision',
+      })
+      expect(await plugin.listPeerIdentities(PEER)).toMatchObject([{
+        fingerprint: key.fingerprint, usedForEncryption: false, notUsedReason: 'awaiting-decision',
+        decisionReason: 'returning-device', allowedDecisions: ['verified', 'tofu', 'untrusted'],
+      }])
+      await plugin.setIdentityTrust(PEER, key.fingerprint, 'verified')
+      expect(recipientFpsFromEncrypt(await plugin.encrypt(handle, encodeBodyAsPayload('allowed')))).toContain(key.fingerprint)
+    })
+
+    it('keeps a re-announced cached key out of the recipients during a data-node blip', async () => {
       const built = makeContext('me@example.com')
       await plugin.init(built.ctx)
       const pep = installPeerPep(built, PEER)
@@ -1870,8 +1897,9 @@ describe('SequoiaPgpPlugin', () => {
       expect(fps).toContain(A.fingerprint)
       expect(fps).toContain(B.fingerprint) // reactivated from the retained cert
       const handle = await openBob()
-      const payload = await plugin.encrypt(handle, encodeBodyAsPayload('reactivated'))
-      expect(payload.stanzaElement.name).toBe('openpgp')
+      const payload = await plugin.encrypt(handle, encodeBodyAsPayload('partial'))
+      expect(recipientFpsFromEncrypt(payload)).toContain(A.fingerprint)
+      expect(recipientFpsFromEncrypt(payload)).not.toContain(B.fingerprint)
     })
 
     describe('peer trust over the active keyset', () => {

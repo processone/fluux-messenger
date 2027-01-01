@@ -933,7 +933,10 @@ export abstract class OpenPGPPluginBase implements E2EEPlugin {
   private async restoreDeferredHolds(ctx: PluginContext): Promise<void> {
     const bytes = await ctx.storage.get(DEFERRED_HOLDS_STORAGE_KEY)
     if (!bytes || this.ctx !== ctx) return
-    const holds = parseDeferredHolds(bytes).filter(
+    const deferred = parseDeferredHolds(bytes)
+    const returns = Object.entries(deferred.pendingReturns)
+    for (const [peer, keys] of returns) this.trustRecords.holdReturns(peer, keys)
+    const holds = deferred.holds.filter(
       (h) => this.trustRecords.decisionOf(h.peer, h.fingerprint) === undefined && this.holdsNewKeys(h.peer),
     )
     this.trustRecords.setDecisions(holds)
@@ -942,6 +945,7 @@ export abstract class OpenPGPPluginBase implements E2EEPlugin {
     const saved = await ctx.storage.get(TRUST_RECORDS_STORAGE_KEY)
     const records = saved ? parseTrustRecords(saved) : null
     if (this.ctx !== ctx || !records || holds.some((h) => records.peers[h.peer]?.[h.fingerprint]?.decision !== 'held')) return
+    if (returns.some(([peer, keys]) => keys.some(fp => !records.pendingReturns?.[peer]?.includes(fp)))) return
     await ctx.storage.delete(DEFERRED_HOLDS_STORAGE_KEY)
   }
 
@@ -953,7 +957,7 @@ export abstract class OpenPGPPluginBase implements E2EEPlugin {
   private saveDeferredHolds(): void {
     const ctx = this.ctx
     if (!ctx || !this._deferredMigration) return
-    const bytes = serializeDeferredHolds(this.trustRecords.decisions())
+    const bytes = serializeDeferredHolds(this.trustRecords.decisions(), this.trustRecords.pendingReturns())
     this._deferredHoldsWrite = this._deferredHoldsWrite
       .then(() => ctx.storage.put(DEFERRED_HOLDS_STORAGE_KEY, bytes))
       .catch((err: unknown) => {
@@ -1041,10 +1045,12 @@ export abstract class OpenPGPPluginBase implements E2EEPlugin {
     // What this session found stays: its holds (kept apart too, see
     // `restoreDeferredHolds`) and the certificates it rejected.
     const sessionHolds = this.trustRecords.heldKeys()
+    const sessionReturns = this.trustRecords.pendingReturns()
     const sessionRejections = this.trustRecords.allRejections()
     this.clearDeferredMigrationRetry()
     this._deferredMigration = null
     this.trustRecords.adopt(ctx.storage, records, !saved)
+    for (const [peer, keys] of Object.entries(sessionReturns)) this.trustRecords.holdReturns(peer, keys)
     for (const [peer, rejections] of Object.entries(sessionRejections)) this.trustRecords.setRejections(peer, rejections)
     this.trustRecords.setDecisions(
       Object.entries(sessionHolds).flatMap(([peer, fps]) =>
@@ -3280,7 +3286,14 @@ export abstract class OpenPGPPluginBase implements E2EEPlugin {
 
   private setPeerCerts(peer: BareJID, certs: CachedPeerCert[]): void {
     const waitingBefore = this.waitingKeys(peer)
-    const changed = !peerCertSetsEqual(this.peerKeys.get(peer) ?? [], certs)
+    const previous = this.peerKeys.get(peer) ?? []
+    const active = new Set(activeFingerprints(certs))
+    // Only a definitive refresh reaches this point. Include retired cache
+    // entries from earlier versions, even when re-announced in this refresh.
+    this.trustRecords.holdReturns(peer, previous
+      .filter(cert => !cert.active || !active.has(cert.fingerprint))
+      .map(cert => cert.fingerprint))
+    const changed = !peerCertSetsEqual(previous, certs)
     this.peerKeys.set(peer, certs)
     this.persistPeerKeyCache()
     // A key waiting for a decision is saved as held, so its hold does not
@@ -3409,7 +3422,14 @@ export abstract class OpenPGPPluginBase implements E2EEPlugin {
    * contacts).
    */
   private activeKeyStandings(peer: BareJID, certs?: CachedPeerCert[]): Array<{ cert: CachedPeerCert; standing: KeyStanding }> {
-    return this.keyStandings(peer, true, certs).filter((k) => k.cert.active)
+    return this.keyStandings(peer, true, certs).filter(k => k.cert.active).map(key => {
+      // Keep historical signature trust and synced decisions separate from
+      // permission to encrypt. Advisory attachment probes use this path too.
+      if (key.standing.used && this.trustRecords.isReturnPending(peer, key.cert.fingerprint)) {
+        return { cert: key.cert, standing: keyStanding('held', true) }
+      }
+      return key
+    })
   }
 
   /**
@@ -4030,6 +4050,7 @@ export abstract class OpenPGPPluginBase implements E2EEPlugin {
     // Keep retired certificates out of recipient selection. Explicit decisions
     // also survive loss of the public certificate cache.
     return !!this.peerKeys.get(peer)?.length || this.everSupported.has(peer) ||
+      this.trustRecords.hasPendingReturns(peer) ||
       Object.keys(this.trustRecords.decisionsView(peer)).length > 0
   }
 
@@ -4089,6 +4110,8 @@ export abstract class OpenPGPPluginBase implements E2EEPlugin {
       trust: standing.trust,
       usedForEncryption: standing.used,
       ...(standing.notUsedReason ? { notUsedReason: standing.notUsedReason } : {}),
+      ...(standing.notUsedReason === 'awaiting-decision' && this.trustRecords.isReturnPending(peer, cert.fingerprint)
+        ? { decisionReason: 'returning-device' as const } : {}),
       allowedDecisions: [...standing.allowedDecisions],
     }))
     const listed = (fp: string) => out.findIndex((i) => normalizeFingerprint(i.id) === normalizeFingerprint(fp))
@@ -4143,6 +4166,7 @@ export abstract class OpenPGPPluginBase implements E2EEPlugin {
    * one the storage refuses is taken back, and the promise rejects.
    */
   async setIdentityTrust(peer: BareJID, id: string, decision: IdentityTrustDecision): Promise<void> {
+    const generation = this.peerRefreshGenerations.get(peer)
     const sameKey = (i: PeerIdentity) => normalizeFingerprint(i.id) === normalizeFingerprint(id)
     // The user decided about a key that waited for the move of an earlier
     // version's trust data (see `completeDeferredMigration`).
@@ -4156,7 +4180,8 @@ export abstract class OpenPGPPluginBase implements E2EEPlugin {
     if (!identity) throw new Error(`${this.pluginName()}: unknown identity for ${peer}`)
     const recorded = this.trustRecords.decisionOf(peer, identity.fingerprint)
     // A decision the key already has, recorded or not, changes nothing.
-    if (recorded === decision || (recorded === undefined && identity.trust === decision)) return
+    const returning = this.trustRecords.isReturnPending(peer, identity.fingerprint)
+    if (!returning && (recorded === decision || (recorded === undefined && identity.trust === decision))) return
     // The move just gave the key an earlier decision the user did not see:
     // replacing it, such as removing a verification, needs a second look.
     if (decidedWhileMoveWaited && recorded !== undefined && recorded !== 'held') {
@@ -4177,6 +4202,12 @@ export abstract class OpenPGPPluginBase implements E2EEPlugin {
       await this.saveUserDecisions([{ peer, fingerprint: identity.fingerprint, decision: null }])
       return
     }
+    const checkReturn = () => {
+      if (returning && (generation !== this.peerRefreshGenerations.get(peer) || !this.isCurrentPeerKeysetFresh(peer))) {
+        throw new E2EEPluginError('transient', 'strategy-unavailable', 'OpenPGP key list changed during confirmation')
+      }
+    }
+    checkReturn()
     const changes: KeyDecisionChange[] = [{ peer, fingerprint: identity.fingerprint, decision }]
     if (decision === 'verified' && !this.trustRecords.hasVerified(peer) && this._verificationsKnown) {
       changes.push(
@@ -4186,6 +4217,10 @@ export abstract class OpenPGPPluginBase implements E2EEPlugin {
       )
     }
     await this.saveUserDecisions(changes)
+    if (returning && decision !== 'untrusted') {
+      checkReturn()
+      await this.trustRecords.confirmReturn(peer, identity.fingerprint)
+    }
   }
 
   /**

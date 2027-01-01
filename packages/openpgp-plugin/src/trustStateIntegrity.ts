@@ -37,6 +37,7 @@ interface TrustStateSealPayload {
   setsAdopted: boolean
   /** Absent from a seal written before held keys were synced: none then. */
   accountHolds?: Record<string, string[]>
+  pendingReturns?: Record<string, string[]>
 }
 
 /**
@@ -49,6 +50,7 @@ export interface TrustStateReading {
   setsAdopted(): boolean
   /** The keys held on the account's devices, in the form `parseKeyLists` gives. */
   accountHolds(): Record<string, string[]>
+  pendingReturns?(): Record<string, string[]>
 }
 
 /** A copy of what the seal covers, as the records hold it now. */
@@ -57,10 +59,12 @@ export function copyTrustState(records: TrustStateReading): TrustStateReading {
   const syncVersion = records.syncVersion()
   const setsAdopted = records.setsAdopted()
   const accountHolds = canonicalJson(records.accountHolds())
+  const pending = canonicalJson(records.pendingReturns?.() ?? {})
   return {
     decisions: () => JSON.parse(decisions) as Record<string, Record<string, KeyDecision>>,
     syncVersion: () => syncVersion,
     setsAdopted: () => setsAdopted,
+    pendingReturns: () => JSON.parse(pending) as Record<string, string[]>,
     accountHolds: () => JSON.parse(accountHolds) as Record<string, string[]>,
   }
 }
@@ -71,6 +75,7 @@ export function sameTrustState(a: TrustStateReading, b: TrustStateReading): bool
     canonicalJson(a.decisions()) === canonicalJson(b.decisions()) &&
     a.syncVersion() === b.syncVersion() &&
     a.setsAdopted() === b.setsAdopted() &&
+    canonicalJson(a.pendingReturns?.() ?? {}) === canonicalJson(b.pendingReturns?.() ?? {}) &&
     canonicalJson(a.accountHolds()) === canonicalJson(b.accountHolds())
   )
 }
@@ -109,6 +114,7 @@ export async function sealTrustState(
     syncVersion: records.syncVersion(),
     setsAdopted: records.setsAdopted(),
     accountHolds: records.accountHolds(),
+    pendingReturns: records.pendingReturns?.(),
   }
   const armored = await encryptFn(JSON.stringify(payload), ownPublicArmored)
   await storage.put(TRUST_SEAL_STORAGE_KEY, encodeText(armored))
@@ -150,7 +156,8 @@ export async function verifyTrustStateSeal(
   ownFingerprint: string,
   isKeyUnavailable: (err: unknown) => boolean = () => false,
 ): Promise<TrustStateVerdict> {
-  const empty = Object.keys(records.decisions()).length === 0
+  const pending = records.pendingReturns?.() ?? {}
+  const empty = Object.keys(records.decisions()).length === 0 && Object.keys(pending).length === 0
   const sealArmored = decodeText(await storage.get(TRUST_SEAL_STORAGE_KEY))
 
   if (!sealArmored) {
@@ -200,6 +207,12 @@ export async function verifyTrustStateSeal(
   if (canonicalJson(parseKeyLists(payload.accountHolds)) !== canonicalJson(records.accountHolds())) {
     details.push('keys held on the account\'s devices differ')
   }
+  // Like new held keys, newly observed withdrawals can precede their seal.
+  const sealedReturns = parseKeyLists(payload.pendingReturns)
+  if (Object.entries(sealedReturns).some(([peer, keys]) => keys.some(fp => !pending[peer]?.includes(fp)))) {
+    details.push('a pending key return was removed')
+  }
   if (details.length > 0) return { status: 'compromised', details }
+  if (canonicalJson(pending) !== canonicalJson(sealedReturns)) return { status: 'pending-seal' }
   return canonicalJson(sealedDecisions) === canonicalJson(decisions) ? { status: 'sealed' } : { status: 'pending-seal' }
 }
