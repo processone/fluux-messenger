@@ -42,6 +42,10 @@ describe('MUC Whispers', () => {
     mockXmppClientInstance = createMockXmppClient()
     vi.mocked(xmppClientFactory).mockReturnValue(mockXmppClientInstance as any)
     mockStores = createMockStores()
+    // A room correction reads its original through the reference lookup, which sees the resident rows.
+    Object.assign(mockStores.room, {
+      getMessageByReference: vi.fn(async (roomJid: string, reference: string) => mockStores.room.getMessage(roomJid, reference) ?? null),
+    })
     xmppClient = new XMPPClient({ debug: false })
     bindStoresForTesting(xmppClient, mockStores)
     emitSDKSpy = vi.spyOn(xmppClient, 'emitSDK')

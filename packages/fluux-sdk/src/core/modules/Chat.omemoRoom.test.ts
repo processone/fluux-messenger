@@ -151,43 +151,66 @@ describe('room corrections', () => {
     timestamp: new Date('2027-01-01T10:00:00Z'), isOutgoing: true,
     securityContext: { protocolId: 'omemo:2', trust: 'tofu' },
   }
-
-  it('refuses to correct a resident encrypted row once the room is no longer protected', async () => {
-    const { chat, wire, state, stores } = setup()
-    state.pinned = false
-    stores.room.getMessage.mockReturnValue(encryptedRow)
-    await expect(chat.sendCorrection(room, 'sent-1', 'edited private text')).rejects.toMatchObject({ name: 'E2EEEncryptionRequiredError' })
-    expect(wire).toHaveLength(0)
-  })
-
-  it('refuses to correct an encrypted row that left the resident window', async () => {
-    const { chat, wire, state, stores } = setup()
-    state.pinned = false
-    const getMessageByReference = vi.fn(async () => encryptedRow)
+  const { securityContext: _, ...plainRow } = encryptedRow
+  // Rows the store holds for the room, found by reference and the sender they were sent under.
+  const storeRows = (stores: ReturnType<typeof setup>['stores'], rows: RoomMessage[]) => {
+    const getMessageByReference = vi.fn(async (_room: string, reference: string, _additional: unknown, from: string) => {
+      const found = rows.filter(row => row.from === from && (row.id === reference || row.originId === reference))
+      return found.length === 1 ? found[0] : null
+    })
     Object.assign(stores.room, { getMessageByReference })
+    return getMessageByReference
+  }
+
+  it('refuses to correct an encrypted row once the room is no longer protected', async () => {
+    const { chat, wire, state, stores } = setup()
+    state.pinned = false
+    const getMessageByReference = storeRows(stores, [encryptedRow])
     await expect(chat.sendCorrection(room, 'sent-1', 'edited private text')).rejects.toMatchObject({ name: 'E2EEEncryptionRequiredError' })
     expect(getMessageByReference).toHaveBeenCalledWith(room, 'sent-1', [], own)
     expect(wire).toHaveLength(0)
   })
 
-  // Review finding: a row that cannot be found may have been encrypted.
-  it('refuses to correct a row that cannot be found', async () => {
+  // A client id can repeat across occupants; only our own row decides what the correction may disclose.
+  it('refuses to correct our encrypted row when another occupant has a cleartext row with the same id', async () => {
     const { chat, wire, state, stores } = setup()
     state.pinned = false
-    Object.assign(stores.room, { getMessageByReference: vi.fn(async () => null) })
+    const theirs: RoomMessage = { ...plainRow, from: `${room}/bob`, nick: 'bob', isOutgoing: false, occupantId: 'occ-bob' }
+    stores.room.getMessage.mockReturnValue(theirs)
+    storeRows(stores, [encryptedRow, theirs])
+    await expect(chat.sendCorrection(room, encryptedRow, 'edited private text')).rejects.toMatchObject({ name: 'E2EEEncryptionRequiredError' })
+    expect(wire).toHaveLength(0)
+  })
+
+  it.each([
+    ['cannot be found', []],
+    ['shares its id with another row of ours', [plainRow, { ...encryptedRow, originId: 'sent-2' }]],
+  ])('refuses to correct a row that %s', async (_case, rows) => {
+    const { chat, wire, state, stores } = setup()
+    state.pinned = false
+    storeRows(stores, rows)
     await expect(chat.sendCorrection(room, 'sent-1', 'edited text')).rejects.toMatchObject({ name: 'E2EEEncryptionRequiredError' })
     expect(wire).toHaveLength(0)
   })
 
-  // Review finding: a row sent under an earlier nickname is found with the selected row's sender.
+  it.each([
+    ['sent by someone else under our nickname', { isOutgoing: false }],
+    ['with another origin id than the selected row', { originId: 'other-origin' }],
+    ['with another occupant id than the selected row', { occupantId: 'occ-other' }],
+  ])('refuses to correct a cleartext row %s', async (_case, found) => {
+    const { chat, wire, state, stores } = setup()
+    state.pinned = false
+    const selected: RoomMessage = { ...plainRow, occupantId: 'occ-me' }
+    storeRows(stores, [{ ...selected, ...found }])
+    await expect(chat.sendCorrection(room, selected, 'edited text')).rejects.toMatchObject({ name: 'E2EEEncryptionRequiredError' })
+    expect(wire).toHaveLength(0)
+  })
+
   it('corrects a selected cleartext row that left the resident window under its own sender', async () => {
     const { chat, wire, state, stores } = setup()
     state.pinned = false
-    const { securityContext: _, ...plainRow } = encryptedRow
     const selected: RoomMessage = { ...plainRow, id: 'client-1', originId: 'origin-1', from: `${room}/oldnick`, nick: 'oldnick' }
-    const getMessageByReference = vi.fn(async (_room: string, _reference: string, _additional: unknown, from: string) =>
-      from === selected.from ? selected : null)
-    Object.assign(stores.room, { getMessageByReference })
+    const getMessageByReference = storeRows(stores, [selected])
     await chat.sendCorrection(room, selected, 'edited public text')
     expect(getMessageByReference).toHaveBeenCalledWith(room, 'client-1', [], `${room}/oldnick`)
     expect(wire).toHaveLength(1)
@@ -195,11 +218,11 @@ describe('room corrections', () => {
     expect(wire[0].getChildText('body')).toBe('edited public text')
   })
 
-  it('still corrects a row that was sent in cleartext', async () => {
+  it('corrects our cleartext row in the room even when another occupant whispered with the same id', async () => {
     const { chat, wire, state, stores } = setup()
     state.pinned = false
-    const { securityContext: _, ...plainRow } = encryptedRow
-    stores.room.getMessage.mockReturnValue(plainRow)
+    stores.room.getMessage.mockReturnValue({ ...plainRow, from: `${room}/bob`, nick: 'bob', isOutgoing: false, isPrivate: true, whisperWith: 'bob' })
+    storeRows(stores, [plainRow])
     await chat.sendCorrection(room, 'sent-1', 'edited public text')
     expect(wire).toHaveLength(1)
     expect(wire[0].attrs).toMatchObject({ to: room, type: 'groupchat' })
@@ -208,8 +231,16 @@ describe('room corrections', () => {
 
   it('accepts no correction while the room is protected', async () => {
     const { chat, wire, stores } = setup()
-    stores.room.getMessage.mockReturnValue(encryptedRow)
-    await expect(chat.sendCorrection(room, 'sent-1', 'edited private text')).rejects.toMatchObject({ name: 'E2EEEncryptionRequiredError' })
+    storeRows(stores, [plainRow])
+    await expect(chat.sendCorrection(room, 'sent-1', 'edited text')).rejects.toMatchObject({ name: 'E2EEEncryptionRequiredError' })
+    expect(wire).toHaveLength(0)
+  })
+
+  it('writes no correction when the room becomes protected while the original is looked up', async () => {
+    const { chat, wire, state, stores } = setup()
+    state.pinned = false
+    Object.assign(stores.room, { getMessageByReference: vi.fn(async () => { state.pinned = true; return plainRow }) })
+    await expect(chat.sendCorrection(room, 'sent-1', 'edited text')).rejects.toMatchObject({ name: 'E2EEEncryptionRequiredError' })
     expect(wire).toHaveLength(0)
   })
 })

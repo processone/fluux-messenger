@@ -1860,15 +1860,18 @@ describe('Chat E2EE wiring', () => {
       expect(fallbacks).toHaveLength(0)
     })
 
-    it('groupchat correction sends plaintext (MUC E2EE not supported in this phase)', async () => {
+    it('corrects a confirmed plaintext room message in plaintext', async () => {
       const roomBuilt = makeDeps({
         jid: 'me@example.com',
         manager,
         captureStanza: (el) => captured.push(el),
         rooms: ['room@conf.example.com'],
       })
-      // A room correction needs an original known to be plaintext; this one is found in the cache.
-      Object.assign(roomBuilt.deps.stores!.room, { getMessageByReference: async () => ({ id: 'orig-id', body: 'fixd text' }) })
+      // The store holds our original as a plaintext row.
+      Object.assign(roomBuilt.deps.stores!.room, {
+        getRoom: (jid: string) => ({ jid, nickname: 'me' }),
+        getMessageByReference: async () => ({ id: 'orig-id', from: 'room@conf.example.com/me', body: 'fixd text', isOutgoing: true }),
+      })
       await new Chat(roomBuilt.deps, new MAM(roomBuilt.deps)).sendCorrection('room@conf.example.com', 'orig-id', 'fixed text')
 
       expect(captured).toHaveLength(1)

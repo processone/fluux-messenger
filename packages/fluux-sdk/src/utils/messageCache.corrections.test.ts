@@ -146,6 +146,7 @@ function harness(kind: Kind, own = false, originalFields: Partial<Row> = {}) {
     meta.lastMessage?.encryptedPayload ? [{ conversationId, lastMessage: meta.lastMessage }] : []))
   stores.chat.getMessage.mockImplementation((id, ref) => chatStore.getState().getMessage(id, ref))
   stores.room.getMessage.mockImplementation((id, ref) => roomStore.getState().getMessage(id, ref))
+  Object.assign(stores.room, { getMessageByReference: roomStore.getState().getMessageByReference })
   stores.room.getRoom.mockImplementation(id => roomStore.getState().rooms.get(id))
   stores.chat.updateMessage.mockImplementation((...args) => chatStore.getState().updateMessage(...args))
   stores.room.updateMessage.mockImplementation((...args) => roomStore.getState().updateMessage(...args))
@@ -2504,7 +2505,8 @@ describe.each<Kind>(['chat', 'room'])('%s durable live predecessor selection', k
   it.each([false, true])('records the durable predecessor after installing an older activation snapshot; outgoing %s', async outgoing => {
     const h = harness(kind, outgoing)
     activate(kind)
-    const base = { ...indexedBase(kind, true), ...(kind === 'chat' && outgoing && { from: SELF, isOutgoing: true }) }
+    // Only our own row can be corrected; in the room it carries our nickname, Peer.
+    const base = { ...indexedBase(kind, true), ...(outgoing && { isOutgoing: true, ...(kind === 'chat' && { from: SELF }) }) }
     await save(kind, base); seedPreview(kind, base)
     await h.live({ id: 'c0', body: base.body, ...(kind === 'chat' && outgoing && { to: PEER }) })
     const observed = (kind === 'chat' ? await cache.getMessages('chat', PEER) : await cache.getMessages('room', ROOM, {}))[0] as Row

@@ -1136,16 +1136,18 @@ export class Chat extends BaseModule {
   }
 
   /**
-   * Whether a room row that left the resident window cannot be shown to be plaintext. A row that
-   * is not found may have been encrypted, so it counts as such. Our own sender ids carry the
-   * nickname the row was sent under: the selected row's when the caller has it, else the current one.
+   * The one outgoing room row a correction names, resident or not. A client id can repeat across
+   * occupants, so the lookup is qualified by the sender the row was sent under (the selected row's,
+   * else our current nickname), and the row must agree with every identity the selected row
+   * carries. Undefined when no single row qualifies.
    */
-  private async roomRowNotKnownPlaintext(to: string, reference: string, selected?: Partial<RoomMessage>): Promise<boolean> {
+  private async roomCorrectionOriginal(to: string, reference: string, selected?: Partial<RoomMessage>): Promise<RoomMessage | undefined> {
     const room = getBareJid(to)
     const nickname = this.deps.stores?.room.getRoom(room)?.nickname
     const from = selected?.from ?? (nickname ? `${room}/${nickname}` : '')
-    const row = await this.deps.stores?.room.getMessageByReference?.(room, reference, [], from)
-    return !row || isEncryptedSource(row) || !!row.forwarded?.fromEncrypted
+    const row = from ? await this.deps.stores?.room.getMessageByReference?.(room, reference, [], from) : null
+    const agrees = (key: 'occupantId' | 'originId' | 'stanzaId') => !selected?.[key] || !row?.[key] || selected[key] === row[key]
+    return row?.isOutgoing && agrees('occupantId') && agrees('originId') && agrees('stanzaId') ? row : undefined
   }
 
   private isOmemoRoom(to: string): boolean {
@@ -2051,34 +2053,38 @@ export class Chat extends BaseModule {
       if (jid !== this.deps.getCurrentJid() || xmpp !== this.deps.getXmpp() || manager !== this.deps.getE2EEManager?.()) throw new DOMException('Correction send cancelled', 'AbortError')
     }
     const type = this.conversationKind(to)
-    // A room correction is never encrypted, so a protected room accepts none.
-    if (type === 'groupchat' && this.isOmemoRoom(to)) throw new E2EEEncryptionRequiredError(this.roomTarget(to))
-    // XEP-0045 §7.5: if the target is a whisper, address the correction privately
-    // to the one occupant (type=chat to room/nick + muc#user + no-store) instead of
-    // broadcasting to the room. Throws WhisperCounterpartGoneError if they have left.
-    const whisper = type === 'groupchat' ? this.resolveWhisperRouting(to, originalMessageId) : null
-    const isWhisper = whisper !== null
-    const recipient = isWhisper ? whisper.recipient : (type === 'chat' ? getBareJid(to) : to)
-    const wireType: 'chat' | 'groupchat' = isWhisper ? 'chat' : type
-
+    // A room correction is never encrypted, so a protected room accepts none. Protection can turn on
+    // while the original is looked up, so the write checks again.
+    const refuseProtectedRoom = () => {
+      if (this.isOmemoRoom(to)) throw new E2EEEncryptionRequiredError(this.roomTarget(to))
+    }
+    if (type === 'groupchat') refuseProtectedRoom()
     // XEP-0308 (Last Message Correction) has NO group-chat carve-out — unlike
     // XEP-0461 replies, XEP-0444 reactions and XEP-0424 retractions, which all
     // switch to the server/MUC stanza-id. A correction MUST reference the id the
     // ORIGINAL SENDER assigned: the origin-id (XEP-0359) when present, otherwise
     // the message id. Referencing the stanza-id breaks correction matching on
     // compliant clients (they render the edit as a brand-new message).
-    const original = type === 'groupchat'
-      ? this.deps.stores?.room.getMessage(to, originalMessageId)
-      : this.deps.stores?.chat.getMessage(to, target)
+    // A room correction goes out in cleartext, so its privacy, audience and reference all come
+    // from one identified row of ours; with none, it is refused below.
+    const roomOriginal = type === 'groupchat'
+      ? await this.roomCorrectionOriginal(to, originalMessageId, typeof target !== 'string' ? target as Partial<RoomMessage> : undefined)
+      : undefined
+    const original = type === 'groupchat' ? roomOriginal : this.deps.stores?.chat.getMessage(to, target)
     // An edit opened on a row that has since left the resident window still carries the row it
     // was opened on; read the encryption requirement from it when the store has no row.
     const editedRow = original ?? (type === 'chat' && typeof target !== 'string'
       ? target as Partial<Pick<Message, 'forwarded' | 'securityContext' | 'encryptedPayload' | 'unsupportedEncryption' | 'body' | 'references'>> : undefined)
-    // A room edit may carry the row it was opened on, which stays the reference when it left the resident window.
-    const selectedRoomRow = type === 'groupchat' && typeof target !== 'string' ? target as Partial<RoomMessage> : undefined
+    // XEP-0045 §7.5: if the target is a whisper, address the correction privately
+    // to the one occupant (type=chat to room/nick + muc#user + no-store) instead of
+    // broadcasting to the room. Throws WhisperCounterpartGoneError if they have left.
+    const whisper = roomOriginal ? this.resolveWhisperRouting(to, originalMessageId, roomOriginal) : null
+    const isWhisper = whisper !== null
+    const recipient = isWhisper ? whisper.recipient : (type === 'chat' ? getBareJid(to) : to)
+    const wireType: 'chat' | 'groupchat' = isWhisper ? 'chat' : type
     const referenceId = isWhisper
       ? whisper.referenceId
-      : senderReference({ originId: original?.originId ?? selectedRoomRow?.originId, id: originalMessageId })
+      : senderReference({ originId: original?.originId, id: originalMessageId })
 
     // Build the body text, preserving user text when there's an attachment
     let bodyText = newBody
@@ -2185,14 +2191,15 @@ export class Chat extends BaseModule {
         !!await this.deps.stores?.chat.resolveReactionTarget?.(recipient, target, row => row.isOutgoing && holdsEncrypted(row))
       // A room correction always goes out in cleartext, even after the room's protection is off, so
       // it needs an original known to be plaintext.
-      : original ? holdsEncrypted(original) : await this.roomRowNotKnownPlaintext(to, originalMessageId, selectedRoomRow)
+      : !original || holdsEncrypted(original)
     if ((attachment?.encryption || editsEncrypted) && !correctionSecurityContext) {
       throw new E2EEEncryptionRequiredError(type === 'groupchat' ? this.roomTarget(to) : { kind: 'direct', peer: recipient })
     }
 
     assertCurrent()
     const receiveOrder = this.correctionReceipts.nextOrder()
-    await this.sendPreparedChat(xml('message', { to: recipient, type: wireType, id: correctionStanzaId }, ...children), prepared)
+    await this.sendPreparedChat(xml('message', { to: recipient, type: wireType, id: correctionStanzaId }, ...children), prepared,
+      type === 'groupchat' ? refuseProtectedRoom : undefined)
     assertCurrent()
 
     // SDK events only - bindings call store methods. Reuses the original
@@ -2207,8 +2214,8 @@ export class Chat extends BaseModule {
         correctionTimestamp: undefined, correctionTimestampSource: undefined, liveCorrection: true,
         correctionRevision: { ids: [`id:${correctionStanzaId}`, `origin:${correctionStanzaId}`], supersedes: [], receiveOrder },
       }
-      if (type === 'groupchat' && original) {
-        this.deps.emitSDK('room:message-updated', { roomJid: to, messageId: originalMessageId, updates, correctionActor: { actorJid: original.from, actorOccupantId: (original as RoomMessage).occupantId } })
+      if (roomOriginal) {
+        this.deps.emitSDK('room:message-updated', { roomJid: to, messageId: originalMessageId, updates, correctionActor: { actorJid: roomOriginal.from, actorOccupantId: roomOriginal.occupantId } })
       } else {
         this.deps.emitSDK('chat:message-updated', { conversationId: to, messageId: originalMessageId, ...(typeof target !== 'string' && { target }), updates, correctionActor: { actorJid: original?.from ?? getBareJid(jid ?? '') } })
       }
@@ -2715,8 +2722,8 @@ export class Chat extends BaseModule {
   private resolveWhisperRouting(
     roomJid: string,
     messageId: string,
+    msg = this.deps.stores?.room.getMessage(roomJid, messageId),
   ): { recipient: string; referenceId: string; nick: string } | null {
-    const msg = this.deps.stores?.room.getMessage(roomJid, messageId)
     if (!msg?.isPrivate || !msg.whisperWith) return null
 
     const occupants = this.getRoomWithOccupants(roomJid)?.occupants
