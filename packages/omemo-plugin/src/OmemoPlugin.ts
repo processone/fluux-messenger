@@ -1022,7 +1022,10 @@ export class OmemoPlugin implements E2EEPlugin {
     Object.assign(payload, await this.textOnlyParticipants(peer))
     if (caption) payload.separateCaption = this.outboundPayload(peer, caption)
     if (corrected && outbound.some(({ version, message }) => version === 'legacy' && message.keys.length)) payload.needsOuterCorrection = true
-    for (const list of lists.values()) list.checkCurrent()
+    payload.assertCurrent = () => {
+      for (const list of lists.values()) list.checkCurrent()
+    }
+    payload.assertCurrent()
     for (const { message } of outbound) this.recordHandoff(message, lists)
     return payload
   }

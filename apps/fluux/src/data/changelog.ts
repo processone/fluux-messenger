@@ -44,6 +44,7 @@ export const changelog: ChangelogEntry[] = [
     }, {
       type: 'fixed',
       items: [
+        'Fluux cancels an encrypted message if it detects that a recipient key or device is no longer authorized before sending. Separate file captions are checked again before they leave.',
         'Fluux no longer switches to unencrypted messages when a contact’s last OpenPGP key disappears or a trust check fails. You can still choose to send unencrypted messages.',
         'After reconnecting, Fluux keeps locally saved OMEMO and OpenPGP messages readable when it cannot decrypt the same message from the server archive.',
         'OMEMO warnings now distinguish a new key, a changed identity key, and a removed device that appears again without confirmation.',

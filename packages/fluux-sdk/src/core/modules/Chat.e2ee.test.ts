@@ -213,6 +213,37 @@ describe('Chat E2EE wiring', () => {
   })
 
   describe('outbound encryption', () => {
+    it('cancels the encrypted write if transport preflight switches accounts', async () => {
+      const { deps } = makeDeps({ jid: 'me@example.com', manager, captureStanza: () => {} })
+      deps.sendStanza = async (stanza, beforeWrite) => {
+        deps.getCurrentJid = () => 'other@example.com'
+        beforeWrite?.()
+        captured.push(stanza)
+      }
+      const sender = new Chat(deps, new MAM(deps))
+      await expect(sender.sendMessage('bob@example.com', 'secret')).rejects.toMatchObject({ name: 'AbortError' })
+      expect(captured).toHaveLength(0)
+    })
+
+    it('rechecks recipient authorization after transport preflight before writing', async () => {
+      const plugin = manager.getPlugin('dummy-plaintext')!
+      const encrypt = plugin.encrypt.bind(plugin)
+      let permitted = true
+      vi.spyOn(plugin, 'encrypt').mockImplementation(async (handle, plaintext) => ({
+        ...await encrypt(handle, plaintext),
+        assertCurrent: () => { if (!permitted) throw new Error('recipient changed') },
+      }))
+      const { deps } = makeDeps({ jid: 'me@example.com', manager, captureStanza: () => {} })
+      deps.sendStanza = async (stanza, beforeWrite) => {
+        permitted = false
+        beforeWrite?.()
+        captured.push(stanza)
+      }
+      const sender = new Chat(deps, new MAM(deps))
+      await expect(sender.sendMessage('bob@example.com', 'secret')).rejects.toThrow('recipient changed')
+      expect(captured).toHaveLength(0)
+    })
+
     it.each([false, true])('orders same-millisecond file and caption on receipt (sent carbon: %s)', async isOutgoing => {
       const plugin = manager.getPlugin('dummy-plaintext')!
       const encrypt = plugin.encrypt.bind(plugin)
@@ -255,13 +286,21 @@ describe('Chat E2EE wiring', () => {
       }
     })
 
-    it.each(['success', 'file fails', 'caption fails', 'account changes'])('sends an encrypted caption under its own ID: %s', async scenario => {
+    it.each(['success', 'file fails', 'caption fails', 'recipient refused', 'account changes'])('sends an encrypted caption under its own ID: %s', async scenario => {
       const plugin = manager.getPlugin('dummy-plaintext')!
       const encrypt = plugin.encrypt.bind(plugin)
       vi.spyOn(plugin, 'encrypt').mockImplementation(async (handle, plaintext, options) => {
         const file = await encrypt(handle, plaintext)
         if (!options?.attachmentCaption) return file
-        return { ...file, separateCaption: await encrypt(handle, new TextEncoder().encode('protected caption')) }
+        return {
+          ...file,
+          separateCaption: {
+            ...await encrypt(handle, new TextEncoder().encode('protected caption')),
+            assertCurrent: () => {
+              if (scenario === 'recipient refused' && captured.length) throw new Error('recipient refused')
+            },
+          },
+        }
       })
       const built = makeDeps({ jid: 'me@example.com', manager, captureStanza: stanza => {
         if (scenario === 'file fails' || (scenario === 'caption fails' && captured.length)) throw new Error('offline')
@@ -289,7 +328,7 @@ describe('Chat E2EE wiring', () => {
         expect(rows).toHaveLength(0)
         return
       }
-      const fail = scenario === 'caption fails'
+      const fail = scenario === 'caption fails' || scenario === 'recipient refused'
       expect(rows).toHaveLength(2)
       expect(rows[0]).toMatchObject({ id, body: '', attachment: { url: 'https://files.example.org/doc.bin' } })
       expect(rows[1]).toMatchObject({ body: 'caption', securityContext: { protocolId: plugin.descriptor.id } })

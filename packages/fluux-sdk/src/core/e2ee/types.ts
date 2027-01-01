@@ -125,6 +125,12 @@ export interface ConversationHandle {
  */
 export interface EncryptedPayload {
   protocolId: string
+  /**
+   * Outbound only. Throw synchronously if the prepared recipients are no
+   * longer authorized. Must remain usable after closeConversation and across
+   * both writes of a split caption. Never serialize this callback.
+   */
+  assertCurrent?: () => void
   /** Full XMPP element the plugin wants inserted into the outgoing stanza. */
   stanzaElement: XMLElementData
   /** Alternate envelopes for other recipients of the same outgoing stanza. */

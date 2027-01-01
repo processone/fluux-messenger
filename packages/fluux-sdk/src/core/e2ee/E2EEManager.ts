@@ -927,6 +927,8 @@ export class E2EEManager {
    * Returns `null` if no plugin is available — the caller decides whether to
    * fall back to plaintext (requires explicit user opt-in per architecture).
    * A transient `strategy-unavailable` error is not permission to fall back.
+   * Call the returned `assertCurrent` synchronously just before each transport
+   * write, including a separate caption. Discard stale ciphertext on failure.
    *
    * The handle is opened and closed internally; plugins that need persistent
    * state should cache it themselves, keyed by `target`.
@@ -935,16 +937,29 @@ export class E2EEManager {
     target: ConversationTarget,
     plaintext: Uint8Array,
     attachment?: Pick<OutboundEncryptionOptions, 'attachmentCaption'>,
-  ): Promise<{ plugin: E2EEPlugin; payload: EncryptedPayload } | null> {
+  ): Promise<{ plugin: E2EEPlugin; payload: EncryptedPayload; assertCurrent: () => void } | null> {
+    const session = this.capabilitySession
+    const pin = this.getPinnedStrategy(target)
+    const policy = this.strategyPinPolicy
     const selected = await this.resolveStrategy(target)
     if (!selected) return null
     const { plugin, options } = selected
+    const registration = this.registrations.get(plugin.descriptor.id)
+    const checkStrategy = () => {
+      if (this.shutdownPromise || session !== this.capabilitySession || !registration ||
+          registration.plugin !== plugin || !this.isActiveRegistration(registration) ||
+          pin !== this.getPinnedStrategy(target) || policy !== this.strategyPinPolicy || this.isForcedPlaintext(target)) {
+        throw new E2EEPluginError('transient', STRATEGY_UNAVAILABLE, 'Encryption strategy changed before send')
+      }
+    }
+    checkStrategy()
     const handle = await plugin.openConversation(target)
+    let payload: EncryptedPayload
     try {
+      checkStrategy()
       const encryptionOptions = attachment?.attachmentCaption
         ? { ...options, attachmentCaption: attachment.attachmentCaption } : options
-      const payload = await (encryptionOptions ? plugin.encrypt(handle, plaintext, encryptionOptions) : plugin.encrypt(handle, plaintext))
-      return { plugin, payload }
+      payload = await (encryptionOptions ? plugin.encrypt(handle, plaintext, encryptionOptions) : plugin.encrypt(handle, plaintext))
     } catch (err) {
       const code = isE2EEPluginError(err) ? ` (${err.code}/${err.kind})` : ''
       this.logger.warn(`encrypt failed for ${targetLabel(target)} via ${plugin.descriptor.id}${code}`)
@@ -952,6 +967,13 @@ export class E2EEManager {
     } finally {
       await plugin.closeConversation(handle).catch(() => {})
     }
+    const assertCurrent = () => {
+      checkStrategy()
+      payload.assertCurrent?.()
+      payload.separateCaption?.assertCurrent?.()
+    }
+    assertCurrent()
+    return { plugin, payload, assertCurrent }
   }
 
   /**

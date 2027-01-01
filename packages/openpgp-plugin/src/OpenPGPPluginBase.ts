@@ -3709,14 +3709,15 @@ export abstract class OpenPGPPluginBase implements E2EEPlugin {
     const ownBareJid = getBareJid(ctx.account.jid)
     const isSelfChat = peer === ownBareJid
     const peerPublics = await this.outboundPeerKeys(peer)
+    const peerGeneration = this.peerRefreshGenerations.get(peer)
 
     // Also fan out to our OWN announced siblings so every one of our devices can
     // read this outgoing message. Self-chat needs no extra set — the peer IS our
     // own keyset (the dedup below collapses the union).
-    let recipients = [...peerPublics]
+    let siblings: string[] = []
     if (!isSelfChat) {
       const ownFresh = await this.ensureFreshKeyset(ownBareJid)
-      recipients.push(...this.getOwnAnnouncedPublics())
+      siblings = this.getOwnAnnouncedPublics()
       if (ownFresh === 'incomplete') {
         // Degraded send: the local cert is always a recipient (appended in Rust),
         // so the author + this device always decrypt; a sibling omitted here can
@@ -3729,7 +3730,24 @@ export abstract class OpenPGPPluginBase implements E2EEPlugin {
         )
       }
     }
-    recipients = [...new Set(recipients)] // dedup (matters when peer JID == own JID)
+    const recipients = [...new Set([...peerPublics, ...siblings])]
+    const ownGeneration = this.peerRefreshGenerations.get(ownBareJid)
+    const ownBundle = this.ownBundle
+    const matches = (jid: BareJID, expected: string[]) => {
+      const current = this.getUsedPeerPublics(jid)
+      return current.length === expected.length && current.every((key, index) => key === expected[index])
+    }
+    // PEP may invalidate a list before its replacement arrives. Local trust
+    // decisions can change the usable subset without changing the list.
+    const assertCurrent = () => {
+      if (this.ctx !== ctx || this._ownKeyConflict || this.ownBundle !== ownBundle ||
+          peerGeneration !== this.peerRefreshGenerations.get(peer) || !this.isCurrentPeerKeysetFresh(peer) ||
+          ownGeneration !== this.peerRefreshGenerations.get(ownBareJid) ||
+          !matches(peer, peerPublics) || (!isSelfChat && !matches(ownBareJid, siblings))) {
+        throw new E2EEPluginError('transient', 'strategy-unavailable', 'OpenPGP recipients changed before send')
+      }
+    }
+    assertCurrent()
 
     const payloadXml = new TextDecoder().decode(plaintext)
     const envelope = wrapForSigncrypt({
@@ -3742,6 +3760,7 @@ export abstract class OpenPGPPluginBase implements E2EEPlugin {
       recipients,
       envelope,
     )
+    assertCurrent()
 
     const stanzaElement: XMLElementData = {
       name: 'openpgp',
@@ -3750,6 +3769,7 @@ export abstract class OpenPGPPluginBase implements E2EEPlugin {
     }
     return {
       protocolId: OPENPGP_DESCRIPTOR.id,
+      assertCurrent,
       stanzaElement,
       fallbackBody: '[OpenPGP-encrypted message]',
     }

@@ -183,6 +183,11 @@ interface E2EEOutboundOptions {
   storeHint?: 'store' | 'no-store' | 'none'
 }
 
+interface PreparedChat {
+  securityContext: MessageSecurityContext
+  assertCurrent: () => void
+}
+
 function appendEncryptedPayload(children: Element[], payload: EncryptedPayload, options?: E2EEOutboundOptions): void {
   const bodyIdx = children.findIndex(child => child.name === 'body')
   if ((options?.outerBody ?? 'fallback') === 'remove') {
@@ -750,9 +755,8 @@ export class Chat extends BaseModule {
    * is replaced with the plugin-supplied fallback string, and the encrypted
    * element + EME (XEP-0380) + MAM `<store>` hint (XEP-0334) are appended.
    *
-   * Returns the {@link MessageSecurityContext} when encryption succeeded so
-   * the caller can stamp it on the local store entry; returns `undefined`
-   * when no manager is registered or no plugin matches the peer.
+   * Keep the transient authorization check separate from the security context
+   * that is persisted with the local echo. Plaintext has neither.
    *
    * Strict-mode contract: when a manager exists but no plugin can reach the
    * peer, throws {@link E2EEEncryptionRequiredError} instead of silently
@@ -789,7 +793,7 @@ export class Chat extends BaseModule {
     children: Element[],
     protectedChildKeys?: ReadonlySet<string>,
     options?: E2EEOutboundOptions,
-  ): Promise<MessageSecurityContext | undefined> {
+  ): Promise<PreparedChat | undefined> {
     const manager = this.deps.getE2EEManager?.()
     if (!manager) {
       this.deps.assertPlaintextWithoutE2EE?.(recipient)
@@ -839,6 +843,7 @@ export class Chat extends BaseModule {
       }
       const plaintext = serializePayloadEnvelope(protectedChildren)
 
+      const session = this.captureQuery()
       const result = await manager.encryptOutbound(
         { kind: 'direct', peer: recipient },
         new TextEncoder().encode(plaintext),
@@ -883,9 +888,15 @@ export class Chat extends BaseModule {
         if (correction && result.payload.needsOuterCorrection) children.push(correction)
         appendEncryptedPayload(children, result.payload, options)
         return {
-          protocolId: result.plugin.descriptor.id,
-          trust: 'verified',
-          ...(result.payload.cleartextSignalsFrom && { cleartextSignalsFrom: result.payload.cleartextSignalsFrom }),
+          assertCurrent: () => {
+            if (!session.isCurrent()) throw new DOMException('Encrypted send cancelled', 'AbortError')
+            result.assertCurrent()
+          },
+          securityContext: {
+            protocolId: result.plugin.descriptor.id,
+            trust: 'verified',
+            ...(result.payload.cleartextSignalsFrom && { cleartextSignalsFrom: result.payload.cleartextSignalsFrom }),
+          },
         }
       }
       // No plugin matched — delegate the policy decision to the manager so
@@ -910,6 +921,16 @@ export class Chat extends BaseModule {
       throw err
     }
     return undefined
+  }
+
+  /** Recheck after transport preflight, before any receipt or write side effect. */
+  private sendPreparedChat(stanza: Element, prepared?: PreparedChat, beforeWrite?: () => void): Promise<void> {
+    if (!prepared) return beforeWrite ? this.deps.sendStanza(stanza, beforeWrite) : this.deps.sendStanza(stanza)
+    prepared.assertCurrent()
+    return this.deps.sendStanza(stanza, () => {
+      prepared.assertCurrent()
+      beforeWrite?.()
+    })
   }
 
   /**
@@ -1333,7 +1354,7 @@ export class Chat extends BaseModule {
     const session = caption && this.captureQuery()
     const outbox = !burst && type === 'chat' && !attachment && !reply && !forwarded && !references.length
       ? this.captureOutboxSession() : undefined
-    const outgoingSecurityContext =
+    const prepared =
       type === 'chat'
         ? await this.applyE2EEToOutboundChat(
             recipient,
@@ -1343,6 +1364,8 @@ export class Chat extends BaseModule {
             { caption },
           )
         : undefined
+
+    const outgoingSecurityContext = prepared?.securityContext
 
     // Never let a quote decrypted from an encrypted message ride in a
     // cleartext body, whether it goes to a chat or a room. The source's own
@@ -1391,12 +1414,8 @@ export class Chat extends BaseModule {
     if (burst) {
       await burst.previous
       burst.assertCurrent()
-      await this.deps.sendStanza(message, burst.assertCurrent)
-    } else if (guard && outbox?.storage) {
-      await this.deps.sendStanza(message, guard)
-    } else {
-      await this.deps.sendStanza(message)
     }
+    await this.sendPreparedChat(message, prepared, burst?.assertCurrent ?? guard)
     this.notifySent(options?.onSent, !!outgoingSecurityContext)
     if (followup && !session?.isAccountCurrent()) return id
 
@@ -1431,7 +1450,7 @@ export class Chat extends BaseModule {
         }
         try {
           if (!session.isCurrent()) throw new DOMException('Caption send cancelled', 'AbortError')
-          await this.deps.sendStanza(xml('message', { to: recipient, type, id: captionId }, createOriginIdElement(captionId), ...followup))
+          await this.sendPreparedChat(xml('message', { to: recipient, type, id: captionId }, createOriginIdElement(captionId), ...followup), prepared)
         } catch {
           // The file already left. Retrying the whole draft would send the file twice.
           captionMessage.deliveryError = UNCONFIRMED_DELIVERY_ERROR
@@ -1788,12 +1807,13 @@ export class Chat extends BaseModule {
     // E2EEEncryptionRequiredError so the UI can decide what to do.
     const outbox = !beforeWrite && wasEncrypted && !attachment && !storedForwarded && !storedReferences?.length
       ? this.captureOutboxSession() : undefined
-    const resendSecurityContext = await this.applyE2EEToOutboundChat(
+    const prepared = await this.applyE2EEToOutboundChat(
       recipient,
       fullBody,
       children,
       Chat.E2EE_PROTECTED_CHILD_KEYS,
     )
+    const resendSecurityContext = prepared?.securityContext
     // A forward of an encrypted source is never retried unencrypted, even if encryption was turned off since.
     if (storedForwarded?.fromEncrypted && !resendSecurityContext) {
       throw new E2EEEncryptionRequiredError({ kind: 'direct', peer: recipient })
@@ -1813,13 +1833,12 @@ export class Chat extends BaseModule {
     if (request) children.push(xml('request', { xmlns: NS_RECEIPTS }))
     const message = xml('message', { to: recipient, type: 'chat', id: messageId }, ...children)
     if (request) {
-      await this.deps.sendStanza(message, () => {
+      await this.sendPreparedChat(message, prepared, () => {
         beforeWrite?.()
         guard?.()
         this.burstReceipts.request(getBareJid(this.deps.getCurrentJid() ?? ''), recipient, messageId)
       })
-    } else if (beforeWrite) await this.deps.sendStanza(message, beforeWrite)
-    else await this.deps.sendStanza(message)
+    } else await this.sendPreparedChat(message, prepared, beforeWrite ?? guard)
   }
 
   /**
@@ -1935,7 +1954,7 @@ export class Chat extends BaseModule {
     }
 
     const message = xml('message', { to: recipient, type: wireType, id: reactionStanzaId }, ...children)
-    await this.deps.sendStanza(message)
+    await this.sendPreparedChat(message, security)
 
     // SDK events only - bindings call store methods
     // Use the original messageId for local store updates (store matches by both id and stanzaId)
@@ -2129,7 +2148,7 @@ export class Chat extends BaseModule {
     // Encrypt the corrected body and the <replace> marker for 1:1 chats: outside the
     // payload, a server could point the marker at another message. MUC encryption is
     // a later phase.
-    const correctionSecurityContext = type === 'chat'
+    const prepared = type === 'chat'
       ? await this.applyE2EEToOutboundChat(
           recipient,
           bodyText,
@@ -2137,6 +2156,7 @@ export class Chat extends BaseModule {
           Chat.E2EE_CORRECTION_KEYS,
         )
       : undefined
+    const correctionSecurityContext = prepared?.securityContext
     // An edit of an encrypted message stays encrypted: in cleartext it would disclose the text to the
     // server, and the recipient could not tell it from a forgery. The comment of an encrypted-source
     // forward sits beside its quote, so it counts as encrypted too.
@@ -2151,7 +2171,7 @@ export class Chat extends BaseModule {
 
     assertCurrent()
     const receiveOrder = this.correctionReceipts.nextOrder()
-    await this.deps.sendStanza(xml('message', { to: recipient, type: wireType, id: correctionStanzaId }, ...children))
+    await this.sendPreparedChat(xml('message', { to: recipient, type: wireType, id: correctionStanzaId }, ...children), prepared)
     assertCurrent()
 
     // SDK events only - bindings call store methods. Reuses the original
@@ -2233,16 +2253,15 @@ export class Chat extends BaseModule {
     // fallback and the <fallback for=NS_RETRACT> is dropped); on a mid-flight
     // plugin failure it throws, blocking a silent plaintext downgrade. The
     // plaintext path (no plugin reachable, permissive) keeps the notice.
-    if (type === 'chat') {
-      await this.applyE2EEToOutboundChat(recipient, '', children, Chat.E2EE_RETRACT_KEYS, {
-        encryptBody: false,
-        outerBody: 'fallback',
-        storeHint: 'store',
-      })
-    }
+    const prepared = type === 'chat' ? await this.applyE2EEToOutboundChat(recipient, '', children, Chat.E2EE_RETRACT_KEYS, {
+      encryptBody: false,
+      outerBody: 'fallback',
+      storeHint: 'store',
+    }) : undefined
 
-    await this.deps.sendStanza(
+    await this.sendPreparedChat(
       xml('message', { to: recipient, type: wireType, id: retractionStanzaId }, ...children),
+      prepared,
     )
 
     // SDK events only - optimistic update via bindings
@@ -2292,16 +2311,15 @@ export class Chat extends BaseModule {
 
     // Encrypt the animation for 1:1 chats. storeHint:'none' keeps the
     // <no-store> we built; a mid-flight plugin failure throws.
-    if (type === 'chat') {
-      await this.applyE2EEToOutboundChat(recipient, '', children, Chat.E2EE_EASTER_EGG_KEYS, {
-        encryptBody: false,
-        outerBody: 'remove',
-        storeHint: 'none',
-      })
-    }
+    const prepared = type === 'chat' ? await this.applyE2EEToOutboundChat(recipient, '', children, Chat.E2EE_EASTER_EGG_KEYS, {
+      encryptBody: false,
+      outerBody: 'remove',
+      storeHint: 'none',
+    }) : undefined
 
-    await this.deps.sendStanza(
+    await this.sendPreparedChat(
       xml('message', { to: recipient, type, id: generateUUID() }, ...children),
+      prepared,
     )
 
     // SDK event only - binding calls store.triggerAnimation
@@ -2369,16 +2387,15 @@ export class Chat extends BaseModule {
     // don't leak to the server. storeHint:'none' keeps the <no-store> we built
     // (encrypted or not); a mid-flight plugin failure throws, blocking a
     // silent plaintext downgrade.
-    if (type === 'chat') {
-      await this.applyE2EEToOutboundChat(recipient, '', children, Chat.E2EE_FASTEN_KEYS, {
-        encryptBody: false,
-        outerBody: 'remove',
-        storeHint: 'none',
-      })
-    }
+    const prepared = type === 'chat' ? await this.applyE2EEToOutboundChat(recipient, '', children, Chat.E2EE_FASTEN_KEYS, {
+      encryptBody: false,
+      outerBody: 'remove',
+      storeHint: 'none',
+    }) : undefined
 
-    await this.deps.sendStanza(
+    await this.sendPreparedChat(
       xml('message', { to: recipient, type, id: generateUUID() }, ...children),
+      prepared,
     )
 
     // SDK event only - binding calls store.updateMessage

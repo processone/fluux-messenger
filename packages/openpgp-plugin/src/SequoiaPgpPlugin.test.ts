@@ -1502,6 +1502,27 @@ describe('SequoiaPgpPlugin', () => {
       } finally { await restarted.shutdown() }
     })
 
+    it('discards ciphertext if a recipient is refused while the provider encrypts', async () => {
+      const built = makeContext('me@example.com')
+      let release!: () => void
+      const gate = new Promise<void>(resolve => { release = resolve })
+      let started!: () => void
+      const encrypting = new Promise<void>(resolve => { started = resolve })
+      plugin = new SequoiaPgpPlugin({ ...desktopHost(), invoke: async (cmd, args) => {
+        if (cmd === 'openpgp_encrypt') { started(); await gate }
+        return fake.invoke(cmd, args)
+      } })
+      await plugin.init(built.ctx)
+      const key = validKey('AAAA000000000000000000000000000000000001')
+      installPeerPep(built, PEER).announce([key])
+      const pending = plugin.encrypt(await openBob(), encodeBodyAsPayload('cancelled'))
+      await encrypting
+      try {
+        await plugin.setIdentityTrust(PEER, key.fingerprint, 'untrusted')
+      } finally { release() }
+      await expect(pending).rejects.toMatchObject({ code: 'strategy-unavailable' })
+    })
+
     it('reports changed identities when a PEP update changes the active keyset', async () => {
       const built = makeContext('me@example.com')
       const notified = vi.fn()
