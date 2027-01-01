@@ -86,6 +86,29 @@ async function clears(page: Page, target: Locator, edge: Edge, name: string) {
   }).toBeGreaterThanOrEqual(BAR[edge] - 0.5)
 }
 
+type MenuWindow = Window & { __firstMenuBox: Promise<{ x: number; y: number }> }
+
+/**
+ * Run in the page before a menu opens: keeps where the next inserted menu is laid out as soon as
+ * it is inserted, before the browser paints its first frame.
+ */
+function recordFirstMenuBox() {
+  (window as unknown as MenuWindow).__firstMenuBox = new Promise(resolve => {
+    const observer = new MutationObserver(records => {
+      for (const node of records.flatMap(record => Array.from(record.addedNodes))) {
+        if (!(node instanceof Element)) continue
+        const menu = node.matches('[role="menu"]') ? node : node.querySelector('[role="menu"]')
+        if (!menu) continue
+        observer.disconnect()
+        const { x, y } = menu.getBoundingClientRect()
+        resolve({ x, y })
+        return
+      }
+    })
+    observer.observe(document.body, { childList: true, subtree: true })
+  })
+}
+
 interface Surface {
   name: string
   /** Opens the surface and returns what must clear the bars, and how to put it away. */
@@ -392,23 +415,28 @@ test.describe('Android landscape: every overlay clears all four bars', () => {
   })
 
   test('the account menu pins below the status bar and its items work', async ({ page }) => {
-    const open = async () => {
+    const open = async (top: number) => {
+      await page.evaluate(recordFirstMenuBox)
       await page.getByTestId('account-row').click()
       const menu = page.getByRole('menu')
       await expect(menu).toBeVisible()
-      return menu
+      await expect.poll(async () => (await menu.boundingBox())?.y).toBe(top)
+      const box = (await menu.boundingBox())!
+      // Under the reduced motion boot() emulates, a transition on the script-set placement
+      // would lay the menu out at its previous place first and paint it there for a frame.
+      const first = await page.evaluate(() => (window as unknown as MenuWindow).__firstMenuBox)
+      expect(first.x, 'the menu is first laid out where it settles').toBeCloseTo(box.x, 0)
+      expect(first.y, 'the menu is first laid out where it settles').toBeCloseTo(box.y, 0)
+      return { menu, box }
     }
-    let menu = await open()
-    expect((await menu.boundingBox())!.y).toBe(MENU_MARGIN)
+    const withoutBars = await open(MENU_MARGIN)
     await page.keyboard.press('Escape')
-    await expect(menu).toBeHidden()
+    await expect(withoutBars.menu).toBeHidden()
 
     await publish(page, 'top', BAR.top)
     await publish(page, 'bottom', BAR.bottom)
     await publish(page, 'left', BAR.left)
-    menu = await open()
-    const box = (await menu.boundingBox())!
-    expect(box.y).toBe(BAR.top + MENU_MARGIN)
+    const { menu, box } = await open(BAR.top + MENU_MARGIN)
     expect(box.x).toBeGreaterThanOrEqual(BAR.left + MENU_MARGIN)
     // The bottom bar bounds the menu too, never the window's raw height.
     expect(box.y + box.height).toBeLessThanOrEqual(LANDSCAPE.height - BAR.bottom - MENU_MARGIN)

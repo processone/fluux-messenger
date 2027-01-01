@@ -71,6 +71,7 @@ export const changelog: ChangelogEntry[] = [
     }, {
       type: 'fixed',
       items: [
+        'With reduced motion turned on, menus now open in place instead of flashing for a moment where they last opened, or in a corner of the window the first time.',
         'On iPhone, you can keep typing in Search after returning from the Home Screen, without tapping the search field again.',
         'Search now leaves out messages and mentions from people you ignore in a room, and replies quoting them, in results and previews. This also covers previously indexed replies when Fluux can identify the quoted message from local history. Older messages and reactions that carry only a nickname stay visible unless you ignored that person in a room that knows people only by nickname.',
         'On Android, if the first message from a contact was saved before Android stopped Fluux, the chat appears in Messages the next time you open the app. You do not need to tap the notification.',

@@ -1175,8 +1175,12 @@ html {
   scroll-behavior: auto !important;
 }
 
-/* The nonzero reduced-motion duration must not delay root text sizing. */
-:root[data-motion="reduced"] {
+/* The nonzero reduced-motion duration must not delay root text sizing, nor move a menu or
+   pop-up placed in script: WebKit starts that transition at the surface's previous place, or
+   the window's corner on a first opening, and paints it there for a frame before it reaches
+   the place it was measured for. */
+:root[data-motion="reduced"],
+[data-motion="reduced"] .fluux-popover {
   transition-property: none;
 }
 
@@ -1209,7 +1213,8 @@ html {
     scroll-behavior: auto !important;
   }
 
-  :root:not([data-motion="full"]) {
+  :root:not([data-motion="full"]),
+  :root:not([data-motion="full"]) .fluux-popover {
     transition-property: none;
   }
 
