@@ -143,7 +143,8 @@ export function OmemoSettings() {
           </div>
           {enabled && !registered && failure && availability === 'available' && (
             <div className="mt-2 text-sm text-fluux-error" role="status">
-              {refused ? t('settings.encryption.keychainRetry.failed') : t(`${key}.failure.${failure.code}`, { defaultValue: t(`${key}.activateFailed`) })}{' '}
+              {failure.code === 'e2ee-store-missing' ? t('settings.encryption.storeMissing')
+                : refused ? t('settings.encryption.keychainRetry.failed') : t(`${key}.failure.${failure.code}`, { defaultValue: t(`${key}.activateFailed`) })}{' '}
               <button type="button" className="underline" disabled={busy || !online} onClick={() => void setEnabled(true)}>
                 {refused ? t('settings.encryption.keychainRetry.action') : t('settings.encryption.omemoDevices.retry')}
               </button>

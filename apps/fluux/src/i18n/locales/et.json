@@ -1374,6 +1374,9 @@
             "recoveryPreviewInvalid": "Varukoopia eelvaadet ei saanud kinnitada. Ühtegi võtit ei kinnitatud.",
             "recoveryErrorDetails": "Tehnilised üksikasjad",
             "recoveryFailed": "Varukoopiat ei saanud taastada.",
+            "storeMissing": "Kohalikud usaldusandmed puuduvad. Taasta need ja proovi uuesti.",
+            "resetTrust": "Lähtesta kohalik usaldus",
+            "resetTrustWarning": "Tagasilükatud võtmed võivad taas sinu sõnumeid saada. Sinu privaatvõti ei muutu.",
             "keychainRetry": {
                 "locked": "Fluux ei pääse macOS-i võtmehoidjale ligi. Ava see lukust ja proovi uuesti.",
                 "title": "Täpsem: küsi võtmehoidjalt uuesti",

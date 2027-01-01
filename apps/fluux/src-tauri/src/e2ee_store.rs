@@ -85,6 +85,7 @@ struct Store {
 
 struct Account {
     stem: PathBuf,
+    marker: PathBuf,
     secret: String,
     #[cfg(any(target_os = "linux", test))]
     jid: String,
@@ -92,6 +93,15 @@ struct Account {
 }
 
 impl Account {
+    // Stored beside the protocol directory. Its name must survive replacement
+    // of that directory, unlike the credential identifier bound to its inode.
+    fn mark_initialized(&self) -> Result<()> {
+        if !self.marker.try_exists()? {
+            atomic_write(&self.marker, b"1")?;
+        }
+        Ok(())
+    }
+
     fn snapshot(&self) -> PathBuf {
         self.stem.with_extension("json")
     }
@@ -146,7 +156,10 @@ impl Store {
         hash.update(b"\0");
         hash.update(jid.as_bytes());
         let id = store_hex(&hash.finalize());
-        let stem = root.join(store_hex(&Sha256::digest(jid.as_bytes())));
+        let digest = store_hex(&Sha256::digest(jid.as_bytes()));
+        let stem = root.join(&digest);
+        let mut marker = self.root.as_os_str().to_owned();
+        marker.push(format!(".{digest}.initialized"));
         // All namespaces share the key and erase boundary. Keep this inode
         // even after erasure so old waiters cannot lock a different file.
         let lock = private_file()
@@ -158,6 +171,7 @@ impl Store {
         lock.lock().context("Lock sealed store account")?;
         Ok(Account {
             stem,
+            marker: PathBuf::from(marker),
             secret: format!("e2ee-store-v1:{id}"),
             #[cfg(any(target_os = "linux", test))]
             jid: jid.to_owned(),
@@ -166,12 +180,24 @@ impl Store {
     }
 
     fn load(&self, account: &Account, create: bool) -> Result<Option<(Aes256Gcm, Records)>> {
-        let loaded = self.load_snapshot(account, create);
+        let loaded = self.load_guarded(account, create);
         #[cfg(any(target_os = "linux", test))]
         if !matches!(&loaded, Ok(Some(_))) {
             self.storage_modes.forget(&account.jid);
         }
         loaded
+    }
+
+    fn load_guarded(&self, account: &Account, create: bool) -> Result<Option<(Aes256Gcm, Records)>> {
+        if account.marker.try_exists()? && !account.snapshot().try_exists()? {
+            bail!("{TAMPERED}: missing-initialized-store");
+        }
+        let loaded = self.load_snapshot(account, create)?;
+        // Adopt existing installations after a successful authenticated read.
+        if loaded.as_ref().is_some_and(|(_, records)| !records.is_empty()) {
+            account.mark_initialized()?;
+        }
+        Ok(loaded)
     }
 
     fn load_snapshot(&self, account: &Account, create: bool) -> Result<Option<(Aes256Gcm, Records)>> {
@@ -356,6 +382,12 @@ impl Store {
         let account = self.account(jid)?;
         #[cfg(any(target_os = "linux", test))]
         self.storage_modes.forget(&account.jid);
+        self.erase_files(&account)?;
+        remove_optional(&account.marker)?;
+        sync_dir(account.marker.parent().context("No sealed store parent")?)
+    }
+
+    fn erase_files(&self, account: &Account) -> Result<()> {
         // Keep evidence of the initialized account if key removal fails. A
         // retry can finish an interrupted erase without needing to decrypt it.
         if let Err(error) = self.secrets.delete_key(&account.secret) {
@@ -755,6 +787,7 @@ fn save(account: &Account, cipher: &Aes256Gcm, records: &Records) -> Result<()> 
         records,
         tag,
     })?;
+    account.mark_initialized()?;
     atomic_write(&account.snapshot(), &bytes)
 }
 

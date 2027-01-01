@@ -1376,6 +1376,9 @@
             "recoveryPreviewInvalid": "Nepavyko patikrinti atsarginės kopijos peržiūros. Joks raktas nebuvo patvirtintas.",
             "recoveryErrorDetails": "Techninė informacija",
             "recoveryFailed": "Nepavyko atkurti atsarginės kopijos.",
+            "storeMissing": "Trūksta vietinių pasitikėjimo duomenų. Atkurkite juos ir bandykite dar kartą.",
+            "resetTrust": "Nustatyti vietinį pasitikėjimą iš naujo",
+            "resetTrustWarning": "Atmesti raktai vėl gali gauti jūsų žinutes. Jūsų privatusis raktas nepasikeis.",
             "keychainRetry": {
                 "locked": "„Fluux“ negali pasiekti „macOS“ raktinės. Atrakinkite ją ir bandykite dar kartą.",
                 "title": "Išplėstinės: dar kartą paklausti raktinės",

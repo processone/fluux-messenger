@@ -1372,6 +1372,9 @@
             "recoveryPreviewInvalid": "Varmuuskopion esikatselua ei voitu vahvistaa. Yhtään avainta ei vahvistettu.",
             "recoveryErrorDetails": "Tekniset tiedot",
             "recoveryFailed": "Varmuuskopiota ei voitu palauttaa.",
+            "storeMissing": "Paikalliset luottamustiedot puuttuvat. Palauta ne ja yritä uudelleen.",
+            "resetTrust": "Nollaa paikallinen luottamus",
+            "resetTrustWarning": "Hylätyt avaimet voivat taas vastaanottaa viestejäsi. Yksityinen avaimesi ei muutu.",
             "keychainRetry": {
                 "locked": "Fluux ei pääse macOS:n avainnippuun. Avaa sen lukitus ja yritä uudelleen.",
                 "title": "Lisäasetukset: kysy avainnipulta uudelleen",

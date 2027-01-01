@@ -1973,6 +1973,7 @@ fn main() {
             #[cfg(target_os = "windows")]
             windows_tray::set_tray_unread,
             e2ee_store::commands::e2ee_store_account_key,
+            e2ee_store::commands::openpgp_trust_reset_missing,
             e2ee_store::commands::openpgp_trust_read,
             e2ee_store::commands::openpgp_trust_commit,
             e2ee_store::commands::e2ee_store_get,

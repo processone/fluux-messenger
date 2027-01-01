@@ -1377,6 +1377,9 @@
             "recoveryPreviewInvalid": "Não foi possível verificar a pré-visualização da cópia. Nenhuma chave foi confirmada.",
             "recoveryErrorDetails": "Detalhes técnicos",
             "recoveryFailed": "Não foi possível restaurar a cópia de segurança.",
+            "storeMissing": "Faltam os dados de confiança locais. Restaure-os e tente novamente.",
+            "resetTrust": "Repor a confiança local",
+            "resetTrustWarning": "As chaves recusadas poderão voltar a receber as suas mensagens. A sua chave privada não será alterada.",
             "keychainRetry": {
                 "locked": "O Fluux não consegue aceder ao porta-chaves do macOS. Desbloqueie-o e tente novamente.",
                 "title": "Avançado: perguntar novamente ao porta-chaves",

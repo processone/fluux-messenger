@@ -1376,6 +1376,9 @@
             "recoveryPreviewInvalid": "Previzualizarea copiei nu a putut fi verificată. Nicio cheie nu a fost confirmată.",
             "recoveryErrorDetails": "Detalii tehnice",
             "recoveryFailed": "Copia de siguranță nu a putut fi restaurată.",
+            "storeMissing": "Lipsesc datele locale de încredere. Restaurează-le și încearcă din nou.",
+            "resetTrust": "Resetează încrederea locală",
+            "resetTrustWarning": "Cheile respinse pot primi din nou mesajele tale. Cheia ta privată nu se va modifica.",
             "keychainRetry": {
                 "locked": "Fluux nu poate accesa portcheiul macOS. Deblochează-l și încearcă din nou.",
                 "title": "Avansat: întreabă din nou portcheile",

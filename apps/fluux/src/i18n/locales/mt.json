@@ -1380,6 +1380,9 @@
             "recoveryPreviewInvalid": "Il-previżjoni tal-backup ma setgħetx tiġi vverifikata. Ma ġiet ikkonfermata ebda ċavetta.",
             "recoveryErrorDetails": "Dettalji tekniċi",
             "recoveryFailed": "Il-backup ma setax jiġi rrestawrat.",
+            "storeMissing": "Id-data lokali tal-fiduċja hija nieqsa. Irrestawraha u erġa’ pprova.",
+            "resetTrust": "Irrisettja l-fiduċja lokali",
+            "resetTrustWarning": "Iċ-ċwievet li rrifjutajt jistgħu jerġgħu jirċievu l-messaġġi tiegħek. Iċ-ċavetta privata tiegħek ma tinbidilx.",
             "keychainRetry": {
                 "locked": "Fluux ma jistax jaċċessa l-ġabra taċ-ċwievet ta’ macOS. Iftaħha u erġa’ pprova.",
                 "title": "Avvanzat: erġa’ staqsi lill-keychain",

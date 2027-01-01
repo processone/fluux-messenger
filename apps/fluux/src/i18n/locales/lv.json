@@ -1375,6 +1375,9 @@
             "recoveryPreviewInvalid": "Neizdevās pārbaudīt dublējuma priekšskatījumu. Neviena atslēga netika apstiprināta.",
             "recoveryErrorDetails": "Tehniskā informācija",
             "recoveryFailed": "Dublējumu neizdevās atjaunot.",
+            "storeMissing": "Trūkst vietējo uzticamības datu. Atjaunojiet tos un mēģiniet vēlreiz.",
+            "resetTrust": "Atiestatīt vietējo uzticamību",
+            "resetTrustWarning": "Noraidītās atslēgas var atkal saņemt jūsu ziņojumus. Jūsu privātā atslēga nemainīsies.",
             "keychainRetry": {
                 "locked": "Fluux nevar piekļūt macOS atslēgu saišķim. Atbloķējiet to un mēģiniet vēlreiz.",
                 "title": "Papildu: vēlreiz vaicāt atslēgu saišķim",

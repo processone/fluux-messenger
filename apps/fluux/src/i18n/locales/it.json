@@ -1377,6 +1377,9 @@
             "recoveryPreviewInvalid": "Impossibile verificare l’anteprima del backup. Nessuna chiave è stata confermata.",
             "recoveryErrorDetails": "Dettagli tecnici",
             "recoveryFailed": "Impossibile ripristinare il backup.",
+            "storeMissing": "Mancano i dati di fiducia locali. Ripristinali e riprova.",
+            "resetTrust": "Reimposta la fiducia locale",
+            "resetTrustWarning": "Le chiavi rifiutate potrebbero ricevere di nuovo i tuoi messaggi. La tua chiave privata rimarrà invariata.",
             "keychainRetry": {
                 "locked": "Fluux non può accedere al portachiavi di macOS. Sbloccalo e riprova.",
                 "title": "Avanzate: chiedi di nuovo al portachiavi",

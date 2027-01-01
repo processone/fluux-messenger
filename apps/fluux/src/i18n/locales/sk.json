@@ -1377,6 +1377,9 @@
             "recoveryPreviewInvalid": "Náhľad zálohy sa nepodarilo overiť. Nebol potvrdený žiadny kľúč.",
             "recoveryErrorDetails": "Technické podrobnosti",
             "recoveryFailed": "Zálohu sa nepodarilo obnoviť.",
+            "storeMissing": "Chýbajú miestne údaje o dôvere. Obnovte ich a skúste to znova.",
+            "resetTrust": "Vynulovať miestnu dôveru",
+            "resetTrustWarning": "Odmietnuté kľúče môžu znova prijímať vaše správy. Váš súkromný kľúč sa nezmení.",
             "keychainRetry": {
                 "locked": "Fluux nemá prístup ku kľúčenke macOS. Odomknite ju a skúste to znova.",
                 "title": "Rozšírené: znova sa opýtať kľúčenky",

@@ -12,7 +12,7 @@
 
 import { E2EEPluginError, getStorageScopeJid, type E2EEManager } from '@fluux/sdk'
 import type { XMPPClient } from '@fluux/sdk/core'
-import { keychainFailure } from './keychainAccess'
+import { nativeStorageFailure } from './keychainAccess'
 import { platform } from '@/platform'
 import { isOpenpgpEnabled, loadOmemoEnabled, useEncryptionSettingsStore } from '../stores/encryptionSettingsStore'
 import { loadConversationPlaintextOverrides } from '../stores/conversationPlaintextOverrideStore'
@@ -168,7 +168,7 @@ async function registerPluginsOnManager(
     progress('ready')
   } catch (err) {
     if (!isCurrent()) return
-    const { kind, code } = keychainFailure(err) ?? (err instanceof E2EEPluginError ? err : classifyBoundaryError(err))
+    const { kind, code } = nativeStorageFailure(err) ?? (err instanceof E2EEPluginError ? err : classifyBoundaryError(err))
     logger.error(
       `OpenPGP registration: state=failed phase=${phase} elapsedMs=${Math.max(0, Math.round(performance.now() - startedAt))} kind=${kind} code=${code}`,
     )

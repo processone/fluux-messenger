@@ -1372,6 +1372,9 @@
             "recoveryPreviewInvalid": "Ekki tókst að staðfesta forskoðun afritsins. Enginn lykill var staðfestur.",
             "recoveryErrorDetails": "Tæknilegar upplýsingar",
             "recoveryFailed": "Ekki tókst að endurheimta öryggisafritið.",
+            "storeMissing": "Staðbundin traustsgögn vantar. Endurheimtu þau og reyndu aftur.",
+            "resetTrust": "Núllstilla staðbundið traust",
+            "resetTrustWarning": "Lyklar sem þú hafnaðir geta aftur fengið skilaboðin þín. Einkalykillinn þinn breytist ekki.",
             "keychainRetry": {
                 "locked": "Fluux hefur ekki aðgang að lyklakippu macOS. Aflæstu henni og reyndu aftur.",
                 "title": "Ítarlegt: spyrja lyklakippuna aftur",

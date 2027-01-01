@@ -1372,6 +1372,9 @@
             "recoveryPreviewInvalid": "Förhandsvisningen av säkerhetskopian kunde inte verifieras. Ingen nyckel bekräftades.",
             "recoveryErrorDetails": "Tekniska detaljer",
             "recoveryFailed": "Säkerhetskopian kunde inte återställas.",
+            "storeMissing": "Lokala tillitsdata saknas. Återställ dem och försök igen.",
+            "resetTrust": "Nollställ lokal tillit",
+            "resetTrustWarning": "Avvisade nycklar kan ta emot dina meddelanden igen. Din privata nyckel ändras inte.",
             "keychainRetry": {
                 "locked": "Fluux kan inte komma åt nyckelringen i macOS. Lås upp den och försök igen.",
                 "title": "Avancerat: fråga nyckelringen igen",

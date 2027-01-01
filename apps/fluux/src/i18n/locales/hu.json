@@ -1372,6 +1372,9 @@
             "recoveryPreviewInvalid": "A biztonsági másolat előnézete nem ellenőrizhető. Egyetlen kulcs sem lett megerősítve.",
             "recoveryErrorDetails": "Technikai részletek",
             "recoveryFailed": "A biztonsági másolatot nem sikerült visszaállítani.",
+            "storeMissing": "Hiányoznak a helyi megbízhatósági adatok. Állítsa vissza őket, és próbálja újra.",
+            "resetTrust": "Helyi bizalom alaphelyzetbe állítása",
+            "resetTrustWarning": "A korábban elutasított kulcsok ismét megkaphatják az üzeneteit. A privát kulcsa nem változik.",
             "keychainRetry": {
                 "locked": "A Fluux nem fér hozzá a macOS kulcskarikájához. Oldja fel, majd próbálja újra.",
                 "title": "Speciális: kulcskarika ismételt megkérdezése",

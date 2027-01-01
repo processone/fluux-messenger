@@ -225,6 +225,30 @@ describe('OpenPgpSettings PEP support', () => {
   })
 
   describe('reactive registration failure', () => {
+    it('requires confirmation before resetting missing local trust', async () => {
+      usePlatform('desktop')
+      setStorageScopeJid('me@example.com')
+      try {
+        useEncryptionSettingsStore.setState({
+          openpgpEnabled: true,
+          registrationError: { kind: 'transient', code: 'e2ee-store-missing' },
+        })
+        vi.mocked(invoke).mockRejectedValueOnce('store restored')
+        render(<OpenPgpSettings />)
+        const reset = 'settings.encryption.resetTrust'
+        fireEvent.click(screen.getByRole('button', { name: reset }))
+        expect(screen.getByText('settings.encryption.resetTrustWarning')).toBeVisible()
+        expect(invoke).not.toHaveBeenCalled()
+        fireEvent.click(screen.getAllByRole('button', { name: reset }).at(-1)!)
+        await waitFor(() => expect(invoke).toHaveBeenCalledWith('openpgp_trust_reset_missing', {
+          account: 'me@example.com', confirmed: true,
+        }))
+        expect(useEncryptionSettingsStore.getState().openpgpEnabled).toBe(true)
+      } finally {
+        setStorageScopeJid(null)
+      }
+    })
+
     it('only retries a refused native store on request and keeps encryption enabled on refusal', async () => {
       usePlatform('desktop')
       setStorageScopeJid('me@example.com')

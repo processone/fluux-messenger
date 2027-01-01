@@ -1207,6 +1207,9 @@
             "recoveryPreviewInvalid": "The backup preview could not be verified. No key was confirmed.",
             "recoveryErrorDetails": "Technical details",
             "recoveryFailed": "The backup could not be restored.",
+            "storeMissing": "Local trust data is missing. Restore it and try again.",
+            "resetTrust": "Reset local trust",
+            "resetTrustWarning": "Keys you previously rejected may receive your messages again. Your private key will stay unchanged.",
             "keychainRetry": {
                 "locked": "Fluux can’t access the macOS keychain. Unlock it and try again.",
                 "title": "Advanced: ask the keychain again",

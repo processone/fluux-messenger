@@ -1375,6 +1375,9 @@
             "recoveryPreviewInvalid": "Die Backup-Vorschau konnte nicht geprüft werden. Kein Schlüssel wurde bestätigt.",
             "recoveryErrorDetails": "Technische Details",
             "recoveryFailed": "Das Backup konnte nicht wiederhergestellt werden.",
+            "storeMissing": "Die lokalen Vertrauensdaten fehlen. Stelle sie wieder her und versuche es erneut.",
+            "resetTrust": "Lokales Vertrauen zurücksetzen",
+            "resetTrustWarning": "Abgelehnte Schlüssel können wieder Nachrichten erhalten. Dein privater Schlüssel bleibt unverändert.",
             "keychainRetry": {
                 "locked": "Fluux kann nicht auf den macOS-Schlüsselbund zugreifen. Entsperre ihn und versuche es erneut.",
                 "title": "Erweitert: Schlüsselbund erneut fragen",

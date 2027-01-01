@@ -152,6 +152,15 @@ fn omemo_fence_uses_the_canonical_store_account() {
 }
 
 #[tauri::command]
+pub async fn openpgp_trust_reset_missing<R: Runtime>(
+    app: AppHandle<R>,
+    account: String,
+    confirmed: bool,
+) -> Result<(), String> {
+    run(app, move |store| store.reset_missing_trust(&account, confirmed)).await
+}
+
+#[tauri::command]
 pub async fn openpgp_trust_read<R: Runtime>(
     app: AppHandle<R>,
     account: String,

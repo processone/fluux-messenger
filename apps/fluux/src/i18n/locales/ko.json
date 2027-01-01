@@ -1207,6 +1207,9 @@
             "recoveryPreviewInvalid": "백업 미리보기를 검증할 수 없습니다. 확인된 키가 없습니다.",
             "recoveryErrorDetails": "기술 세부 정보",
             "recoveryFailed": "백업을 복원할 수 없습니다.",
+            "storeMissing": "로컬 신뢰 데이터가 없습니다. 복원한 후 다시 시도하세요.",
+            "resetTrust": "로컬 신뢰 초기화",
+            "resetTrustWarning": "이전에 거부한 키가 다시 메시지를 받을 수 있습니다. 개인 키는 변경되지 않습니다.",
             "keychainRetry": {
                 "locked": "Fluux가 macOS 키체인에 접근할 수 없습니다. 잠금을 해제하고 다시 시도하세요.",
                 "title": "고급: 키체인에 다시 요청",

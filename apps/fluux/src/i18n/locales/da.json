@@ -1372,6 +1372,9 @@
             "recoveryPreviewInvalid": "Forhåndsvisningen af sikkerhedskopien kunne ikke bekræftes. Ingen nøgle blev bekræftet.",
             "recoveryErrorDetails": "Tekniske detaljer",
             "recoveryFailed": "Sikkerhedskopien kunne ikke gendannes.",
+            "storeMissing": "Lokale tillidsdata mangler. Gendan dem, og prøv igen.",
+            "resetTrust": "Nulstil lokal tillid",
+            "resetTrustWarning": "Afviste nøgler kan modtage dine beskeder igen. Din private nøgle ændres ikke.",
             "keychainRetry": {
                 "locked": "Fluux kan ikke få adgang til macOS-nøgleringen. Lås den op, og prøv igen.",
                 "title": "Avanceret: spørg nøgleringen igen",

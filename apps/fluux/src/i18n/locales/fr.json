@@ -1408,6 +1408,9 @@
             "recoveryPreviewInvalid": "L’aperçu de la sauvegarde n’a pas pu être vérifié. Aucune clé n’a été confirmée.",
             "recoveryErrorDetails": "Détails techniques",
             "recoveryFailed": "La sauvegarde n’a pas pu être restaurée.",
+            "storeMissing": "Les données de confiance locales sont introuvables. Restaurez-les et réessayez.",
+            "resetTrust": "Réinitialiser la confiance locale",
+            "resetTrustWarning": "Les clés que vous aviez refusées pourront à nouveau recevoir vos messages. Votre clé privée restera inchangée.",
             "keychainRetry": {
                 "locked": "Fluux ne peut pas accéder au trousseau macOS. Déverrouillez-le et réessayez.",
                 "title": "Avancé : redemander au trousseau",

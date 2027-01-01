@@ -1378,6 +1378,9 @@
             "recoveryPreviewInvalid": "Níorbh fhéidir réamhamharc an chúltaca a fhíorú. Níor deimhníodh aon eochair.",
             "recoveryErrorDetails": "Sonraí teicniúla",
             "recoveryFailed": "Níorbh fhéidir an cúltaca a athchóiriú.",
+            "storeMissing": "Tá sonraí áitiúla iontaoibhe ar iarraidh. Athchóirigh iad agus bain triail eile as.",
+            "resetTrust": "Athshocraigh iontaoibh áitiúil",
+            "resetTrustWarning": "Seans go bhfaighidh eochracha ar dhiúltaigh tú dóibh do theachtaireachtaí arís. Ní athrófar d’eochair phríobháideach.",
             "keychainRetry": {
                 "locked": "Ní féidir le Fluux rochtain a fháil ar eochairshlabhra macOS. Díghlasáil é agus bain triail eile as.",
                 "title": "Ardleibhéal: fiafraigh den eochairfháinne arís",

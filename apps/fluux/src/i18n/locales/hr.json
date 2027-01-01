@@ -1374,6 +1374,9 @@
             "recoveryPreviewInvalid": "Pregled sigurnosne kopije nije moguće provjeriti. Nijedan ključ nije potvrđen.",
             "recoveryErrorDetails": "Tehnički detalji",
             "recoveryFailed": "Sigurnosnu kopiju nije moguće obnoviti.",
+            "storeMissing": "Nedostaju lokalni podaci o povjerenju. Vratite ih i pokušajte ponovno.",
+            "resetTrust": "Poništi lokalno povjerenje",
+            "resetTrustWarning": "Odbijeni ključevi mogu ponovno primati vaše poruke. Vaš privatni ključ neće se promijeniti.",
             "keychainRetry": {
                 "locked": "Fluux ne može pristupiti privjesku ključeva sustava macOS. Otključajte ga i pokušajte ponovno.",
                 "title": "Napredno: ponovno pitaj privjesak ključeva",

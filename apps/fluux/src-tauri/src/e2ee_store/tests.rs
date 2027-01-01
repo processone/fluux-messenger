@@ -111,6 +111,60 @@ fn openpgp_trust_commits_once_per_revision_and_survives_omemo_erasure() {
     assert_eq!(persisted.entries, entries);
 }
 
+#[test]
+fn missing_store_directory_requires_explicit_recovery_per_account() {
+    let fixture = Fixture::new();
+    let store = fixture.store(None);
+    store.put(ALICE, NS, REFUSAL.into(), DECISION).unwrap();
+    let decisions = BTreeMap::from([("trust-records".into(), B64.encode(DECISION))]);
+    store.commit_trust(ALICE, 0, decisions.clone()).unwrap();
+    fs::rename(&store.root, fixture.root.join("old-device")).unwrap();
+    assert!(store.get(ALICE, NS, REFUSAL).is_err());
+    assert!(store.put(ALICE, NS, REFUSAL.into(), b"new").is_err());
+    assert!(store.get("bob@example.org", NS, REFUSAL).unwrap().is_none());
+    assert!(store.erase_account(ALICE, false).is_err());
+    assert!(store.list(ALICE, NS, "").is_err());
+    store.erase_account(ALICE, true).unwrap();
+    assert!(store.get(ALICE, NS, REFUSAL).unwrap().is_none());
+    assert_eq!(store.read_trust(ALICE).unwrap().unwrap().entries, decisions);
+
+    fs::rename(fixture.root.join("openpgp-trust-v1"), fixture.root.join("old-trust")).unwrap();
+    assert!(store.read_trust(ALICE).is_err());
+    assert!(store.commit_trust(ALICE, 0, BTreeMap::new()).is_err());
+    assert!(store.reset_missing_trust(ALICE, false).is_err());
+    assert!(store.reset_missing_trust("bob@example.org", true).is_err());
+    assert!(store.read_trust(ALICE).is_err());
+    store.reset_missing_trust(ALICE, true).unwrap();
+    let reset = store.read_trust(ALICE).unwrap().unwrap();
+    assert!(reset.entries.is_empty());
+    assert_eq!(store.commit_trust(ALICE, reset.revision, decisions).unwrap(), 1);
+    assert!(store.reset_missing_trust(ALICE, true).is_err());
+}
+
+#[test]
+fn existing_trust_is_adopted_on_read_and_restoration_cancels_reset() {
+    let fixture = Fixture::new();
+    let store = fixture.store(None);
+    let entries = BTreeMap::from([("trust-records".into(), B64.encode(DECISION))]);
+    store.commit_trust(ALICE, 0, entries.clone()).unwrap();
+    let marker = {
+        let root = fixture.root.join("openpgp-trust-v1");
+        let account = Store { root, ..fixture.store(None) }.account(ALICE).unwrap();
+        account.marker
+    };
+    fs::remove_file(&marker).unwrap();
+    assert_eq!(store.read_trust(ALICE).unwrap().unwrap().entries, entries);
+    assert!(marker.exists());
+    let root = fixture.root.join("openpgp-trust-v1");
+    let original = fixture.root.join("saved-trust");
+    fs::rename(&root, &original).unwrap();
+    assert!(store.read_trust(ALICE).is_err());
+    fs::rename(&root, fixture.root.join("empty")).unwrap();
+    fs::rename(original, root).unwrap();
+    assert!(store.reset_missing_trust(ALICE, true).is_err());
+    assert_eq!(store.read_trust(ALICE).unwrap().unwrap().entries, entries);
+}
+
 fn assert_tampered<T>(result: Result<T>) {
     let error = result
         .err()

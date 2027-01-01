@@ -413,7 +413,10 @@ it.each([true, false])('recovers account policy without assuming opt-in=%s on a 
   }
 })
 
-it('preserves a native refusal without publishing or automatically requesting keychain access', async () => {
+it.each([
+  ['e2ee-keychain-refused: access to protected items was refused', 'e2ee-keychain-refused'],
+  ['e2ee-store-tampered: missing-initialized-store', 'e2ee-store-missing'],
+])('preserves %s without publishing or automatically requesting keychain access', async (message, code) => {
   const { client, manager, ctx, restore } = setup({ shell: 'desktop', os: 'macos' })
   const status = connectionStore.getState().status
   try {
@@ -422,10 +425,10 @@ it('preserves a native refusal without publishing or automatically requesting ke
     connectionStore.getState().setStatus('online')
     const invoke = native.invoke.getMockImplementation()!
     native.invoke.mockImplementation((command, args) => command === 'e2ee_store_get'
-      ? Promise.reject('e2ee-keychain-refused: access to protected items was refused')
+      ? Promise.reject(message)
       : invoke(command, args))
     await registerOmemo(client)
-    expect(useEncryptionSettingsStore.getState().omemoRegistrationError?.code).toBe('e2ee-keychain-refused')
+    expect(useEncryptionSettingsStore.getState().omemoRegistrationError?.code).toBe(code)
     expect(await ctx.xmpp.queryPEP(account, NS_BUNDLES)).toEqual([])
     const plugin = manager.getPlugin(OMEMO_ID) as OmemoPlugin
     const maintenance = vi.spyOn(plugin, 'resumeSignedPreKeyMaintenance')

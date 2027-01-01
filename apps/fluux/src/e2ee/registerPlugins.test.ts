@@ -74,6 +74,11 @@ describe('registerE2EEPlugins failure surfacing', () => {
     errorSpy.mockRestore()
   })
 
+  it('distinguishes missing trust storage from an unsupported peer', async () => {
+    await registerE2EEPlugins(makeClient(() => Promise.reject('e2ee-store-tampered: missing-initialized-store')))
+    expect(useEncryptionSettingsStore.getState().registrationError?.code).toBe('e2ee-store-missing')
+  })
+
   it.each(['e2ee-keychain-refused', 'e2ee-keychain-unavailable'])('preserves %s without logging native details', async code => {
     await registerE2EEPlugins(makeClient(() => Promise.reject(code + ': private detail')))
     expect(useEncryptionSettingsStore.getState().registrationError).toEqual({ kind: 'transient', code })

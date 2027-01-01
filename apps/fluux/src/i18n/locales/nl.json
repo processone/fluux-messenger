@@ -1372,6 +1372,9 @@
             "recoveryPreviewInvalid": "Het back-upvoorbeeld kon niet worden gecontroleerd. Er is geen sleutel bevestigd.",
             "recoveryErrorDetails": "Technische details",
             "recoveryFailed": "De back-up kon niet worden hersteld.",
+            "storeMissing": "Lokale vertrouwensgegevens ontbreken. Herstel ze en probeer het opnieuw.",
+            "resetTrust": "Lokaal vertrouwen opnieuw instellen",
+            "resetTrustWarning": "Geweigerde sleutels kunnen weer berichten ontvangen. Je privésleutel blijft ongewijzigd.",
             "keychainRetry": {
                 "locked": "Fluux heeft geen toegang tot de macOS-sleutelhanger. Ontgrendel deze en probeer het opnieuw.",
                 "title": "Geavanceerd: sleutelhanger opnieuw vragen",

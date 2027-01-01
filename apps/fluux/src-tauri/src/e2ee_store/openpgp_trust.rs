@@ -15,6 +15,10 @@ pub struct TrustSnapshot {
 fn read(account: &Account, cipher: &Aes256Gcm, records: &Records) -> Result<Option<TrustSnapshot>> {
     let Some(value) = records.get(NS).and_then(|values| values.get(KEY)) else {
         if records.is_empty() {
+            // A confirmed reset must never reimport a leftover WebKit copy.
+            if read_optional(&account.marker)?.as_deref() == Some(b"reset") {
+                return Ok(Some(TrustSnapshot { revision: 0, entries: BTreeMap::new() }));
+            }
             return Ok(None);
         }
         bail!("Invalid OpenPGP trust store");
@@ -32,6 +36,23 @@ impl Store {
             #[cfg(any(target_os = "linux", test))]
             storage_modes: StorageModes::default(),
         }
+    }
+
+    pub(super) fn reset_missing_trust(&self, jid: &str, confirmed: bool) -> Result<()> {
+        if !confirmed {
+            bail!("e2ee-store-reset-not-confirmed");
+        }
+        let store = self.trust_store();
+        let account = store.account(jid)?;
+        // Recheck under the account lock in case the original was restored
+        // while the confirmation was open. Never touch the OpenPGP private key.
+        if !account.marker.try_exists()? || account.snapshot().try_exists()? {
+            bail!("e2ee-store-reset-not-applicable");
+        }
+        store.erase_files(&account)?;
+        atomic_write(&account.marker, b"reset")?;
+        store.load_snapshot(&account, true)?.context("Initialize OpenPGP trust store")?;
+        Ok(())
     }
 
     pub(super) fn read_trust(&self, jid: &str) -> Result<Option<TrustSnapshot>> {

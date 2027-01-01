@@ -1376,6 +1376,9 @@
             "recoveryPreviewInvalid": "No s’ha pogut verificar la previsualització de la còpia. No s’ha confirmat cap clau.",
             "recoveryErrorDetails": "Detalls tècnics",
             "recoveryFailed": "No s’ha pogut restaurar la còpia de seguretat.",
+            "storeMissing": "Falten les dades de confiança locals. Restaureu-les i torneu-ho a provar.",
+            "resetTrust": "Restableix la confiança local",
+            "resetTrustWarning": "Les claus rebutjades podrien tornar a rebre els vostres missatges. La clau privada no canviarà.",
             "keychainRetry": {
                 "locked": "Fluux no pot accedir al clauer del macOS. Desbloquegeu-lo i torneu-ho a provar.",
                 "title": "Avançat: tornar a preguntar al clauer",

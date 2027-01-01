@@ -1,6 +1,14 @@
 import { getStorageScopeJid } from '@fluux/sdk'
 import type { XMPPClient } from '@fluux/sdk/core'
 
+export function nativeStorageFailure(error: unknown) {
+  const message = error instanceof Error ? error.message : String(error)
+  if (message === 'e2ee-store-tampered: missing-initialized-store') {
+    return { kind: 'transient' as const, code: 'e2ee-store-missing' }
+  }
+  return keychainFailure(error)
+}
+
 export function keychainFailure(error: unknown) {
   const message = error instanceof Error ? error.message : String(error)
   for (const code of ['e2ee-keychain-refused', 'e2ee-keychain-unavailable'] as const) {

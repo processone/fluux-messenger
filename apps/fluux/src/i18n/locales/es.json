@@ -1376,6 +1376,9 @@
             "recoveryPreviewInvalid": "No se ha podido verificar la vista previa de la copia. No se ha confirmado ninguna clave.",
             "recoveryErrorDetails": "Detalles técnicos",
             "recoveryFailed": "No se ha podido restaurar la copia de seguridad.",
+            "storeMissing": "Faltan los datos de confianza locales. Restáuralos y vuelve a intentarlo.",
+            "resetTrust": "Restablecer la confianza local",
+            "resetTrustWarning": "Las claves rechazadas podrían volver a recibir tus mensajes. Tu clave privada no cambiará.",
             "keychainRetry": {
                 "locked": "Fluux no puede acceder al llavero de macOS. Desbloquéalo y vuelve a intentarlo.",
                 "title": "Avanzado: volver a preguntar al llavero",

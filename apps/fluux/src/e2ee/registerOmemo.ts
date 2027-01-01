@@ -1,4 +1,4 @@
-import { keychainFailure } from './keychainAccess'
+import { nativeStorageFailure } from './keychainAccess'
 import { connectionStore, E2EEPluginError, getBareJid, getStorageScopeJid } from '@fluux/sdk'
 import type { XMPPClient } from '@fluux/sdk/core'
 import type { OmemoPlugin } from '@fluux/omemo-plugin'
@@ -77,7 +77,8 @@ export function resumeOmemoMaintenance(client: XMPPClient): void {
   // Only the explicit Settings retry should resume a refused registration.
   // A background retry can otherwise race the click and publish the pending key twice.
   if (!manager || !readyForMaintenance(client, manager) ||
-      settings().omemoRegistrationError?.code === 'e2ee-keychain-refused') return
+      settings().omemoRegistrationError?.code === 'e2ee-keychain-refused' ||
+      settings().omemoRegistrationError?.code === 'e2ee-store-missing') return
   const attempt = pending.get(manager)
   if (attempt) {
     if (attempt.interrupted) attempt.readyAgain = true
@@ -159,7 +160,7 @@ export function registerOmemo(client: XMPPClient): Promise<void> {
     } catch (error) {
       if (sleeping.has(client) || publicationPaused(account) || withdrawing.has(manager) || !belongsToSession(client, manager) ||
         (attempt.readyAgain && readyForMaintenance(client, manager))) return
-      const failure = keychainFailure(error) ?? (error instanceof E2EEPluginError
+      const failure = nativeStorageFailure(error) ?? (error instanceof E2EEPluginError
         ? error : { kind: 'transient' as const, code: 'omemo-publication-failed' })
       settings().setOmemoRegistration(false, { kind: failure.kind, code: failure.code })
     }

@@ -1372,6 +1372,9 @@
             "recoveryPreviewInvalid": "无法验证备份预览。未确认任何密钥。",
             "recoveryErrorDetails": "技术详情",
             "recoveryFailed": "无法恢复备份。",
+            "storeMissing": "本地信任数据缺失。请恢复数据后重试。",
+            "resetTrust": "重置本地信任",
+            "resetTrustWarning": "您之前拒绝的密钥可能会再次收到您的消息。您的私钥不会更改。",
             "keychainRetry": {
                 "locked": "Fluux 无法访问 macOS 钥匙串。请解锁后重试。",
                 "title": "高级：再次向钥匙串请求",
