@@ -1135,6 +1135,14 @@ export class Chat extends BaseModule {
     return { kind: 'muc' as const, room: getBareJid(to), participants: [] }
   }
 
+  /** Reads a room row that left the resident window; our own sender ids are qualified by our current nickname. */
+  private async roomRowHoldsEncrypted(to: string, reference: string): Promise<boolean> {
+    const room = getBareJid(to)
+    const nickname = this.deps.stores?.room.getRoom(room)?.nickname
+    const row = await this.deps.stores?.room.getMessageByReference?.(room, reference, [], nickname ? `${room}/${nickname}` : '')
+    return !!row && (isEncryptedSource(row) || !!row.forwarded?.fromEncrypted)
+  }
+
   private isOmemoRoom(to: string): boolean {
     return this.deps.getE2EEManager?.()?.getPinnedStrategy?.(this.roomTarget(to)) === 'omemo:2' ||
       (this.conversationKind(to) === 'groupchat' && !!this.deps.requiresRoomOmemo?.(getBareJid(to)))
@@ -2037,6 +2045,8 @@ export class Chat extends BaseModule {
       if (jid !== this.deps.getCurrentJid() || xmpp !== this.deps.getXmpp() || manager !== this.deps.getE2EEManager?.()) throw new DOMException('Correction send cancelled', 'AbortError')
     }
     const type = this.conversationKind(to)
+    // A room correction is never encrypted, so a protected room accepts none.
+    if (type === 'groupchat' && this.isOmemoRoom(to)) throw new E2EEEncryptionRequiredError(this.roomTarget(to))
     // XEP-0045 §7.5: if the target is a whisper, address the correction privately
     // to the one occupant (type=chat to room/nick + muc#user + no-store) instead of
     // broadcasting to the room. Throws WhisperCounterpartGoneError if they have left.
@@ -2162,11 +2172,13 @@ export class Chat extends BaseModule {
     // forward sits beside its quote, so it counts as encrypted too.
     const holdsEncrypted = (row: NonNullable<typeof editedRow>) => isEncryptedSource(row) || !!row.forwarded?.fromEncrypted
     // A bare id can also name a message of the contact, or one that left the resident window.
-    const editsEncrypted = type === 'chat' && (!!editedRow && holdsEncrypted(editedRow) ||
-      !correctionSecurityContext && typeof target === 'string' &&
-      !!await this.deps.stores?.chat.resolveReactionTarget?.(recipient, target, row => row.isOutgoing && holdsEncrypted(row)))
+    const editsEncrypted = type === 'chat'
+      ? !!editedRow && holdsEncrypted(editedRow) || !correctionSecurityContext && typeof target === 'string' &&
+        !!await this.deps.stores?.chat.resolveReactionTarget?.(recipient, target, row => row.isOutgoing && holdsEncrypted(row))
+      // A room correction always goes out in cleartext, even after the room's protection is off.
+      : !!original && holdsEncrypted(original) || !original && await this.roomRowHoldsEncrypted(to, originalMessageId)
     if ((attachment?.encryption || editsEncrypted) && !correctionSecurityContext) {
-      throw new E2EEEncryptionRequiredError({ kind: 'direct', peer: recipient })
+      throw new E2EEEncryptionRequiredError(type === 'groupchat' ? this.roomTarget(to) : { kind: 'direct', peer: recipient })
     }
 
     assertCurrent()

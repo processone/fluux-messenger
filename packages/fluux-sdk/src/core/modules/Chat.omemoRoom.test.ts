@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { Element } from '@xmpp/client'
 import { Chat } from './Chat'
-import type { MAM } from './MAM'
+import { MAM } from './MAM'
 import type { ModuleDependencies } from './BaseModule'
 import { createMockRoom, createMockStores } from '../test-utils'
 import { NS_EME, NS_HINTS, NS_STANZA_ID } from '../namespaces'
@@ -28,16 +28,17 @@ function setup() {
   const resolve = vi.fn(async () => ({
     status: 'ready', roomJid: room, account: sender, jids: [sender, 'peer@example.org'], isCurrent: () => state.current,
   }))
-  const chat = new Chat({
-    stores, getCurrentJid: () => sender, getXmpp: () => connection,
+  const deps = {
+    stores, getCurrentJid: () => sender, getXmpp: () => connection, emitSDK: vi.fn(),
     getE2EEManager: () => manager, resolveOmemoRecipients: resolve,
     sendStanza: async (s: Element, check?: () => void) => {
       state.preflight()
       check?.()
       wire.push(s)
     },
-  } as unknown as ModuleDependencies, {} as MAM)
-  return { chat, wire, state, resolve, record, prepareOmemoRoomText }
+  } as unknown as ModuleDependencies
+  const chat = new Chat(deps, new MAM(deps))
+  return { chat, wire, state, resolve, record, prepareOmemoRoomText, stores }
 }
 
 describe('pinned OMEMO rooms', () => {
@@ -118,6 +119,53 @@ describe('pinned OMEMO rooms', () => {
     const { chat, wire, state } = setup()
     state.pinned = false
     await expect(chat.resendMessage(room, text, 'old', undefined, undefined, undefined, true)).rejects.toMatchObject({ name: 'E2EEEncryptionRequiredError' })
+    expect(wire).toHaveLength(0)
+  })
+})
+
+// Review finding: after room protection is turned off, editing a message sent encrypted must not
+// publish its replacement text to the room in cleartext.
+describe('room corrections', () => {
+  const own = `${room}/testuser`
+  const encryptedRow = {
+    id: 'sent-1', originId: 'sent-1', roomJid: room, from: own, nick: 'testuser', body: 'private text',
+    timestamp: new Date('2027-01-01T10:00:00Z'), isOutgoing: true,
+    securityContext: { protocolId: 'omemo:2', trust: 'tofu' as const },
+  }
+
+  it('refuses to correct a resident encrypted row once the room is no longer protected', async () => {
+    const { chat, wire, state, stores } = setup()
+    state.pinned = false
+    stores.room.getMessage.mockReturnValue(encryptedRow)
+    await expect(chat.sendCorrection(room, 'sent-1', 'edited private text')).rejects.toMatchObject({ name: 'E2EEEncryptionRequiredError' })
+    expect(wire).toHaveLength(0)
+  })
+
+  it('refuses to correct an encrypted row that left the resident window', async () => {
+    const { chat, wire, state, stores } = setup()
+    state.pinned = false
+    const getMessageByReference = vi.fn(async () => encryptedRow)
+    Object.assign(stores.room, { getMessageByReference })
+    await expect(chat.sendCorrection(room, 'sent-1', 'edited private text')).rejects.toMatchObject({ name: 'E2EEEncryptionRequiredError' })
+    expect(getMessageByReference).toHaveBeenCalledWith(room, 'sent-1', [], own)
+    expect(wire).toHaveLength(0)
+  })
+
+  it('still corrects a row that was sent in cleartext', async () => {
+    const { chat, wire, state, stores } = setup()
+    state.pinned = false
+    const { securityContext: _, ...plainRow } = encryptedRow
+    stores.room.getMessage.mockReturnValue(plainRow)
+    await chat.sendCorrection(room, 'sent-1', 'edited public text')
+    expect(wire).toHaveLength(1)
+    expect(wire[0].attrs).toMatchObject({ to: room, type: 'groupchat' })
+    expect(wire[0].getChildText('body')).toBe('edited public text')
+  })
+
+  it('accepts no correction while the room is protected', async () => {
+    const { chat, wire, stores } = setup()
+    stores.room.getMessage.mockReturnValue(encryptedRow)
+    await expect(chat.sendCorrection(room, 'sent-1', 'edited private text')).rejects.toMatchObject({ name: 'E2EEEncryptionRequiredError' })
     expect(wire).toHaveLength(0)
   })
 })

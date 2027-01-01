@@ -162,6 +162,7 @@ vi.mock('@fluux/sdk', async (importOriginal) => ({
   savedStore: (await importOriginal<typeof import('@fluux/sdk')>()).savedStore,
   // On desktop the message list subscribes to live arrivals; keep the real chat store.
   chatStore: (await importOriginal<typeof import('@fluux/sdk')>()).chatStore,
+  isEncryptedSource: (await importOriginal<typeof import('@fluux/sdk')>()).isEncryptedSource,
   findRoomMessageLink: (await importOriginal<typeof import('@fluux/sdk')>()).findRoomMessageLink,
   getResource: (await importOriginal<typeof import('@fluux/sdk')>()).getResource,
   findMentionRanges: (await importOriginal<typeof import('@fluux/sdk')>()).findMentionRanges,
@@ -614,9 +615,12 @@ const { MockMessageComposer } = vi.hoisted(() => {
   const React = require('react')
   return {
     MockMessageComposer: function MockMessageComposer(
-      { placeholder, onSend, sendDisabled, ref, pendingAttachment, onRemovePendingAttachment, value, onValueChange }: {
+      { placeholder, onSend, sendDisabled, ref, pendingAttachment, onRemovePendingAttachment, value, onValueChange, onEditLastMessage, editingMessage }: {
         value?: string
         onValueChange?: (value: string) => void
+        /** The real composer calls it on ArrowUp in an empty field. */
+        onEditLastMessage?: () => void
+        editingMessage?: { id: string } | null
         placeholder: string
         sendDisabled?: boolean
         onSend: (text: string) => void
@@ -632,7 +636,8 @@ const { MockMessageComposer } = vi.hoisted(() => {
         setText: (text: string) => onValueChange?.(text),
         placeCaret: (_text: string, position: number) => inputRef.current?.setSelectionRange(position, position),
       }))
-      return React.createElement('div', { 'data-testid': 'message-composer' },
+      return React.createElement('div', { 'data-testid': 'message-composer', 'data-editing': editingMessage?.id },
+        onEditLastMessage && React.createElement('button', { type: 'button', onClick: onEditLastMessage }, 'Edit last message'),
         pendingAttachment && React.createElement('div', { 'data-testid': 'pending-attachment' },
           pendingAttachment.file.name,
           React.createElement('button', { type: 'button', onClick: onRemovePendingAttachment }, 'Remove attachment'),
@@ -975,6 +980,40 @@ describe('RoomView', () => {
     expect(editor).toHaveValue('Unfinished correction')
     expect(mockSendMessage).not.toHaveBeenCalled()
     expect(mockSendCorrection).not.toHaveBeenCalled()
+  })
+
+  // Review finding: a room correction goes out in cleartext, so a message sent encrypted keeps its text as sent.
+  it('offers neither the Edit action nor edit-last for a room message sent encrypted', async () => {
+    mockActiveRoom = createRoom()
+    mockActiveMessages = [createRoomMessage({
+      id: 'sealed-target', body: 'Sealed review note', isOutgoing: true, securityContext: { protocolId: 'omemo:2', trust: 'tofu' },
+    })]
+    const activeMessages = vi.spyOn(liveRoomStore.getState(), 'activeMessages').mockImplementation(() => mockActiveMessages)
+    try {
+      render(<RoomView />)
+      const row = screen.getByText('Sealed review note').closest('[data-message-id]') as HTMLElement
+      fireEvent.keyDown(document, { key: 'Tab' })
+      await waitFor(() => expect(row.querySelector('[data-message-toolbar]')).toBeInTheDocument())
+      expect(within(row).queryByTestId('icon-edit')).toBeNull()
+      fireEvent.click(screen.getByRole('button', { name: 'Edit last message' }))
+      expect(screen.getByTestId('message-composer')).not.toHaveAttribute('data-editing')
+      expect(mockSendCorrection).not.toHaveBeenCalled()
+    } finally {
+      activeMessages.mockRestore()
+    }
+  })
+
+  it('opens edit-last on a room message sent in cleartext', () => {
+    mockActiveRoom = createRoom()
+    mockActiveMessages = [createRoomMessage({ id: 'plain-target', body: 'Plain review note', isOutgoing: true })]
+    const activeMessages = vi.spyOn(liveRoomStore.getState(), 'activeMessages').mockImplementation(() => mockActiveMessages)
+    try {
+      render(<RoomView />)
+      fireEvent.click(screen.getByRole('button', { name: 'Edit last message' }))
+      expect(screen.getByTestId('message-composer')).toHaveAttribute('data-editing', 'plain-target')
+    } finally {
+      activeMessages.mockRestore()
+    }
   })
 
   it.each([false, true])('does not offer Reply on cached room history while joining=%s', async isJoining => {
