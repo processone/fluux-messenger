@@ -305,7 +305,7 @@
         "omemoMismatch": "Denne enhed understøtter ikke den valgte version.",
         "omemoMixed": "Afsendelse sat på pause, da enhederne kræver forskellige OMEMO-versioner.",
         "omemoIncomplete": "Det kunne ikke bekræftes, at alle medlemmer kan modtage krypterede beskeder.",
-        "omemoRetryDraft": "Levering ikke bekræftet. Teksten er tilbage i beskedfeltet.",
+        "omemoRetryKept": "Levering ikke bekræftet. Du kan prøve igen fra rummet.",
         "moderationSpam": "Spam: skjul i samtalen",
         "moderationSpamHint": "Årsagen Spam skjuler beskeder helt i Fluux. Ved andre årsager eller ingen årsag vises en meddelelse om, at beskeden er slettet.",
         "bulkModerationSender": "Slet flere beskeder fra {{nick}}…",

@@ -3,6 +3,7 @@ import type { XMPPClient } from '@fluux/sdk/core'
 import { clearEncryptionSelections } from '@/e2ee/omemoProtocolPreference'
 import { forgetOmemoOptIn } from '@/stores/encryptionSettingsStore'
 import { forgetPlaintextOverrides } from '@/stores/conversationPlaintextOverrideStore'
+import { useRoomRetryStore } from '@/stores/roomRetryStore'
 import { clearSession } from '@/utils/sessionStorage'
 import { deleteCredentials, markCredentialErasePending, type CredentialErase } from '@/utils/keychain'
 import { clearLocalData, clearAutoReconnectCredentials } from '@/utils/clearLocalData'
@@ -131,6 +132,8 @@ export async function performLogout({ disconnect, push, jid, shouldCleanLocalDat
     // Disconnect removes the local FAST token synchronously. An automatic
     // reload must wait for that handoff, but not for the server round-trip.
     disconnecting = disconnect({ invalidateFastToken: true })
+    // Protected text kept for a retry does not outlive the session it was written in.
+    if (scope) useRoomRetryStore.getState().forgetAccount(scope)
     // Keep room protection in force until the client has stopped accepting sends.
     if (removeOmemoDevice && scope && logoutStillCurrent()) {
       try {

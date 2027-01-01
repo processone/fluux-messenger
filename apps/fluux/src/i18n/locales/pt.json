@@ -308,7 +308,7 @@
         "omemoMismatch": "Este dispositivo não suporta a versão selecionada.",
         "omemoMixed": "Envio suspenso porque os dispositivos exigem versões diferentes do OMEMO.",
         "omemoIncomplete": "Não foi possível confirmar que todos os membros podem receber mensagens encriptadas.",
-        "omemoRetryDraft": "Entrega não confirmada. O texto voltou ao campo da mensagem.",
+        "omemoRetryKept": "Entrega não confirmada. Pode tentar novamente a partir da sala.",
         "moderationSpam": "Spam: ocultar da conversa",
         "moderationSpamHint": "O motivo Spam oculta completamente as mensagens no Fluux. Com outro motivo ou sem motivo, mantém-se um aviso de mensagem removida.",
         "bulkModerationSender": "Remover várias mensagens de {{nick}}…",

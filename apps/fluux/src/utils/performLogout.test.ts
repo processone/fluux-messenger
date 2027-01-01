@@ -13,6 +13,7 @@ import { setPlatformForTesting } from '@/platform'
 import { AndroidPushInvalidationError, endAndroidPushAccount } from '@/platform/android/push'
 import { getReconnectIntent, logoutPreparation, markConnectActive } from './reconnectIntent'
 import { saveSession, getSession } from '@/utils/sessionStorage'
+import { useRoomRetryStore, roomRetryKey } from '@/stores/roomRetryStore'
 
 // Keep real reconnectIntent / clearAutoReconnectCredentials / clearSession (the
 // behaviours under test). Only stub the heavy/native edges.
@@ -443,6 +444,19 @@ describe('performLogout', () => {
       expect(disconnect).toHaveBeenCalledOnce()
       expect(mockReset).toHaveBeenCalledOnce()
     } finally { vi.useRealTimers() }
+  })
+
+  // The encryption guide says kept room text is lost when you sign out; another account's stays.
+  it('forgets the departing account\'s kept room text for a retry', async () => {
+    const room = 'team@conference.example.com'
+    useRoomRetryStore.getState().add(JID, room, { id: 'lost-1', body: 'private words' })
+    useRoomRetryStore.getState().add('other@example.com', room, { id: 'lost-2', body: 'other words' })
+    try {
+      await performLogout({ disconnect: vi.fn().mockResolvedValue(undefined), jid: `${JID}/desktop`, shouldCleanLocalData: false })
+      expect(useRoomRetryStore.getState().retries).toEqual({ [roomRetryKey('other@example.com', room)]: [{ id: 'lost-2', body: 'other words' }] })
+    } finally {
+      useRoomRetryStore.setState({ retries: {} })
+    }
   })
 
   it('requests FAST-token invalidation on disconnect', async () => {

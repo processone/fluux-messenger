@@ -1,10 +1,9 @@
 import { useEffect } from 'react'
 import { useTranslation } from 'react-i18next'
-import { useXMPP, getLocalPart } from '@fluux/sdk'
+import { useXMPP, getLocalPart, getStorageScopeJid } from '@fluux/sdk'
 import { useToastStore } from '@/stores/toastStore'
+import { useRoomRetryStore } from '@/stores/roomRetryStore'
 import { getRoomJoinReasonMessage } from '@/utils/roomJoinError'
-import { addDraftText } from './useConversationDraft'
-import { roomDraftOperations } from './conversationDrafts'
 
 /**
  * Surfaces an SDK error event as a toast when no better place exists to show it.
@@ -15,10 +14,10 @@ import { roomDraftOperations } from './conversationDrafts'
  * its contact row, and a failed archive query marks the top of the message
  * list. Room failures can occur while another conversation is open.
  *
- * An encrypted room message an interrupted connection left unsent goes back to
- * its room's message field. Sending it again runs the room's membership and
- * device checks afresh; the stanza prepared before the interruption is never
- * replayed.
+ * An encrypted room message an interrupted connection left unconfirmed is kept
+ * apart from the room's draft, to be sent again only encrypted. That send runs
+ * the room's membership and device checks afresh; the stanza prepared before
+ * the interruption is never replayed.
  *
  * Should be called once in ChatLayout alongside other global effect hooks.
  */
@@ -38,9 +37,11 @@ export function useSDKErrorToasts(): void {
           reason: getRoomJoinReasonMessage(t, reason, error),
         }))
       }),
-      client.subscribe('room:omemo-retry-required', ({ roomJid, body }) => {
-        if (body) addDraftText(roomDraftOperations, roomJid, body)
-        addToast('error', roomJid + ' · ' + t(body ? 'rooms.omemoRetryDraft' : 'chat.deliveryUnconfirmed'))
+      client.subscribe('room:omemo-retry-required', ({ roomJid, id, body }) => {
+        const account = getStorageScopeJid()
+        const kept = !!body && !!account
+        if (kept) useRoomRetryStore.getState().add(account, roomJid, { id, body })
+        addToast('error', roomJid + ' · ' + t(kept ? 'rooms.omemoRetryKept' : 'chat.deliveryUnconfirmed'))
       }),
     ]
 

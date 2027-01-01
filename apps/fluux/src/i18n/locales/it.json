@@ -308,7 +308,7 @@
         "omemoMismatch": "Questo dispositivo non supporta la versione selezionata.",
         "omemoMixed": "Invio sospeso perché i dispositivi richiedono versioni diverse di OMEMO.",
         "omemoIncomplete": "Impossibile confermare che tutti i membri possano ricevere messaggi cifrati.",
-        "omemoRetryDraft": "Consegna non confermata. Il testo è di nuovo nel campo del messaggio.",
+        "omemoRetryKept": "Consegna non confermata. Puoi riprovare dalla stanza.",
         "moderationSpam": "Spam: nascondi dalla conversazione",
         "moderationSpamHint": "Il motivo Spam nasconde completamente i messaggi in Fluux. Con un altro motivo o senza motivo, resta un avviso di messaggio eliminato.",
         "bulkModerationSender": "Elimina più messaggi di {{nick}}…",

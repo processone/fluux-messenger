@@ -15,6 +15,7 @@ vi.mock('@/utils/featureFlags', () => ({ isFeatureEnabled: () => false }))
 import { render, screen, fireEvent, waitFor, act, within } from '@testing-library/react'
 import { RoomView } from './RoomView'
 import { setRoomOmemo } from '@/e2ee/roomOmemoPolicy'
+import { useRoomRetryStore } from '@/stores/roomRetryStore'
 import { setPlatformForTesting } from '@/platform'
 import { DRAFT_SAVE_DELAY_MS } from '@/constants/ui'
 import { useConversationDraft } from '@/hooks/useConversationDraft'
@@ -176,6 +177,9 @@ vi.mock('@fluux/sdk', async (importOriginal) => ({
   isReadableSource: (await importOriginal<typeof import('@fluux/sdk')>()).isReadableSource,
   withoutForwardFallback: (await importOriginal<typeof import('@fluux/sdk')>()).withoutForwardFallback,
   isEncryptedSource: (await importOriginal<typeof import('@fluux/sdk')>()).isEncryptedSource,
+  // A refused retry is named by the real send-error mapping.
+  E2EEEncryptionRequiredError: (await importOriginal<typeof import('@fluux/sdk')>()).E2EEEncryptionRequiredError,
+  isE2EEPluginError: (await importOriginal<typeof import('@fluux/sdk')>()).isE2EEPluginError,
   messageRowRef: (message: RoomMessage) => ({
     id: message.id,
     ...(message.occupantId ? { occupantId: message.occupantId } : {}),
@@ -740,6 +744,39 @@ describe('RoomView', () => {
       restorePlatform()
       unmount()
       setRoomOmemo(mockAccount, mockActiveRoom.jid, false)
+      mockAccount = null
+    }
+  })
+
+  // Review finding: text an interruption left unconfirmed goes out again only through the send that
+  // requires room encryption, never from the draft, and stays when that send is refused.
+  it('retries kept protected text only encrypted and keeps it when the room is no longer protected', async () => {
+    const { useToastStore } = await import('@/stores/toastStore')
+    const { E2EEEncryptionRequiredError } = await vi.importActual<typeof import('@fluux/sdk')>('@fluux/sdk')
+    useToastStore.setState({ toasts: [] })
+    mockAccount = 'me@example.com'
+    mockActiveRoom = createRoom({ omemoEligible: true })
+    useRoomRetryStore.getState().add(mockAccount, mockActiveRoom.jid, { id: 'lost-1', body: 'private words' })
+    mockSendMessage.mockRejectedValueOnce(new E2EEEncryptionRequiredError({ kind: 'muc', room: mockActiveRoom.jid, participants: [] }))
+    const restorePlatform = setPlatformForTesting({ shell: 'desktop', os: 'macos' })
+    const { unmount } = render(<RoomView />)
+    try {
+      expect(screen.getByText('private words')).toBeTruthy()
+      await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'chat.retry' })) })
+      expect(mockSendMessage).toHaveBeenCalledExactlyOnceWith(mockActiveRoom.jid, 'private words', { requireOmemoRoom: true })
+      expect(useToastStore.getState().toasts.map(toast => toast.message)).toContain('chat.encryption.sendBlockedEncryptionRequired')
+      expect(screen.getByText('private words')).toBeTruthy()
+      expect(liveRoomStore.getState().getDraft(mockActiveRoom.jid)).toBe('')
+
+      mockSendMessage.mockResolvedValueOnce('retried-id')
+      await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'chat.retry' })) })
+      expect(mockSendMessage).toHaveBeenLastCalledWith(mockActiveRoom.jid, 'private words', { requireOmemoRoom: true })
+      expect(screen.queryByText('private words')).toBeNull()
+      expect(useRoomRetryStore.getState().retries).toEqual({})
+    } finally {
+      restorePlatform()
+      unmount()
+      useRoomRetryStore.setState({ retries: {} })
       mockAccount = null
     }
   })

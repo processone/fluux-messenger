@@ -1,13 +1,16 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { renderHook } from '@testing-library/react'
 import { roomStore } from '@fluux/sdk'
+import { useRoomRetryStore, roomRetryKey } from '@/stores/roomRetryStore'
 import { useSDKErrorToasts } from './useSDKErrorToasts'
 
 const mockSubscribe = vi.fn()
+let mockAccount: string | null = 'me@example.com'
 
-// The real room store holds the draft a restored message goes to.
+// The real room store holds the draft the kept text must stay out of.
 vi.mock('@fluux/sdk', async () => ({
   ...await vi.importActual<typeof import('@fluux/sdk')>('@fluux/sdk'),
+  getStorageScopeJid: () => mockAccount,
   useXMPP: () => ({
     client: {
       subscribe: mockSubscribe,
@@ -42,7 +45,9 @@ describe('useSDKErrorToasts', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     mockSubscribe.mockReturnValue(vi.fn())
+    mockAccount = 'me@example.com'
     roomStore.getState().clearDraft(room)
+    useRoomRetryStore.setState({ retries: {} })
   })
 
   it('should subscribe to the unattended failures on mount', () => {
@@ -58,25 +63,29 @@ describe('useSDKErrorToasts', () => {
     const callback = mockSubscribe.mock.calls.find(([name]) => name === 'room:omemo-retry-required')![1]
     callback({ roomJid: room, id: 'm1' })
     expect(mockAddToast).toHaveBeenCalledWith('error', 'team@conference.example.com · chat.deliveryUnconfirmed')
-    expect(roomStore.getState().getDraft(room)).toBe('')
+    expect(useRoomRetryStore.getState().retries).toEqual({})
   })
 
-  // Review finding: an interrupted protected send must leave its text available for a checked retry.
-  it('puts the text of an unsent encrypted room message back in its message field', () => {
-    renderHook(() => useSDKErrorToasts())
-    const callback = mockSubscribe.mock.calls.find(([name]) => name === 'room:omemo-retry-required')![1]
-    callback({ roomJid: room, id: 'm1', body: 'private words' })
-    expect(roomStore.getState().getDraft(room)).toBe('private words')
-    expect(mockAddToast).toHaveBeenCalledWith('error', 'team@conference.example.com · rooms.omemoRetryDraft')
-    expect(mockAddToast.mock.calls.flat().join(' ')).not.toContain('private words')
-  })
-
-  it('keeps what is already typed in the room above the restored text', () => {
+  // Review findings: an interrupted protected send keeps its text for a checked retry, and that
+  // text stays out of the room's draft, whose Send button could put it on the wire in cleartext.
+  it('keeps the text of an unsent encrypted room message for its account, apart from the draft', () => {
     roomStore.getState().setDraft(room, 'newer draft')
     renderHook(() => useSDKErrorToasts())
     const callback = mockSubscribe.mock.calls.find(([name]) => name === 'room:omemo-retry-required')![1]
     callback({ roomJid: room, id: 'm1', body: 'private words' })
-    expect(roomStore.getState().getDraft(room)).toBe('newer draft\n\nprivate words')
+    expect(useRoomRetryStore.getState().retries).toEqual({ [roomRetryKey('me@example.com', room)]: [{ id: 'm1', body: 'private words' }] })
+    expect(roomStore.getState().getDraft(room)).toBe('newer draft')
+    expect(mockAddToast).toHaveBeenCalledWith('error', 'team@conference.example.com · rooms.omemoRetryKept')
+    expect(mockAddToast.mock.calls.flat().join(' ')).not.toContain('private words')
+  })
+
+  it('says only that delivery is unconfirmed when no account holds the text', () => {
+    mockAccount = null
+    renderHook(() => useSDKErrorToasts())
+    const callback = mockSubscribe.mock.calls.find(([name]) => name === 'room:omemo-retry-required')![1]
+    callback({ roomJid: room, id: 'm1', body: 'private words' })
+    expect(useRoomRetryStore.getState().retries).toEqual({})
+    expect(mockAddToast).toHaveBeenCalledWith('error', 'team@conference.example.com · chat.deliveryUnconfirmed')
   })
 
   it('should show error toast when room:invite-error fires', () => {

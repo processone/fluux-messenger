@@ -305,7 +305,7 @@
         "omemoMismatch": "Tämä laite ei tue valittua versiota.",
         "omemoMixed": "Lähetys keskeytettiin, koska laitteet vaativat eri OMEMO-versioita.",
         "omemoIncomplete": "Kaikkien jäsenten kykyä vastaanottaa salattuja viestejä ei voitu vahvistaa.",
-        "omemoRetryDraft": "Toimitusta ei ole vahvistettu. Teksti on palautettu viestikenttään.",
+        "omemoRetryKept": "Toimitusta ei ole vahvistettu. Voit yrittää uudelleen huoneesta.",
         "moderationSpam": "Roskaposti: piilota keskustelusta",
         "moderationSpamHint": "Syy Spam piilottaa viestit kokonaan Fluuxissa. Muu syy tai syyn puuttuminen jättää näkyviin ilmoituksen viestin poistamisesta.",
         "bulkModerationSender": "Poista useita käyttäjän {{nick}} viestejä…",

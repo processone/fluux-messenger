@@ -2,6 +2,7 @@ import { SessionRepairNotice } from './SessionRepairNotice'
 import { RoomOmemoControl } from './RoomOmemoControl'
 import { requiresRoomOmemo, useRoomOmemoPolicy } from '@/e2ee/roomOmemoPolicy'
 import { roomOmemoOffered } from '@/e2ee/omemoAvailability'
+import { encryptionSendErrorKey, encryptionSendErrorMessage } from '@/e2ee/encryptionSendError'
 import { iosHaptic } from '@/platform/ios/haptics'
 import { isSpamModerated } from '@/utils/spamModeration'
 import { SpamModerationOption } from './SpamModerationOption'
@@ -48,6 +49,8 @@ import { PollCreator } from './PollCreator'
 import { MenuButton, MenuDivider } from './sidebar-components/SidebarListMenu'
 import { Tooltip } from './Tooltip'
 import { useToastStore } from '@/stores/toastStore'
+import { useRoomRetryStore, selectRoomRetries, type RoomRetry } from '@/stores/roomRetryStore'
+import { RoomRetryNotice } from './RoomRetryNotice'
 import { ConfirmDialog } from './ConfirmDialog'
 import { ModalOverlay } from './ModalOverlay'
 import { useRoomCommandContext } from '@/hooks/useRoomCommandContext'
@@ -1885,6 +1888,9 @@ const RoomMessageInputContent = memo(function RoomMessageInputContent({
   const [revision, recheck] = useState(0)
   const protectionBlocked = protectedRoom && (!roomReady || !!editingMessage || !!replyingTo || !!pendingAttachment || !!whisperTarget)
   const { t, i18n } = useTranslation()
+  const retryAccount = getStorageScopeJid()
+  const retries = useRoomRetryStore(selectRoomRetries(retryAccount, roomJid))
+  const removeRetry = useRoomRetryStore((s) => s.remove)
   // Narrow, reference-stable subscriptions: the composer re-renders on entity
   // changes (name/nickname) and occupant COUNT changes (join/leave), but NOT on
   // message churn nor on occupant metadata churn (show/avatar/presence flapping).
@@ -2151,6 +2157,25 @@ const RoomMessageInputContent = memo(function RoomMessageInputContent({
         return
       }
       throw e
+    }
+  }
+
+  // A protected text an interruption left unconfirmed goes out again only through the send that
+  // requires room encryption; if that send is refused, the text stays for a later try.
+  const handleRetry = async (retry: RoomRetry): Promise<void> => {
+    const sendingAccount = getStorageScopeJid()
+    if (!sendingAccount || sendingAccount !== retryAccount) return
+    try {
+      const id = await sendMessage(roomJid, retry.body, { requireOmemoRoom: true })
+      removeRetry(sendingAccount, roomJid, retry.id)
+      onMessageIdSent?.(id)
+      clearFirstNewMessageId(roomJid)
+    } catch (err) {
+      const key = encryptionSendErrorKey(err) ?? 'chat.encryption.omemoNotReady'
+      addToast('error', encryptionSendErrorMessage(key, t(key)))
+    } finally {
+      setRoomReady(false)
+      recheck(n => n + 1)
     }
   }
 
@@ -2484,6 +2509,8 @@ const RoomMessageInputContent = memo(function RoomMessageInputContent({
       {protectionAccount && <RoomOmemoControl key={protectionAccount} account={protectionAccount}
         room={roomJid} policy={protection} connected={isConnected} revision={revision}
         onReady={setRoomReady} onShowProfile={onShowProfile} />}
+      {retryAccount && <RoomRetryNotice retries={retries} blocked={protectedRoom && !roomReady} onRetry={handleRetry}
+        onDismiss={retry => removeRetry(retryAccount, roomJid, retry.id)} />}
       {!protectedRoom && showPollCreator && (
         <PollCreator
           onClose={() => setShowPollCreator(false)}

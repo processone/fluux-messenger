@@ -306,7 +306,7 @@
         "omemoMismatch": "Toto zariadenie nepodporuje vybranú verziu.",
         "omemoMixed": "Odosielanie je pozastavené, pretože zariadenia vyžadujú rôzne verzie OMEMO.",
         "omemoIncomplete": "Nedá sa potvrdiť, že všetci členovia môžu prijímať šifrované správy.",
-        "omemoRetryDraft": "Doručenie nepotvrdené. Text je späť v poli správy.",
+        "omemoRetryKept": "Doručenie nepotvrdené. Môžete to skúsiť znova z miestnosti.",
         "moderationSpam": "Spam: skryť z konverzácie",
         "moderationSpamHint": "Dôvod Spam správy vo Fluux úplne skryje. Pri inom dôvode alebo bez dôvodu zostane oznámenie o odstránenej správe.",
         "bulkModerationSender": "Odstrániť viacero správ od {{nick}}…",

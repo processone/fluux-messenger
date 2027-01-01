@@ -305,7 +305,7 @@
         "omemoMismatch": "此设备不支持所选版本。",
         "omemoMixed": "设备需要不同版本的 OMEMO，已暂停发送。",
         "omemoIncomplete": "无法确认所有成员都能接收加密消息。",
-        "omemoRetryDraft": "送达未确认。文字已放回消息输入框。",
+        "omemoRetryKept": "送达未确认。你可以在聊天室中重试。",
         "moderationSpam": "垃圾消息：在对话中隐藏",
         "moderationSpamHint": "原因设为 Spam 时，Fluux 会完全隐藏消息。填写其他原因或留空时，会保留消息已删除的提示。",
         "bulkModerationSender": "删除 {{nick}} 的多条消息…",
