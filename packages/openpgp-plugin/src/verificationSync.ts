@@ -23,7 +23,8 @@
  *    (older-or-equal) node is a no-op, closing the trust-rollback path.
  *
  * Sync strategy: **versioned snapshot, last-writer-wins**. An applied snapshot
- * *replaces* the verified keys: additions AND removals propagate. A
+ * replaces the verified keys, except that a local refusal takes precedence
+ * over an incoming verification. Only a local decision can lift it. A
  * revocation of the last verification publishes an empty (but signed +
  * versioned) snapshot rather than skipping the publish, so the entry cannot
  * resurface on resync. Two concurrent verifications made offline on different

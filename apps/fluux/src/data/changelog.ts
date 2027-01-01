@@ -44,6 +44,7 @@ export const changelog: ChangelogEntry[] = [
     }, {
       type: 'fixed',
       items: [
+        'Verifying an OpenPGP key on another device no longer overrides your decision to distrust that key on this device.',
         'When a withdrawn OpenPGP key reappears, Fluux waits for your approval before sending to it again, even if you previously verified it.',
         'After reconnecting, Fluux checks OMEMO devices and OpenPGP keys again before sending, even when the previous session resumes. This prevents missed notifications from keeping withdrawn recipients on the list.',
         'Fluux cancels an encrypted message if it detects that a recipient key or device is no longer authorized before sending. Separate file captions are checked again before they leave.',

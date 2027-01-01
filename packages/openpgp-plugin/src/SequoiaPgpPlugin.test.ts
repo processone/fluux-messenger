@@ -6405,6 +6405,31 @@ describe('SequoiaPgpPlugin', () => {
       }
     })
 
+    it('keeps an explicit local refusal when another device verifies the same key', async () => {
+      const built = makeContext('me@example.com')
+      const fp = '3E46E00000000000000000000000000000000023'
+      ownKey(fp)
+      const server = serverNodes(built)
+      await plugin.init(built.ctx)
+      const peer = 'dave@example.com'
+      installDavePep(built).announce([validDaveKey(DAVE_FP)])
+      await plugin.probePeer(peer)
+      await plugin.setIdentityTrust(peer, DAVE_FP, 'untrusted')
+
+      server.nodes.sets = setsItem(fp, { [peer]: [DAVE_FP], 'carol@example.com': [CAROL_FP] }, 2)
+      server.notify(SETS_NODE)
+      await settle()
+
+      expect(plugin.getKeyDecisions('carol@example.com')[CAROL_FP]).toBe('verified')
+      const handle = await plugin.openConversation({ kind: 'direct', peer })
+      await expect(plugin.encrypt(handle, encodeBodyAsPayload('blocked'))).rejects.toMatchObject({
+        code: 'peer-keys-distrusted',
+      })
+      expect(plugin.getKeyDecisions(peer)[DAVE_FP]).toBe('untrusted')
+      await plugin.setIdentityTrust(peer, DAVE_FP, 'verified')
+      expect(recipientFpsFromEncrypt(await plugin.encrypt(handle, encodeBodyAsPayload('allowed')))).toContain(DAVE_FP)
+    })
+
     it('applies another device\'s sets when a PEP update arrives, and keeps using the keys it already used', async () => {
       const built = makeContext('me@example.com')
       const fp = '3E46E00000000000000000000000000000000023'

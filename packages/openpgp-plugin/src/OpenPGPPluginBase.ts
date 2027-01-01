@@ -2573,10 +2573,15 @@ export abstract class OpenPGPPluginBase implements E2EEPlugin {
     try {
       if (remote.version > local) {
         const before = new Set(Object.keys(this.trustRecords.verifiedSets()))
-        this.recordDecisions(planVerifiedSetsUpdate(remote.sets, this.trustRecords.verifiedSets()))
+        // A sibling can verify a fingerprint but cannot revoke a local refusal.
+        // Consume the version and apply unrelated changes normally.
+        const changes = planVerifiedSetsUpdate(remote.sets, this.trustRecords.verifiedSets())
+        this.recordDecisions(changes.filter(({ peer, fingerprint }) =>
+          this.trustRecords.decisionOf(peer, fingerprint) !== 'untrusted',
+        ))
         holdListed()
         for (const peer of Object.keys(remote.sets)) {
-          if (!before.has(peer)) this.approveUnrecordedActiveKeys(peer)
+          if (!before.has(peer) && this.trustRecords.hasVerified(peer)) this.approveUnrecordedActiveKeys(peer)
         }
         this.trustRecords.setSyncVersion(remote.version)
       } else {
