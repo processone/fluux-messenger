@@ -20,7 +20,7 @@
 
 import type { PluginStorage } from '@fluux/sdk'
 import { fingerprintsEqual } from './fingerprintCompare'
-import { parseKeyLists } from './trustRecords'
+import { parseKeyLists, TRUST_RECORDS_STORAGE_KEY } from './trustRecords'
 import type { KeyDecision, TrustStateVerdict } from './trustTypes'
 import type { DecryptFn, EncryptFn } from './verificationSync'
 
@@ -119,8 +119,31 @@ export async function sealTrustState(
 }
 
 async function writeSeal(storage: PluginStorage, seal: Uint8Array): Promise<void> {
+  if (storage.applyBatch) {
+    await storage.applyBatch(new Map<string, Uint8Array | null>([
+      [TRUST_SEAL_STORAGE_KEY, seal], [TRUST_SEAL_WRITTEN_STORAGE_KEY, encodeText('1')], [PREPARED_SEAL, null],
+    ]))
+    return
+  }
   await storage.put(TRUST_SEAL_STORAGE_KEY, seal)
   await storage.put(TRUST_SEAL_WRITTEN_STORAGE_KEY, encodeText('1'))
+}
+
+/** Desktop saves the decisions, sync state, outbox and signature in one snapshot. */
+export async function commitTrustRecords(
+  apply: NonNullable<PluginStorage['applyBatch']>,
+  bytes: Uint8Array,
+  records: TrustStateReading,
+  encryptFn: EncryptFn,
+  ownPublicArmored: string,
+): Promise<void> {
+  const seal = await createSeal(records, encryptFn, ownPublicArmored)
+  await apply(new Map<string, Uint8Array | null>([
+    [TRUST_RECORDS_STORAGE_KEY, bytes],
+    [TRUST_SEAL_STORAGE_KEY, seal],
+    [TRUST_SEAL_WRITTEN_STORAGE_KEY, encodeText('1')],
+    [PREPARED_SEAL, null],
+  ]))
 }
 
 export async function prepareTrustSeal(

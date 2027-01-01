@@ -18,6 +18,7 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 pub mod commands;
+mod openpgp_trust;
 #[cfg(any(target_os = "linux", test))]
 mod storage_mode;
 #[cfg(target_os = "linux")]

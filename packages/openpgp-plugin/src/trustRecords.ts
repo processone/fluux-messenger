@@ -313,8 +313,9 @@ export class TrustRecordStore {
   /** The records as `storage` holds them (see the module comment). */
   private saved: TrustRecordsData = emptyTrustRecords()
   private storage: PluginStorage | null = null
-  /** Prepare a signed recovery copy before committing a change to the records. */
-  prepareSeal?: (storage: PluginStorage, state: TrustStateReading) => Promise<(() => Promise<void>) | undefined>
+  /** A transactional host commits the seal with the data. Other hosts stage it first. */
+  prepareSeal?: (storage: PluginStorage, state: TrustStateReading, bytes: Uint8Array) =>
+    Promise<{ committed: boolean; finish: () => Promise<void> } | undefined>
   private writes: Promise<void> = Promise.resolve()
   /**
    * Bumped each time every record is replaced at once (`setData`): a failed
@@ -744,7 +745,16 @@ export class TrustRecordStore {
     this.data = { ...this.data, peers: next }
     for (const peer of peers) this.decisionViews.delete(peer)
     const write = this.persist(local)
-    this.emit({ peers: [...peers], decisions: true, verified, syncVersion: false, loaded: false })
+    const change = { peers: [...peers], decisions: true, verified, syncVersion: false, loaded: false }
+    if (local && this.storage?.applyBatch) {
+      // The in-memory refusal takes effect immediately. Announce success to
+      // the UI and schedule PEP only once the native transaction completed.
+      const generation = this.replacements
+      return write.then(() => {
+        if (this.replacements === generation) this.emit(change)
+      })
+    }
+    this.emit(change)
     return write
   }
 
@@ -779,13 +789,13 @@ export class TrustRecordStore {
     const bytes = serializeTrustRecords(data)
     const write = this.writes.then(async () => {
       // Intervening writes also carry the pending changes in the same blob.
-      const finish = (seal || data.pendingPublications) && this.storage === storage
-        ? await this.prepareSeal?.(storage, this.reading(data))
+      const prepared = (storage.applyBatch || seal || data.pendingPublications) && this.storage === storage
+        ? await this.prepareSeal?.(storage, this.reading(data), bytes)
         : undefined
-      await storage.put(TRUST_RECORDS_STORAGE_KEY, bytes)
+      if (!prepared?.committed) await storage.put(TRUST_RECORDS_STORAGE_KEY, bytes)
       if (this.storage === storage) this.saved = data
       // The records are committed. If promotion fails, the signed copy survives.
-      if (finish) await finish().catch(error => this.onPersistError?.(error))
+      if (prepared) await prepared.finish().catch(error => this.onPersistError?.(error))
     })
     this.writes = write.catch((err: unknown) => {
       this.onPersistError?.(err)

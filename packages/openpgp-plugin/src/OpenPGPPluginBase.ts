@@ -185,6 +185,7 @@ import {
 } from './legacyTrustMigration'
 import {
   TRUST_SEAL_WRITTEN_STORAGE_KEY,
+  commitTrustRecords,
   copyTrustState,
   prepareTrustSeal,
   sameTrustState,
@@ -822,18 +823,23 @@ export abstract class OpenPGPPluginBase implements E2EEPlugin {
       for (const peer of change.peers) this.reportIdentitiesChanged(peer)
       this.emitTrustView(change.peers)
     })
-    this.trustRecords.prepareSeal = async (storage, state) => {
+    this.trustRecords.prepareSeal = async (storage, state, bytes) => {
       const armor = this.ownBundle?.publicArmored
       if (this.ctx !== ctx || !armor || !this.trustStateAccepted()) return
-      const promote = await prepareTrustSeal(storage, state,
-        (plaintext, recipient) => this.encryptToRecipients(ctx.account.jid, [recipient], plaintext), armor)
-      return async () => {
-        await promote()
+      const encrypt = (plaintext: string, recipient: string) =>
+        this.encryptToRecipients(ctx.account.jid, [recipient], plaintext)
+      const accepted = () => {
         if (this.ctx === ctx) {
           this._trustStateUnderCheck = state
           this.setTrustState({ status: 'sealed' })
         }
       }
+      if (storage.applyBatch) {
+        await commitTrustRecords(storage.applyBatch.bind(storage), bytes, state, encrypt, armor)
+        return { committed: true, finish: async () => accepted() }
+      }
+      const promote = await prepareTrustSeal(storage, state, encrypt, armor)
+      return { committed: false, finish: async () => { await promote(); accepted() } }
     }
     this.trustRecords.onPersistError = (err) => {
       ctx.logger.warn(`${this.pluginName()}: could not save trust records: ${formatError(err)}`)
@@ -1114,7 +1120,9 @@ export abstract class OpenPGPPluginBase implements E2EEPlugin {
     // A write that changes only rejections still saves a decision or sync
     // state whose own write failed (see `TrustRecordStore.savedState`), so it
     // is sealed too while the records differ from what the last seal covers.
-    if (change.decisions || change.syncVersion || !this.lastSealCoversRecords()) this.scheduleTrustStateSeal()
+    if (!this.ctx?.storage.applyBatch && (change.decisions || change.syncVersion || !this.lastSealCoversRecords())) {
+      this.scheduleTrustStateSeal()
+    }
     if (publish) this.scheduleVerificationsPublish()
   }
 
@@ -1433,6 +1441,7 @@ export abstract class OpenPGPPluginBase implements E2EEPlugin {
     }
     // The keys held while the migration waits are kept before the account leaves.
     if (this._deferredMigration) await this._deferredHoldsWrite.catch(error => { errors.push(error) })
+    if (this.ctx?.storage.applyBatch) await this.trustRecords.flush()
     // Forget this account's trust view independently of retirement notifications.
     this.trustRecords.detach()
     this.trustRecords.prepareSeal = undefined
@@ -4282,6 +4291,9 @@ export abstract class OpenPGPPluginBase implements E2EEPlugin {
    * covering it would report the stored trust state as changed.
    */
   private async saveUserDecisions(changes: readonly KeyDecisionChange[]): Promise<void> {
+    if (this.ctx?.storage.applyBatch && !this.trustStateAccepted()) {
+      throw new Error('OpenPGP trust data must be checked before saving a decision.')
+    }
     try {
       await this.trustRecords.saveDecisions(this.withWaitingKeysHeld(changes))
     } catch (err) {

@@ -152,6 +152,24 @@ fn omemo_fence_uses_the_canonical_store_account() {
 }
 
 #[tauri::command]
+pub async fn openpgp_trust_read<R: Runtime>(
+    app: AppHandle<R>,
+    account: String,
+) -> Result<Option<super::openpgp_trust::TrustSnapshot>, String> {
+    run(app, move |store| store.read_trust(&account)).await
+}
+
+#[tauri::command]
+pub async fn openpgp_trust_commit<R: Runtime>(
+    app: AppHandle<R>,
+    account: String,
+    expected: u64,
+    entries: std::collections::BTreeMap<String, String>,
+) -> Result<u64, String> {
+    run(app, move |store| store.commit_trust(&account, expected, entries)).await
+}
+
+#[tauri::command]
 pub async fn e2ee_store_get<R: Runtime>(
     window: WebviewWindow<R>,
     account: String,

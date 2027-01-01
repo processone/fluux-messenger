@@ -7027,9 +7027,54 @@ describe('SequoiaPgpPlugin', () => {
       }
     })
 
-    // The last seal is written while the account leaves; a publish timer
-    // expiring meanwhile used to reserve a newer version after the seal read
-    // the records, and the next start reported the state as compromised.
+    it('awaits one durable decision and seal before announcing or publishing the verification', async () => {
+      vi.useFakeTimers()
+      try {
+        const peer = 'dave@example.com'
+        const built = makeContext('me@example.com')
+        ownKey('5D0E000000000000000000000000000000000026')
+        serverNodes(built)
+        installDavePep(built).announce([validDaveKey(DAVE_FP)])
+        await plugin.init(built.ctx)
+        await vi.advanceTimersByTimeAsync(1000)
+        await plugin.probePeer(peer)
+
+        const storage = built.ctx.storage
+        const commits: ReadonlyMap<string, Uint8Array | null>[] = []
+        let release!: () => void
+        const gate = new Promise<void>(resolve => { release = resolve })
+        storage.applyBatch = async changes => {
+          commits.push(changes)
+          await gate
+          for (const [key, value] of changes) {
+            if (value) await storage.put(key, value)
+            else await storage.delete(key)
+          }
+        }
+        const notified = vi.fn()
+        trustRecordsOf(plugin).subscribe(notified)
+        const saved = vi.fn()
+        const decision = plugin.setIdentityTrust(peer, DAVE_FP, 'verified').then(saved)
+        await vi.advanceTimersByTimeAsync(1000)
+        expect(commits).toHaveLength(1)
+        const records = parseTrustRecords(commits[0].get(TRUST_RECORDS_STORAGE_KEY)!)
+        expect(records?.peers[peer][DAVE_FP].decision).toBe('verified')
+        expect(records?.pendingPublications).toEqual({ [peer]: [DAVE_FP] })
+        expect(commits[0].get(TRUST_SEAL_STORAGE_KEY)?.length).toBeGreaterThan(0)
+        expect(notified).not.toHaveBeenCalled()
+        expect(saved).not.toHaveBeenCalled()
+        expect(setsPublishes(built.published)).toHaveLength(0)
+        release()
+        await decision
+        expect(notified).toHaveBeenCalledOnce()
+        expect(saved).toHaveBeenCalledOnce()
+        await vi.advanceTimersByTimeAsync(600)
+        expect(setsPublishes(built.published)).toHaveLength(1)
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+
     it('recovers a saved verification removal before its first publication', async () => {
       vi.useFakeTimers()
       const restarted = new SequoiaPgpPlugin({ ...desktopHost(), invoke: fake.invoke })
@@ -7070,6 +7115,9 @@ describe('SequoiaPgpPlugin', () => {
       }
     })
 
+    // The last seal is written while the account leaves; a publish timer
+    // expiring meanwhile used to reserve a newer version after the seal read
+    // the records, and the next start reported the state as compromised.
     it('stops publishing before the last seal of a shutdown, so the next start finds the state sealed', async () => {
       vi.useFakeTimers()
       try {

@@ -92,6 +92,25 @@ impl Drop for Fixture {
     }
 }
 
+#[test]
+fn openpgp_trust_commits_once_per_revision_and_survives_omemo_erasure() {
+    let fixture = Fixture::new();
+    let store = fixture.store(None);
+    let entries = BTreeMap::from([
+        ("trust-records".into(), B64.encode(b"decision")),
+        ("trust-seal".into(), B64.encode(b"seal")),
+    ]);
+    assert_eq!(store.commit_trust(ALICE, 0, entries.clone()).unwrap(), 1);
+    assert!(store.commit_trust(ALICE, 0, BTreeMap::new()).is_err());
+    assert!(store.commit_trust(ALICE, 1, BTreeMap::from([("unknown".into(), "x".into())])).is_err());
+    assert!(store.read_trust("bob@example.org").unwrap().is_none());
+    store.put(ALICE, NS, REFUSAL.into(), DECISION).unwrap();
+    store.erase_account(ALICE, true).unwrap();
+    let persisted = fixture.store(None).read_trust(ALICE).unwrap().unwrap();
+    assert_eq!(persisted.revision, 1);
+    assert_eq!(persisted.entries, entries);
+}
+
 fn assert_tampered<T>(result: Result<T>) {
     let error = result
         .err()

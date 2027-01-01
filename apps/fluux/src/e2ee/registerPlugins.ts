@@ -119,11 +119,12 @@ async function registerPluginsOnManager(
       // keychain; no user passphrase needed for day-to-day use.
       const { invoke } = await import('@tauri-apps/api/core')
       if (!isCurrent()) return
-      // The plugin keeps its trust decisions in its own storage; give it one
-      // that survives a restart. The key itself stays in the keychain.
-      const { LocalStorageStorageBackend } = await import('./LocalStorageStorageBackend')
+      const account = manager.getAccountJid()
+      const backend = platform().shell === 'desktop'
+        ? new (await import('./NativeOpenPgpStorage')).NativeOpenPgpStorage(account, invoke)
+        : new (await import('./LocalStorageStorageBackend')).LocalStorageStorageBackend(account)
       if (!isCurrent()) return
-      client.setE2EEStorageBackend(new LocalStorageStorageBackend(manager.getAccountJid()), OPENPGP_DESCRIPTOR.id)
+      client.setE2EEStorageBackend(backend, OPENPGP_DESCRIPTOR.id)
       const plugin = new SequoiaPgpPlugin({ invoke, ...createAppDesktopHost() })
       phase = 'initialize-native'
       progress('started')

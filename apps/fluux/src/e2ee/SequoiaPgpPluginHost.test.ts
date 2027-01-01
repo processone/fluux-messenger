@@ -1,6 +1,6 @@
 /**
  * The desktop plugin from @fluux/openpgp-plugin on the app's own host: the
- * storage the app gives it on desktop (LocalStorageStorageBackend) and the real
+ * legacy WebKit storage (LocalStorageStorageBackend) and the real
  * file adapter (createAppFileIO) over in-memory Tauri dialog and filesystem
  * plugins. The package's suite runs the same journeys on an in-memory host;
  * these two cases keep the app's side of that seam covered: a key file saved
@@ -43,7 +43,7 @@ beforeEach(() => {
   tauriDisk.picked = null
 })
 
-/** The plugin's storage as the app builds it on desktop. */
+/** The legacy storage retained for iOS and desktop migration. */
 const appStorage = () => createPluginStorage(new LocalStorageStorageBackend('me@example.com'), 'e2ee/openpgp')
 
 describe('SequoiaPgpPlugin on the app host', () => {

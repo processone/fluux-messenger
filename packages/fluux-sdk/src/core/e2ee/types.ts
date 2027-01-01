@@ -523,6 +523,8 @@ export interface VerificationFlow {
  * opaque bytes; the host does not interpret plugin state.
  */
 export interface PluginStorage {
+  /** Commit all entries together, deleting keys with a null value. */
+  applyBatch?(changes: ReadonlyMap<string, Uint8Array | null>): Promise<void>
   get(key: string): Promise<Uint8Array | null>
   put(key: string, value: Uint8Array): Promise<void>
   delete(key: string): Promise<void>

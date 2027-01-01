@@ -6,6 +6,8 @@ import type { PluginStorage } from './types'
  * native secure storage for desktop) without plugins noticing.
  */
 export interface StorageBackend {
+  /** Commit all entries together, deleting keys with a null value. */
+  applyBatch?(changes: ReadonlyMap<string, Uint8Array | null>): Promise<void>
   get(key: string): Promise<Uint8Array | null>
   put(key: string, value: Uint8Array): Promise<void>
   delete(key: string): Promise<void>
@@ -57,6 +59,9 @@ export function createPluginStorage(
   const prefix = `${namespace}\u0000`
 
   return {
+    applyBatch: backend.applyBatch
+      ? changes => backend.applyBatch!(new Map(Array.from(changes, ([key, value]) => [prefix + key, value])))
+      : undefined,
     get: (key) => backend.get(prefix + key),
     put: (key, value) => backend.put(prefix + key, value),
     delete: (key) => backend.delete(prefix + key),

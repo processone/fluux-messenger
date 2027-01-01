@@ -1,6 +1,6 @@
 /**
  * `localStorage`-backed implementation of the SDK's {@link StorageBackend},
- * for the OpenPGP plugin on desktop and iOS.
+ * for the OpenPGP plugin on iOS and migration of legacy desktop profiles.
  *
  * There the secret key lives in the OS keychain, so the plugin keeps only its
  * trust decisions and their seal in plugin storage. Without a persistent
