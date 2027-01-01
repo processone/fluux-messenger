@@ -3183,6 +3183,7 @@ async function chatApplyCorrection(
 async function roomApplyCorrection(
   roomJid: string, targetId: string, updates: Partial<RoomMessage> & MessageImplState, actor: MessageActor,
   scopeJid: string | null = getStorageScopeJid(),
+  selected?: RoomMessage,
 ): Promise<(RoomMessage & MessageImplState) | 'refused' | null | undefined> {
   if (!isIndexedDBAvailable()) return undefined
   const db = await getDB(scopeJid)
@@ -3191,7 +3192,9 @@ async function roomApplyCorrection(
   void completion.catch(() => {})
   const store = tx.store
   const resolution = await findRoomRowsByReference(store, roomJid, targetId)
-  const existing = resolution?.candidates.find(row => roomMessageAuthor(row, actor))
+  // A lookup falls back to weaker tiers, so without a saved copy of the selected row it can find
+  // another row whose client id is the selected archive id; that row is never written.
+  const existing = resolution?.candidates.find(row => roomMessageAuthor(row, actor) && (!selected || roomRowBelongsToMessage(row, selected)))
   let result: (RoomMessage & MessageImplState) | 'refused' | null | undefined = existing || resolution?.authoritative ? null : undefined
   if (existing && refusesCleartextEdit(existing, updates, scopeJid)) result = 'refused'
   else if (existing) {
@@ -4068,6 +4071,23 @@ export async function getRoomMessageCandidates(roomJid: string, id: string): Pro
   try {
     const db = await getDB(storageScope.jid)
     const rows = await db.getAllFromIndex(ROOM_MESSAGES_STORE, 'ids', id)
+    storageScope.assertCurrent()
+    return rows.filter(row => row.roomJid === roomJid).map(deserializeRoomMessage)
+  } catch {
+    return null
+  }
+}
+
+/** Saved rows holding `id` as an origin id or a client id, read at both tiers whatever archive id a row has. */
+export async function getRoomMessagesBySenderId(roomJid: string, id: string): Promise<RoomMessage[] | null> {
+  if (!isIndexedDBAvailable()) return null
+  const storageScope = captureStorageScope()
+  try {
+    const db = await getDB(storageScope.jid)
+    const rows = [
+      ...await db.getAllFromIndex(ROOM_MESSAGES_STORE, 'identityKeys', tierKey(roomScope(roomJid), 'originId', id)),
+      ...await db.getAllFromIndex(ROOM_MESSAGES_STORE, 'ids', id),
+    ]
     storageScope.assertCurrent()
     return rows.filter(row => row.roomJid === roomJid).map(deserializeRoomMessage)
   } catch {

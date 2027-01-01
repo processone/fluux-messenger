@@ -1872,7 +1872,7 @@ describe('Chat E2EE wiring', () => {
       Object.assign(roomBuilt.deps.stores!.room, {
         getRoom: (jid: string) => ({ jid, nickname: 'me' }),
         getMessageByReference: async () => original,
-        getMessagesByClientId: async () => [original],
+        getMessagesBySenderId: async () => [original],
       })
       await new Chat(roomBuilt.deps, new MAM(roomBuilt.deps)).sendCorrection('room@conf.example.com', 'orig-id', 'fixed text')
 

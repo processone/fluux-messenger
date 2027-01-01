@@ -1298,7 +1298,7 @@ export interface RoomState {
   /** Room-scoped archive lookup for message links, without hydrating a resident window. */
   getMessageByArchiveId: (roomJid: string, stanzaId: string) => Promise<RoomMessage | null>
   getMessageByReference: (roomJid: string, reference: string, additional: readonly RoomMessage[], from: string) => Promise<RoomMessage | null>
-  getMessagesByClientId: (roomJid: string, id: string) => Promise<RoomMessage[] | null>
+  getMessagesBySenderId: (roomJid: string, id: string) => Promise<RoomMessage[] | null>
   /** Persist bounded context without changing live history, previews or read state. */
   saveMessageLinkContext: (roomJid: string, messages: RoomMessage[]) => Promise<boolean>
   updateMessage: (
@@ -2858,8 +2858,10 @@ export const roomStore = createStore<RoomState>()(
     const correctionPayload = updates
     const contentRecovery = updates.contentRecovery
     const liveCorrection = updates.liveCorrection
-    const persistCorrection = (pendingUpdates: Partial<StoredRoomMessage>, targetId = messageId) => {
+    // The resolved row, when known, goes to the cache write; its id alone could name another row there.
+    const persistCorrection = (pendingUpdates: Partial<StoredRoomMessage>, target?: StoredRoomMessage) => {
       if (!correctionActor) return
+      const targetId = target ? messageReferences(target, 'archive-first')[0] : messageId
       const recoverWrite = holdInboundRecovery(correctionPayload)
       const scope = captureStorageScope()
       const epoch = roomCacheEpoch
@@ -2878,7 +2880,7 @@ export const roomStore = createStore<RoomState>()(
           get().updateMessage(roomJid, messageId, patch, undefined, undefined, correctionActor)
         } else if (!resolution?.authoritative) onCorrectionMissing()
       }
-      void messageCache.applyCorrection('room', roomJid, targetId, pendingUpdates, correctionActor, scope.jid)
+      void messageCache.applyCorrection('room', roomJid, targetId, pendingUpdates, correctionActor, scope.jid, target)
         .then(message => {
           if (message === 'refused') {
             if (isCurrent()) onCorrectionMissing?.('refused')
@@ -2940,7 +2942,7 @@ export const roomStore = createStore<RoomState>()(
       }
       if (targetIdx === -1 && correctionActor) {
         if (resolvedTarget) {
-          persistCorrection(updates, messageReferences(resolvedTarget, 'archive-first')[0])
+          persistCorrection(updates, resolvedTarget)
           return state
         }
         if (resolveMessageReference(resident, messageId, 'archive-first')?.authoritative) return state
@@ -2983,7 +2985,7 @@ export const roomStore = createStore<RoomState>()(
             if (confirmed) recoverWrite()
           }, error => logWarn(`Failed to persist room retraction: ${String(error)}`))
         } else if (correctionActor) {
-          persistCorrection({ ...correctionPayload, ...(updates.isEdited && { ...correctionContent(updatedMessage), correctionAlternatives: updatedMessage.correctionAlternatives }), liveCorrection: liveCorrection && sameCorrection(correctionPayload, updatedMessage) }, messageReferences(updatedMessage, 'archive-first')[0])
+          persistCorrection({ ...correctionPayload, ...(updates.isEdited && { ...correctionContent(updatedMessage), correctionAlternatives: updatedMessage.correctionAlternatives }), liveCorrection: liveCorrection && sameCorrection(correctionPayload, updatedMessage) }, updatedMessage)
         } else {
           const scope = captureStorageScope()
           const reindex = updates.body !== undefined
@@ -3406,9 +3408,9 @@ export const roomStore = createStore<RoomState>()(
     return current() ? message : null
   },
 
-  getMessagesByClientId: async (roomJid, id) => {
+  getMessagesBySenderId: async (roomJid, id) => {
     const current = captureRoomCacheRead(roomJid)
-    const messages = await messageCache.getRoomMessageCandidates(roomJid, id)
+    const messages = await messageCache.getRoomMessagesBySenderId(roomJid, id)
     return current() ? messages : null
   },
 

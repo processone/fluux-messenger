@@ -644,7 +644,7 @@ describe('selected room corrections through protocol, bindings, store and cache'
   const cacheUnavailable = () => {
     const spies = [
       vi.spyOn(cache, 'getMessageByReference').mockRejectedValue(new Error('IndexedDB unavailable')),
-      vi.spyOn(cache, 'getRoomMessageCandidates').mockResolvedValue(null),
+      vi.spyOn(cache, 'getRoomMessagesBySenderId').mockResolvedValue(null),
     ]
     return { mockRestore: () => spies.forEach(spy => spy.mockRestore()) }
   }
@@ -715,6 +715,43 @@ describe('selected room corrections through protocol, bindings, store and cache'
     await settle()
     expect(sent).toHaveLength(0)
     expect(await saved()).toEqual(['other client', 'selected'])
+  })
+
+  // A row whose archive id is its sender id is found by that archive id, and a lookup stops there.
+  describe('a sender id that is also the archive id', () => {
+    const selected = () => ours({ id: 'A', originId: 'A', stanzaId: 'A', body: 'selected', timestamp: new Date(T + 1000) })
+
+    it('corrects the row when no other row of ours has it', async () => {
+      await load([selected()])
+      const { module, sent } = localRoomHarness()
+      await module.sendCorrection(ROOM, resident()[0], 'edited')
+      await settle()
+      expect(sent[0].getChild('replace')?.attrs.id).toBe('A')
+      expect(await saved()).toEqual(['edited'])
+    })
+
+    it('writes nothing when a saved row from another client of ours has it as its origin id', async () => {
+      await load([selected()], [ours({ id: 'c-other', originId: 'A', stanzaId: 'sQ', body: 'other client' })])
+      const { module, sent } = localRoomHarness()
+      await expect(module.sendCorrection(ROOM, resident()[0], 'edited')).rejects.toMatchObject({ name: 'E2EEEncryptionRequiredError' })
+      await settle()
+      expect(sent).toHaveLength(0)
+      expect(await saved()).toEqual(['other client', 'selected'])
+    })
+  })
+
+  // The cache finds a row by its archive id, then by client id, so a row on screen that was never
+  // saved can name a saved row whose client id is that archive id.
+  it('corrects a row on screen with no saved copy and writes no saved row', async () => {
+    await load([], [ours({ id: 'sA', originId: 'w-origin', stanzaId: 'sW', body: 'other client' })])
+    roomStore.setState(state => ({ messages: new Map(state.messages).set(ROOM,
+      [ours({ id: 'c-A', originId: 'A', stanzaId: 'sA', body: 'selected', timestamp: new Date(T + 1000) })]) }))
+    const { module, sent } = localRoomHarness()
+    await module.sendCorrection(ROOM, resident()[0], 'edited')
+    await settle()
+    expect(sent[0].getChild('replace')?.attrs.id).toBe('A')
+    expect(bodies(resident())).toEqual(['edited'])
+    expect(await saved()).toEqual(['other client'])
   })
 
   // Some clients find an original by its client id first, others by its archive id first, as the store does.

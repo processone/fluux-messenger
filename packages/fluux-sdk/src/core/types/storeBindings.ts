@@ -416,8 +416,8 @@ export interface RoomBindings {
   getMessageByArchiveId?: (roomJid: string, stanzaId: string) => Promise<RoomMessage | null>
   /** Resolve the highest identity tier across resident, cached and detached copies; qualify sender ids by from. */
   getMessageByReference?: (roomJid: string, reference: string, additional: readonly RoomMessage[], from: string) => Promise<RoomMessage | null>
-  /** Saved rows whose client id is `id`, at that tier alone; null when the cache cannot be read. */
-  getMessagesByClientId?: (roomJid: string, id: string) => Promise<RoomMessage[] | null>
+  /** Saved rows holding `id` as an origin id or a client id, whatever their archive id; null when the cache cannot be read. */
+  getMessagesBySenderId?: (roomJid: string, id: string) => Promise<RoomMessage[] | null>
   /** Cache a bounded message-link context without advancing live coverage or read state. */
   saveMessageLinkContext?: (roomJid: string, messages: RoomMessage[]) => Promise<boolean>
   updateMessage: (roomJid: string, messageId: string, updates: Partial<RoomMessage>) => void

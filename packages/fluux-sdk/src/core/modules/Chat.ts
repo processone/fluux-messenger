@@ -1168,21 +1168,20 @@ export class Chat extends BaseModule {
     const wire = senderReference(row)
     const actor = { actorJid: row.from, actorOccupantId: row.occupantId }
     const copyOfRow = (other: RoomMessage) => !archiveIdentityConflict(row, other) && sameLogicalMessage(roomScope(room), row, other)
-    const namesOther = (rows: readonly RoomMessage[]) => rows.some(other => roomMessageAuthor(other, actor) &&
-      (other.originId === wire || other.id === wire) && !copyOfRow(other))
-    if (namesOther(resident)) return undefined
-    // A lookup stops at the first tier it matches, so the saved rows holding the wire id as a client id
-    // are read on their own too.
-    const byClientId = this.deps.stores?.room.getMessagesByClientId
-    const [resolved, sameClientId] = lookUp && byClientId
-      ? await Promise.all([saved(wire, row.from), byClientId(room, wire)]).catch(() => [undefined, null] as const)
+    const othersOf = (rows: readonly RoomMessage[]) => rows.some(other => roomMessageAuthor(other, actor) && !copyOfRow(other))
+    if (othersOf(resident.filter(other => other.originId === wire || other.id === wire))) return undefined
+    // A lookup stops at the first tier it matches, so the saved rows holding the wire id as an origin
+    // or client id are read on their own too.
+    const bySenderId = this.deps.stores?.room.getMessagesBySenderId
+    const [resolved, sameSenderId] = lookUp && bySenderId
+      ? await Promise.all([saved(wire, row.from), bySenderId(room, wire)]).catch(() => [undefined, null] as const)
       : [undefined, null]
-    if (sameClientId === null) {
+    if (sameSenderId === null) {
       // A row on screen is edited without a readable cache; the window is then all that is known.
       const inWindow = row === shown ? onScreen(wire, row.from) : undefined
       return inWindow && copyOfRow(inWindow) ? row : undefined
     }
-    return resolved && copyOfRow(resolved) && !namesOther(sameClientId) ? row : undefined
+    return resolved && copyOfRow(resolved) && !othersOf(sameSenderId) ? row : undefined
   }
 
   private isOmemoRoom(to: string): boolean {
