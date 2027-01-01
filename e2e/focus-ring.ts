@@ -108,6 +108,33 @@ for (const mode of ['light', 'dark'] as const) {
   })
 }
 
+test('Admin Add User gives the username and domain one keyboard outline', async ({ page }) => {
+  await boot(page, 'dark')
+  await page.locator('[data-nav="admin"]').click()
+  await page.getByTestId('sidebar-list-column').getByRole('button', { name: /^Users\b/ }).click()
+  await page.getByRole('button', { name: 'Add user', exact: true }).click()
+
+  const username = page.getByLabel('Username', { exact: true })
+  const password = page.getByLabel('Password', { exact: true })
+  const field = username.locator('..')
+  await expect(username).toBeFocused()
+  await page.keyboard.press('Tab')
+  await expect(password).toBeFocused()
+  await page.keyboard.press('Shift+Tab')
+  await expect(username).toBeFocused()
+  await page.keyboard.type('new.colleague')
+
+  await expect(username).toHaveValue('new.colleague')
+  await expect(field.getByText('@fluux.chat', { exact: true })).toBeVisible()
+  await expect(field).toHaveCSS('outline-style', 'solid')
+  await expect(username).toHaveCSS('outline-style', 'none')
+
+  await page.keyboard.press('Tab')
+  await expect(password).toBeFocused()
+  await expect(password).toHaveCSS('outline-style', 'solid')
+  await expect(field).toHaveCSS('outline-style', 'none')
+})
+
 test('forced colours keep the keyboard indicator', async ({ page, browserName }) => {
   test.skip(browserName !== 'chromium', 'WebKit does not emulate forced colours')
   await page.emulateMedia({ forcedColors: 'active' })

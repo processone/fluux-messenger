@@ -26,6 +26,7 @@ export const changelog: ChangelogEntry[] = [
     }, {
       type: 'fixed',
       items: [
+        'In Admin, the Add User focus outline now surrounds both the name you type and the server domain beside it.',
         'On Android and iPhone, dialogs, toasts, menus and the image viewer now stay clear of the status bar, the navigation bar and the camera cutout, and a tall dialog shrinks to fit between the bars.',
         'When saved messages are full, a new save now waits for a pending removal to finish before deciding whether there is room.',
         'On Android, holding a message opens only the touch action menu; a second, smaller menu no longer appears behind it. Right-clicking with a mouse still opens the message menu.',
