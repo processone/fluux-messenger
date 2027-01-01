@@ -1161,16 +1161,28 @@ export class Chat extends BaseModule {
     const row = tier && shown?.[tier] === key ? shown : await saved(key, from)
     const agrees = (field: 'occupantId' | 'originId' | 'stanzaId') => !selected?.[field] || !row?.[field] || selected[field] === row[field]
     if (!row?.isOutgoing || tier && row[tier] !== key || !agrees('occupantId') || !agrees('originId') || !agrees('stanzaId')) return undefined
-    // Other clients find the original by the id its sender gave it (XEP-0308), so a correction naming
-    // an id another row of ours also carries could edit that row there. Every row of ours counts,
+    // Other clients find the original by the id its sender gave it (XEP-0308), some by its client id
+    // and some by its archive id first, so the wire id must resolve to this row at its strongest tier
+    // and no other row of ours may carry it as an origin or client id. Every row of ours counts,
     // whoever it went to: a whisper's member also reads the room.
     const wire = senderReference(row)
     const actor = { actorJid: row.from, actorOccupantId: row.occupantId }
     const copyOfRow = (other: RoomMessage) => !archiveIdentityConflict(row, other) && sameLogicalMessage(roomScope(room), row, other)
-    if (resident.some(other => roomMessageAuthor(other, actor) && (other.originId === wire || other.id === wire) && !copyOfRow(other))) return undefined
-    // A row on screen is edited without a readable cache; the window is then all that is known.
-    const named = !lookUp ? row : row === shown ? await saved(wire, row.from).catch(() => row) : await saved(wire, row.from)
-    return named && copyOfRow(named) ? row : undefined
+    const namesOther = (rows: readonly RoomMessage[]) => rows.some(other => roomMessageAuthor(other, actor) &&
+      (other.originId === wire || other.id === wire) && !copyOfRow(other))
+    if (namesOther(resident)) return undefined
+    // A lookup stops at the first tier it matches, so the saved rows holding the wire id as a client id
+    // are read on their own too.
+    const byClientId = this.deps.stores?.room.getMessagesByClientId
+    const [resolved, sameClientId] = lookUp && byClientId
+      ? await Promise.all([saved(wire, row.from), byClientId(room, wire)]).catch(() => [undefined, null] as const)
+      : [undefined, null]
+    if (sameClientId === null) {
+      // A row on screen is edited without a readable cache; the window is then all that is known.
+      const inWindow = row === shown ? onScreen(wire, row.from) : undefined
+      return inWindow && copyOfRow(inWindow) ? row : undefined
+    }
+    return resolved && copyOfRow(resolved) && !namesOther(sameClientId) ? row : undefined
   }
 
   private isOmemoRoom(to: string): boolean {
@@ -2238,9 +2250,8 @@ export class Chat extends BaseModule {
         correctionRevision: { ids: [`id:${correctionStanzaId}`, `origin:${correctionStanzaId}`], supersedes: [], receiveOrder },
       }
       if (roomOriginal) {
-        // The update names the row as the correction does, an id the lookup keeps to this row. Its archive
-        // id could fall to another row's client id in the window when this row has left it.
-        this.deps.emitSDK('room:message-updated', { roomJid: to, messageId: referenceId, updates, correctionActor: { actorJid: roomOriginal.from, actorOccupantId: roomOriginal.occupantId } })
+        // The store updates the row resolved here; an id alone can fall to another row at a weaker tier.
+        this.deps.emitSDK('room:message-updated', { roomJid: to, messageId: messageReferences(roomOriginal, 'archive-first')[0], target: roomOriginal, updates, correctionActor: { actorJid: roomOriginal.from, actorOccupantId: roomOriginal.occupantId } })
       } else {
         this.deps.emitSDK('chat:message-updated', { conversationId: to, messageId: originalMessageId, ...(typeof target !== 'string' && { target }), updates, correctionActor: { actorJid: original?.from ?? getBareJid(jid ?? '') } })
       }

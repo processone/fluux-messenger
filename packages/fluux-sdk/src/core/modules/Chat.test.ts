@@ -2894,6 +2894,7 @@ describe('XMPPClient Message', () => {
       expect(emitSDKSpy).toHaveBeenCalledWith('room:message-updated', {
         roomJid: 'room@conference.example.com',
         messageId: 'original-msg-123',
+        target: expect.objectContaining({ id: 'original-msg-123' }),
         correctionActor: { actorJid: 'room@conference.example.com/me', actorOccupantId: undefined },
         updates: expect.objectContaining({
           body: 'Fixed',

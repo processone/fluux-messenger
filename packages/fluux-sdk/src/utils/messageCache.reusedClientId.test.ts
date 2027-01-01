@@ -641,7 +641,13 @@ describe('selected room corrections through protocol, bindings, store and cache'
     ours({ stanzaId: 's2', originId: originIds ? 'o2' : undefined, body: 'second', timestamp: new Date(T + 1000) }),
   ]
   const selectedSecond = () => resident().find(row => row.stanzaId === 's2')!
-  const cacheUnavailable = () => vi.spyOn(cache, 'getMessageByReference').mockRejectedValue(new Error('IndexedDB unavailable'))
+  const cacheUnavailable = () => {
+    const spies = [
+      vi.spyOn(cache, 'getMessageByReference').mockRejectedValue(new Error('IndexedDB unavailable')),
+      vi.spyOn(cache, 'getRoomMessageCandidates').mockResolvedValue(null),
+    ]
+    return { mockRestore: () => spies.forEach(spy => spy.mockRestore()) }
+  }
   beforeEach(() => {
     roomStore.getState().reset()
     roomStore.getState().addRoom({ jid: ROOM, name: 'room', nickname: 'me', joined: true, occupants: new Map(),
@@ -688,6 +694,46 @@ describe('selected room corrections through protocol, bindings, store and cache'
       expect(await saved()).toEqual(['first', 'second'])
     } finally {
       read?.mockRestore()
+    }
+  })
+
+  it('corrects a row whose client id is its origin id, as Fluux sends them', async () => {
+    await load([ours({ id: 'A', originId: 'A', stanzaId: 'sA', body: 'sent' })])
+    const { module, sent } = localRoomHarness()
+    await module.sendCorrection(ROOM, resident()[0], 'edited')
+    await settle()
+    expect(sent[0].getChild('replace')?.attrs.id).toBe('A')
+    expect(await saved()).toEqual(['edited'])
+  })
+
+  // Some clients find an original by its client id first, and a lookup that finds this row by origin id stops there.
+  it('writes nothing when a saved row from another client of ours has the sender id as its client id', async () => {
+    await load([ours({ id: 'c-A', originId: 'A', stanzaId: 'sA', body: 'selected', timestamp: new Date(T + 1000) })],
+      [ours({ id: 'A', originId: 'w-origin', stanzaId: 'sW', body: 'other client' })])
+    const { module, sent } = localRoomHarness()
+    await expect(module.sendCorrection(ROOM, resident()[0], 'edited')).rejects.toMatchObject({ name: 'E2EEEncryptionRequiredError' })
+    await settle()
+    expect(sent).toHaveLength(0)
+    expect(await saved()).toEqual(['other client', 'selected'])
+  })
+
+  // Some clients find an original by its client id first, others by its archive id first, as the store does.
+  it.each([
+    ['the client id of another row of ours', { from: `${ROOM}/me`, nick: 'me', isOutgoing: true, id: 'A', originId: 'w-origin', stanzaId: 'sQ' }],
+    ['the archive id of another row of ours', { from: `${ROOM}/me`, nick: 'me', isOutgoing: true, stanzaId: 'A' }],
+    ['a correction archive id of another row of ours', { from: `${ROOM}/me`, nick: 'me', isOutgoing: true, stanzaId: 'sQ', correctionStanzaIds: ['A'] }],
+    ['the archive id of a row of someone else', { stanzaId: 'A', occupantId: 'occ-bob', from: `${ROOM}/bob`, nick: 'bob' }],
+  ])('writes nothing and leaves the other row alone when the sender id is %s and the cache cannot be read', async (_case, other) => {
+    await load([room({ id: 'q', body: 'other', ...other }), ours({ id: 'c-A', originId: 'A', stanzaId: 'sA', body: 'selected', timestamp: new Date(T + 1000) })])
+    const read = cacheUnavailable()
+    try {
+      const { module, sent } = localRoomHarness()
+      await expect(module.sendCorrection(ROOM, resident()[1], 'edited')).rejects.toMatchObject({ name: 'E2EEEncryptionRequiredError' })
+      await settle()
+      expect(sent).toHaveLength(0)
+      expect(bodies(resident())).toEqual(['other', 'selected'])
+    } finally {
+      read.mockRestore()
     }
   })
 

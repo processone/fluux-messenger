@@ -1298,6 +1298,7 @@ export interface RoomState {
   /** Room-scoped archive lookup for message links, without hydrating a resident window. */
   getMessageByArchiveId: (roomJid: string, stanzaId: string) => Promise<RoomMessage | null>
   getMessageByReference: (roomJid: string, reference: string, additional: readonly RoomMessage[], from: string) => Promise<RoomMessage | null>
+  getMessagesByClientId: (roomJid: string, id: string) => Promise<RoomMessage[] | null>
   /** Persist bounded context without changing live history, previews or read state. */
   saveMessageLinkContext: (roomJid: string, messages: RoomMessage[]) => Promise<boolean>
   updateMessage: (
@@ -1305,7 +1306,8 @@ export interface RoomState {
     messageId: string,
     updates: Partial<StoredRoomMessage>,
     retractionReference?: string,
-    resolvedRetractionTarget?: RoomMessage,
+    /** The row the caller already resolved: a retraction's target, or the original of our own correction. */
+    resolvedTarget?: RoomMessage,
     correctionActor?: MessageActor,
     onCorrectionMissing?: (reason?: 'refused') => void,
     onCorrectionResolved?: (message: StoredRoomMessage, isCurrent: () => boolean) => void
@@ -2806,7 +2808,7 @@ export const roomStore = createStore<RoomState>()(
     return applyPending(reconciled)
   },
 
-  updateMessage: async (roomJid, messageId, updates, retractionReference, resolvedRetractionTarget, correctionActor, onCorrectionMissing, onCorrectionResolved) => {
+  updateMessage: async (roomJid, messageId, updates, retractionReference, resolvedTarget, correctionActor, onCorrectionMissing, onCorrectionResolved) => {
     const applyResidentUpdate = (target: StoredRoomMessage, patch: Partial<StoredRoomMessage>, accountScope: string | null) => set(state => {
       const rows = state.messages.get(roomJid) ?? []
       const index = rows.findIndex(row => matchesCorrectionTarget(row, target))
@@ -2836,7 +2838,7 @@ export const roomStore = createStore<RoomState>()(
         return target
       }, target => messageCache.updateMessage('room', roomJid, target.id, updates, target.from, scope.jid, target), target => applyResidentUpdate(target, updates, scope.jid))
     }
-    if (updates.isRetracted && updates.isModerated && !resolvedRetractionTarget) {
+    if (updates.isRetracted && updates.isModerated && !resolvedTarget) {
       const moderation = moderationMetadata(updates)
       if (hasInboundRecovery(updates)) get().recordPendingRetraction(roomJid, messageId, roomJid, undefined, moderation, updates)
       else get().recordPendingRetraction(roomJid, messageId, roomJid, undefined, moderation)
@@ -2922,11 +2924,13 @@ export const roomStore = createStore<RoomState>()(
 
       const resident = state.messages.get(roomJid) ?? []
       let targetIdx: number
-      if (correctionActor) {
+      if (correctionActor && resolvedTarget) {
+        targetIdx = resident.findIndex(message => matchesCorrectionTarget(message, resolvedTarget))
+      } else if (correctionActor) {
         targetIdx = resolveMessageReference(resident, messageId, 'archive-first')?.candidates
           .find(({ message }) => roomMessageAuthor(message, correctionActor))?.index ?? -1
-      } else if (resolvedRetractionTarget) {
-        targetIdx = resident.indexOf(resolvedRetractionTarget)
+      } else if (resolvedTarget) {
+        targetIdx = resident.indexOf(resolvedTarget)
       } else if (retractionReference) {
         targetIdx = resident.findIndex((message) => message.id === messageId)
       } else if (updates.isRetracted) {
@@ -2935,6 +2939,10 @@ export const roomStore = createStore<RoomState>()(
         targetIdx = findMessageIndexById(resident, messageId)
       }
       if (targetIdx === -1 && correctionActor) {
+        if (resolvedTarget) {
+          persistCorrection(updates, messageReferences(resolvedTarget, 'archive-first')[0])
+          return state
+        }
         if (resolveMessageReference(resident, messageId, 'archive-first')?.authoritative) return state
         persistCorrection(updates)
         return state
@@ -3396,6 +3404,12 @@ export const roomStore = createStore<RoomState>()(
     const message = await messageCache.getMessageByReference('room', roomJid, reference, from,
       [...(get().messages.get(roomJid) ?? []), ...additional])
     return current() ? message : null
+  },
+
+  getMessagesByClientId: async (roomJid, id) => {
+    const current = captureRoomCacheRead(roomJid)
+    const messages = await messageCache.getRoomMessageCandidates(roomJid, id)
+    return current() ? messages : null
   },
 
   getMessageByArchiveId: async (roomJid, stanzaId) => {

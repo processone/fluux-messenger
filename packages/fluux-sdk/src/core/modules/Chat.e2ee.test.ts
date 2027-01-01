@@ -1867,10 +1867,12 @@ describe('Chat E2EE wiring', () => {
         captureStanza: (el) => captured.push(el),
         rooms: ['room@conf.example.com'],
       })
-      // The store holds our original as a plaintext row.
+      // The store holds our original as a plaintext row, and no other row of ours under its id.
+      const original = { id: 'orig-id', from: 'room@conf.example.com/me', body: 'fixd text', isOutgoing: true }
       Object.assign(roomBuilt.deps.stores!.room, {
         getRoom: (jid: string) => ({ jid, nickname: 'me' }),
-        getMessageByReference: async () => ({ id: 'orig-id', from: 'room@conf.example.com/me', body: 'fixd text', isOutgoing: true }),
+        getMessageByReference: async () => original,
+        getMessagesByClientId: async () => [original],
       })
       await new Chat(roomBuilt.deps, new MAM(roomBuilt.deps)).sendCorrection('room@conf.example.com', 'orig-id', 'fixed text')
 

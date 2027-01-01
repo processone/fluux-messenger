@@ -135,6 +135,7 @@ export const eventsBindingMethodKeys = [
 export const roomBindingMethodKeys = [
   'getMessageByArchiveId',
   'getMessageByReference',
+  'getMessagesByClientId',
   'saveMessageLinkContext',
   'addRoom',
   'updateRoom',

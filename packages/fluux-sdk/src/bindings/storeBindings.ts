@@ -561,10 +561,10 @@ export function createStoreBindings(
     })
   })
 
-  on('room:message-updated', ({ roomJid, messageId, updates, correctionActor, onCorrectionMissing, onCorrectionResolved }) => {
+  on('room:message-updated', ({ roomJid, messageId, target, updates, correctionActor, onCorrectionMissing, onCorrectionResolved }) => {
     const stores = getStores()
-    if (correctionActor && (onCorrectionMissing || onCorrectionResolved)) stores.room.updateMessage(roomJid, messageId, updates, undefined, undefined, correctionActor, onCorrectionMissing, onCorrectionResolved)
-    else if (correctionActor) stores.room.updateMessage(roomJid, messageId, updates, undefined, undefined, correctionActor)
+    if (correctionActor && (onCorrectionMissing || onCorrectionResolved)) stores.room.updateMessage(roomJid, messageId, updates, undefined, target, correctionActor, onCorrectionMissing, onCorrectionResolved)
+    else if (correctionActor) stores.room.updateMessage(roomJid, messageId, updates, undefined, target, correctionActor)
     else stores.room.updateMessage(roomJid, messageId, updates)
   })
 

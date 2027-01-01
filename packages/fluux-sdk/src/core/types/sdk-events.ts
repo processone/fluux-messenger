@@ -491,6 +491,8 @@ export interface RoomEvents {
   'room:message-updated': {
     roomJid: string
     messageId: string
+    /** The row the sender already resolved; the store then updates that row instead of resolving messageId. */
+    target?: RoomMessage
     correctionActor?: MessageActor
     onCorrectionMissing?: (reason?: 'refused') => void
     onCorrectionResolved?: (message: StoredRoomMessage, isCurrent: () => boolean) => void
