@@ -1399,7 +1399,7 @@ it.each([['own-occ', true], ['other-occ', false]] as const)(
 // FLM-168: targeted retrieval must outlive the IQ reply until decryption and
 // integration finish. This executes the actual MAM orchestrator and collector.
 describe('scoped retrieval through archive integration', () => {
-  it.each((['chat', 'room'] as const).flatMap(kind => (kind === 'chat' ? ['catchup', 'preview'] : ['catchup']).map(operation => [kind, operation] as const)))('holds the %s %s scope until the encrypted archive is integrated', async (kind, operation) => {
+  it.each((['chat', 'room'] as const).flatMap(kind => (['catchup', 'preview'] as const).map(operation => [kind, operation] as const)))('holds the %s %s scope until the encrypted archive is integrated', async (kind, operation) => {
     connectionStore.getState().reset()
     connectionStore.getState().setStatus('online')
     const me = 'me@example.com'
@@ -1435,7 +1435,8 @@ describe('scoped retrieval through archive integration', () => {
       entry.getChild('result', 'urn:xmpp:mam:2')!.attrs.queryid = queryId
       collect(entry)
       h.resolveNextIQ(xml('iq', { type: 'result' }, xml('fin', { xmlns: 'urn:xmpp:mam:2', complete: 'true' })))
-      await decrypting
+      const first = await Promise.race([decrypting.then(() => 'decrypting'), work.then(() => 'completed')])
+      expect(first).toBe('decrypting')
       expect(connectionStore.getState().updates[`${kind}:${peer}`]?.owners ?? 0).toBe(operation === 'catchup' ? 1 : 0)
       expect(connectionStore.getState().updates[kind === 'chat' ? 'messages' : 'rooms']?.owners).toBeGreaterThan(0)
       expect(h.emitted.some(e => e.event === (kind === 'chat' ? 'chat:history-messages' : 'room:history-messages'))).toBe(false)
