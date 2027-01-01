@@ -148,7 +148,7 @@ export interface ScrollExecutors {
     saved: DirectionalHistorySnapshot,
   ) => DirectionalHistoryExecutor
   buildSavedPositionExecutor: () => SavedPositionExecutor
-  buildUnreadMarkerExecutor: () => UnreadMarkerExecutor
+  buildUnreadMarkerExecutor: (options?: { stayAtDivider?: boolean }) => UnreadMarkerExecutor
   buildExplicitTargetExecutor: (
     messageReference: string,
     consumeStoreTarget: boolean,
@@ -489,7 +489,9 @@ export function useScrollExecutors({
     windowAtLiveEdge,
   ])
 
-  const buildUnreadMarkerExecutor = useCallback((): UnreadMarkerExecutor => {
+  const buildUnreadMarkerExecutor = useCallback((
+    options: { stayAtDivider?: boolean } = {},
+  ): UnreadMarkerExecutor => {
     const browser = new UnreadMarkerBrowserAdapter({
       getScroller: () => portsRef.current.getScroller(),
       getVirtualizer: () => portsRef.current.getVirtualizer(),
@@ -507,6 +509,7 @@ export function useScrollExecutors({
         portsRef.current.recordProgrammaticWrite(id, Date.now()),
       refreshScrollPresentation: () => portsRef.current.refreshScrollToBottomFab(),
       log: (action, data) => portsRef.current.log(action, data),
+      stayAtDivider: options.stayAtDivider,
     })
     return browser.createExecutor(createLiveEdgeExecutor('marker-fallback'))
   }, [
