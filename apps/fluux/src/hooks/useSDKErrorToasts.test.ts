@@ -66,8 +66,8 @@ describe('useSDKErrorToasts', () => {
     expect(useRoomRetryStore.getState().retries).toEqual({})
   })
 
-  // Review findings: an interrupted protected send keeps its text for a checked retry, and that
-  // text stays out of the room's draft, whose Send button could put it on the wire in cleartext.
+  // An interrupted protected send keeps its text for a checked retry, and that text stays out of
+  // the room's draft, whose Send button could put it on the wire in cleartext.
   it('keeps the text of an unsent encrypted room message for its account, apart from the draft', () => {
     roomStore.getState().setDraft(room, 'newer draft')
     renderHook(() => useSDKErrorToasts())

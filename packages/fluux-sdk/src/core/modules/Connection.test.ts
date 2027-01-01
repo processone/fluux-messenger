@@ -4782,8 +4782,8 @@ describe('XMPPClient Connection', () => {
       expect(queueOf(retry).outbound_q).toEqual([waiting])
     })
 
-    // Review finding: an encrypted room message a new session leaves unconfirmed is never
-    // resent as it was; its text goes back to the room so it can be sent after fresh checks.
+    // An encrypted room message a new session leaves unconfirmed is never resent as it was; its
+    // text is offered for a retry that goes through fresh checks.
     it('offers back the text of an encrypted room message when the next session is new', async () => {
       const connectPromise = xmppClient.connect({
         jid: 'user@example.com',

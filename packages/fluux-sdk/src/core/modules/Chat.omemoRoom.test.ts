@@ -79,7 +79,7 @@ describe('pinned OMEMO rooms', () => {
     expect(record).toHaveBeenCalledTimes(1)
   })
 
-  // Review finding: an interrupted connection never replays this stanza, so its text stays with it for a fresh send.
+  // An interrupted connection never replays this stanza, so its text stays with it for a fresh send.
   it('keeps the text with the written stanza', async () => {
     const { chat, wire } = setup()
     await chat.sendMessage(room, text)
@@ -141,8 +141,8 @@ describe('pinned OMEMO rooms', () => {
   })
 })
 
-// Review finding: after room protection is turned off, editing a message sent encrypted must not
-// publish its replacement text to the room in cleartext.
+// After room protection is turned off, editing a message sent encrypted must not publish its
+// replacement text to the room in cleartext.
 describe('room corrections', () => {
   const own = `${room}/testuser`
   const encryptedRow: RoomMessage = {

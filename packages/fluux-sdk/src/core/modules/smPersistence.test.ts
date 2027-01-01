@@ -740,7 +740,7 @@ describe('SmPersistence', () => {
       expect(taken(sm)).toEqual(['m1'])
     })
 
-    // Review finding: an encrypted room message is never resent as it was, so a new session offers it back.
+    // An encrypted room message is never resent as it was, so a new session offers it back.
     it.each([
       ['a refused resumption', (sm: SmPersistence) => sm.beginSession('session-2', 0, undefined)],
       ['a new session without Stream Management', (sm: SmPersistence) => sm.settleNewSession()],
