@@ -140,18 +140,20 @@ When you send an encrypted message, Fluux also encrypts copies to the active pub
 
 While OpenPGP is on, the **Saved** list is sealed too. Each saved message is signed with your key and encrypted to it, then stored on your server under a random name, so your server keeps no text, no conversation and no message identity. A server cannot add a message to your list: anything not signed by your key is not shown as yours. Encrypted messages you saved keep their text on all your devices, even after your server's archive expired.
 
-The list needs your key. Until it is unlocked (on the web, until you type the backup code), the Saved view says it is locked and a message you save waits on this device instead of being stored in clear. Saved messages from before OpenPGP was on are sealed the first time your key is available; a plain entry that shows up later is marked "Not verified". If you lose your key and its backup, you lose the saved messages with it. See [XEP-SAVED_MESSAGES](XEP-SAVED_MESSAGES.md) §7.
+The list needs your key. Until it is unlocked (on the web, with your passphrase), the Saved view says it is locked and a message you save waits on this device instead of being stored in clear. Saved messages from before OpenPGP was on are sealed the first time your key is available; a plain entry that shows up later is marked "Not verified". If you lose your key and its backup, you lose the saved messages with it. See [XEP-SAVED_MESSAGES](XEP-SAVED_MESSAGES.md) §7.
 
 ## Where your key lives
 
 | Where                        | What is stored                                                                           |
 |------------------------------|------------------------------------------------------------------------------------------|
 | Your device (desktop)        | Secret key, encrypted with a random per-device passphrase held in the OS keychain        |
-| Your device (web)            | Secret key in memory only, loaded after you type the backup code, never persisted  |
+| Your device (web)            | Secret key in the browser's storage (IndexedDB), encrypted with the passphrase you unlock it with: the one you chose when you set up encryption in that browser, or the backup code or file passphrase you restored it with. The unlocked key is kept in memory only, for that session |
 | Your XMPP server (optional)  | Secret key encrypted with your backup code; public key published for contacts      |
 | Your contacts' devices       | Your public key, so they can encrypt messages to you                                     |
 
 On Linux and Windows the secret key falls back to a file with restricted permissions if the OS keychain is unavailable.
+
+On the web, the encrypted key stays in the browser when you log out, even if you choose to clear local data. Without your passphrase it cannot be unlocked. If you tick **Keep my passphrase on this device for 24 hours** when you unlock, the browser also keeps your passphrase, encrypted, until it expires or you log out, and anyone with access to that browser could use your key until then. To remove the key from a browser, for example on a shared computer, clear Fluux's site data in the browser's settings.
 
 ## What encryption does and doesn't protect
 
