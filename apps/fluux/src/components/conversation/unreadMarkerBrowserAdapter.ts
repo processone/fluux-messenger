@@ -8,6 +8,7 @@ import type {
 import type { UnreadMarkerRequest } from './scrollPositionModel'
 import { deriveReachabilityForDesired } from './scrollPositionFacts'
 import { findMessageRowElement } from './messageRowIdentity'
+import { BOTTOM_PIN_TOLERANCE } from './liveEdgeBrowserAdapter'
 import { AT_BOTTOM_THRESHOLD } from '@/utils/scrollStateManager'
 
 export interface UnreadMarkerWindowFacts {
@@ -142,8 +143,12 @@ export class UnreadMarkerBrowserAdapter {
     const scrollTop = scroller.scrollTop
     const distanceFromBottom =
       scroller.scrollHeight - scrollTop - scroller.clientHeight
-    const atLiveEdge = distanceFromBottom < AT_BOTTOM_THRESHOLD
-    this.options.setMeasuredAtBottom(atLiveEdge)
+    this.options.setMeasuredAtBottom(distanceFromBottom < AT_BOTTOM_THRESHOLD)
+    // A visit that resolves at the live edge hands over to a bottom pin. Only a landing the browser
+    // already clamped to the bottom keeps its divider in view through that pin: elsewhere in the
+    // at-bottom band the divider sits at the top with unread rows below it, and on a short screen
+    // the pin scrolls it out of view.
+    const atLiveEdge = distanceFromBottom <= BOTTOM_PIN_TOLERANCE
     this.options.recordProgrammaticWrite(request.conversationId)
     // A landing whose content grows below an unmoved scrollTop delivers no scroll event.
     this.options.refreshScrollPresentation?.()

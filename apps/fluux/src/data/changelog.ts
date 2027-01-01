@@ -71,6 +71,7 @@ export const changelog: ChangelogEntry[] = [
     }, {
       type: 'fixed',
       items: [
+        'Jump to last read now stays at the New messages divider when only a little unread history is left below it, as on a phone with the keyboard open, instead of sliding on to the latest message and hiding the divider. Opening a conversation with unread messages, and the first press of Scroll to bottom, stop at the divider in the same case.',
         'With reduced motion turned on, menus now open in place instead of flashing for a moment where they last opened, or in a corner of the window the first time.',
         'On iPhone, you can keep typing in Search after returning from the Home Screen, without tapping the search field again.',
         'Search now leaves out messages and mentions from people you ignore in a room, and replies quoting them, in results and previews. This also covers previously indexed replies when Fluux can identify the quoted message from local history. Older messages and reactions that carry only a nickname stay visible unless you ignored that person in a room that knows people only by nickname.',

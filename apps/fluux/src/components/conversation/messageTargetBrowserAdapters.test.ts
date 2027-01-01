@@ -248,12 +248,48 @@ describe('UnreadMarkerBrowserAdapter', () => {
       landedTop: 1_395,
     })
     virtualizer = mounted.virtualizer
-    expect(executor.positionFrame(unreadRequest('start'), lease())).toEqual({
+    expect(executor.positionFrame(unreadRequest('start'), lease())).toMatchObject({
       kind: 'positioned',
       scrollTop: 1_395,
-      atLiveEdge: true,
     })
     expect(mounted.scrollToIndex).toHaveBeenCalledWith(5, { align: 'start', owner: anOwner() })
+    expect(measured).toHaveBeenLastCalledWith(true)
+  })
+
+  // Jump to last read returns the reader to the divider. Geometry read from Linux WebKit on a
+  // 286 px visible phone area: two new messages leave 131 px below the divider's landing.
+  it('resolves a divider visit at the live edge only when the landing is already the bottom', () => {
+    const phone = scrollerHarness({ scrollTop: 1_667, scrollHeight: 1_789, clientHeight: 122 })
+    const measured = vi.fn()
+    let virtualizer = virtualizerHarness(phone.scroller, { offset: 1_536.5, landedTop: 1_536 }).virtualizer
+    let scroller = phone.scroller
+    const executor = new UnreadMarkerBrowserAdapter({
+      getScroller: () => scroller,
+      getVirtualizer: () => virtualizer,
+      getWindowFacts: () => ({ hasRows: true, windowAtLiveEdge: true }),
+      getPassiveContext: () => ({ conversationId: 'room-a', virtualizer }),
+      beginLoop: loopHarness().beginLoop,
+      setMeasuredAtBottom: measured,
+      recordProgrammaticWrite: vi.fn(),
+    }).createExecutor({} as LiveEdgeExecutor)
+
+    expect(executor.positionFrame(unreadRequest('start'), lease())).toEqual({
+      kind: 'positioned',
+      scrollTop: 1_536,
+      atLiveEdge: false,
+    })
+    expect(measured).toHaveBeenLastCalledWith(true)
+
+    // The same conversation on a taller screen: the browser clamps the divider's landing to the
+    // bottom, so the live edge shows the divider too.
+    const tall = scrollerHarness({ scrollTop: 1_189, scrollHeight: 1_789, clientHeight: 600 })
+    scroller = tall.scroller
+    virtualizer = virtualizerHarness(tall.scroller, { offset: 1_536.5, landedTop: 1_189 }).virtualizer
+    expect(executor.positionFrame(unreadRequest('start'), lease())).toEqual({
+      kind: 'positioned',
+      scrollTop: 1_189,
+      atLiveEdge: true,
+    })
     expect(measured).toHaveBeenLastCalledWith(true)
   })
 
