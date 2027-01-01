@@ -55,9 +55,9 @@ registers only its list. Scheduled room waits, unknown session preparation,
 normal live messages and older-history paging do not register local work.
 Stream replay reception is marked until the existing ping answer; known-target
 decryptions and delayed room publication retain separate registrations until
-integration ends, even after the global replay wait expires. Existing room
-preview decryption policy is unchanged: preview-only room reads do not initiate
-a decryption pass.
+integration ends, even after the global replay wait expires. On a cache miss,
+room previews classify encrypted archive entries before parsing, just as room
+history does, without publishing them to the timeline.
 
 Conversation subtitles show “Retrieving messages…” only during the brief
 phase, then restore presence/topic beside the icon. Lists and unrelated sections
