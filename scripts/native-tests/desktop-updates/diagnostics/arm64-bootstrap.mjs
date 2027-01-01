@@ -235,15 +235,19 @@ export function safeRecord(event,fields={}) {
   return value
 }
 
-// ps -axo pid=,comm= prints full executable paths on macOS; only programs inside our private folder match.
-// A listing counts only when it shows this very process by an absolute path, so an empty, cut or
-// differently formatted reading throws instead of passing for "nothing left running".
-export function ownedPids(listing,folder,self=process.pid) {
+export const PROCESS_LISTER='/bin/ps'
+
+// On macOS, ps -axo pid=,comm= prints each process's first argument: a program started by path shows that
+// path, one started by name shows only the name. Only programs inside our private folder match.
+// A listing counts only when it shows the listing's own ps, under the process number it was started with and
+// the path it was started from, so an empty, cut or differently formatted reading throws instead of passing
+// for "nothing left running". This Node process cannot vouch for the listing: the workflow starts it by name.
+export function ownedPids(listing,folder,lister) {
   const rows=listing.split('\n').flatMap(row=>{
     const match=/^\s*(\d+)\s+(.+)$/.exec(row)
     return match?[{pid:Number(match[1]),path:match[2]}]:[]
   })
-  if(!rows.some(row=>row.pid===self&&row.path.startsWith('/')))throw new Error('Unverified process listing')
+  if(!Number.isSafeInteger(lister)||!rows.some(row=>row.pid===lister&&row.path===PROCESS_LISTER))throw new Error('Unverified process listing')
   return rows.filter(row=>row.path.startsWith(folder+'/')).map(row=>row.pid)
 }
 
@@ -254,6 +258,29 @@ class CleanupFailure extends Error {
   constructor(reason) {super('Owned process clearance was not verified');this.reason=reason}
 }
 const cleanupReason=error=>error instanceof CleanupFailure?error.reason:'cleanup-unclassified'
+
+// run must report the started child's process number through onStart; without it no listing is verified.
+async function sweepOwnedProcesses(run,folder) {
+  let listing,lister,pids
+  try {listing=await run(PROCESS_LISTER,['-axo','pid=,comm='],{timeoutMs:TIMEOUTS.processes,capture:true,restoration:true,onStart:({pid})=>{lister=pid}})}
+  catch {throw new CleanupFailure('process-read-failed')}
+  if(listing?.timedOut||listing?.exitCode!==0)throw new CleanupFailure('process-read-failed')
+  try {pids=ownedPids(String(listing.stdout??''),folder,lister)}
+  catch {throw new CleanupFailure('process-read-unverified')}
+  // Listed moments earlier from our private folder; macOS does not reuse a process number that quickly.
+  for(const pid of pids)try{process.kill(pid,'SIGKILL')}catch(error){if(error.code!=='ESRCH')throw new CleanupFailure('owned-stop-failed')}
+  return pids.length
+}
+
+// Returns how many owned runner processes outlived their xcodebuild; throws if any survive the wait.
+export async function clearOwnedProcesses(run,folder) {
+  const found=await sweepOwnedProcesses(run,folder),deadline=performance.now()+TIMEOUTS.processes
+  while(await sweepOwnedProcesses(run,folder)!==0) {
+    if(performance.now()>=deadline)throw new CleanupFailure('owned-processes-remain')
+    await delay(100)
+  }
+  return found
+}
 
 class StepFailure extends Error {
   constructor(outcome,exitCode) {super('arm64 bootstrap preparation failed');this.outcome=outcome;this.exitCode=exitCode}
@@ -285,33 +312,15 @@ export async function runArm64Bootstrap(ctx) {
 
   let unconfirmedChild=false,phaseClearancePending=false,clearanceFailed=false
   const reportedExit=(result,started)=>Number.isSafeInteger(result?.exitCode)||typeof result?.signal==='string'||(result?.launchFailed===true&&!started)
-  const invoke=async(program,args,options)=>{
+  const invoke=async(program,args,{onStart,...options}={})=>{
     let started=false,result
-    try {result=await run(program,args,{cwd:root,env:environment,...options,onStart:()=>{started=true}})}
+    try {result=await run(program,args,{cwd:root,env:environment,...options,onStart:start=>{started=true;onStart?.(start)}})}
     catch(error){unconfirmedChild=true;throw error}
     if(!reportedExit(result,started))unconfirmedChild=true
     if(result.timedOut||result.exitCode!==0)throw new StepFailure(result.timedOut?'timed-out':'failed',exitCodeOf(result))
     return result
   }
-  const sweep=async()=>{
-    let listing,pids
-    try {listing=await invoke('/bin/ps',['-axo','pid=,comm='],{timeoutMs:TIMEOUTS.processes,capture:true,restoration:true})}
-    catch {throw new CleanupFailure('process-read-failed')}
-    try {pids=ownedPids(String(listing.stdout??''),derived)}
-    catch {throw new CleanupFailure('process-read-unverified')}
-    // Listed moments earlier from our private folder; macOS does not reuse a process number that quickly.
-    for(const pid of pids)try{process.kill(pid,'SIGKILL')}catch(error){if(error.code!=='ESRCH')throw new CleanupFailure('owned-stop-failed')}
-    return pids.length
-  }
-  // Returns how many owned runner processes outlived their xcodebuild; throws if any survive the wait.
-  const clearOwnedProcesses=async()=>{
-    const found=await sweep(),deadline=performance.now()+TIMEOUTS.processes
-    while(await sweep()!==0) {
-      if(performance.now()>=deadline)throw new CleanupFailure('owned-processes-remain')
-      await delay(100)
-    }
-    return found
-  }
+  const clearOwned=()=>clearOwnedProcesses(invoke,derived)
 
   let baseRun
   const steps=[
@@ -400,7 +409,7 @@ export async function runArm64Bootstrap(ctx) {
     if(!observation.launchFailed)try {({stages,invalid}=parseStages(await readBounded(stageFile),startedAt));stagesRead=true}catch{}
     let lingering=null,processesCleared=false,clearance='direct-child-unconfirmed'
     // A clear derived-directory sweep cannot report how the direct xcodebuild child ended.
-    try {lingering=await clearOwnedProcesses();processesCleared=!unconfirmedChild;if(processesCleared)clearance='verified'}
+    try {lingering=await clearOwned();processesCleared=!unconfirmedChild;if(processesCleared)clearance='verified'}
     catch(error){clearance=cleanupReason(error)}
     if(processesCleared)phaseClearancePending=false
     else clearanceFailed=true
@@ -458,7 +467,7 @@ export async function runArm64Bootstrap(ctx) {
     // A phase whose runner was never confirmed gone keeps cleanup failed, whatever the last sweep finds.
     let clean=!unconfirmedChild&&!phaseClearancePending&&!clearanceFailed&&summary.phases.every(phase=>phase.processesCleared)
     let clearance=clean?'verified':'prior-clearance-failed'
-    try {summary.ownedProcesses=await clearOwnedProcesses();clean&&=!unconfirmedChild;if(unconfirmedChild)clearance='direct-child-unconfirmed'}
+    try {summary.ownedProcesses=await clearOwned();clean&&=!unconfirmedChild;if(unconfirmedChild)clearance='direct-child-unconfirmed'}
     catch(error){clean=false;clearance=cleanupReason(error)}
     summary.privateCleanup=clean?'complete':'held-live-child'
     // An unverifiable runner sweep must not erase configuration or products a runner may still use.

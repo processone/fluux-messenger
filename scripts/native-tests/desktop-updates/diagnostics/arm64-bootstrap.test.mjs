@@ -1,10 +1,10 @@
 import test from 'node:test'
-import childProcess from 'node:child_process'
+import childProcess,{spawn} from 'node:child_process'
 import {syncBuiltinESMExports} from 'node:module'
-import {EventEmitter} from 'node:events'
+import {EventEmitter,once} from 'node:events'
 import assert from 'node:assert/strict'
-import fsPromises,{appendFile,mkdir,mkdtemp,readFile,readdir,rename,rm,writeFile} from 'node:fs/promises'
-import {basename,join} from 'node:path'
+import fsPromises,{appendFile,mkdir,mkdtemp,readFile,readdir,rename,rm,symlink,writeFile} from 'node:fs/promises'
+import {basename,dirname,join} from 'node:path'
 import {tmpdir} from 'node:os'
 import {fileURLToPath} from 'node:url'
 import {
@@ -47,6 +47,10 @@ const XCODEBUILD={
 // at driver readiness with xcodebuild exit code 65.
 const RECORDED_ARM64_EXIT=65
 const HOSTED_ARM64={env:{GITHUB_ACTIONS:'true',RUNNER_ENVIRONMENT:'github-hosted'},platform:'darwin',arch:'arm64'}
+// The shape of a real macOS ps -axo pid=,comm= reading with Node started by name, as the workflow starts it:
+// Node shows no path, while the listing's own ps, started by path, shows /bin/ps.
+const LISTER_PID=5120
+const LISTING_HEAD=`    1 /sbin/launchd\n  612 /usr/libexec/testmanagerd\n 2207 node\n ${LISTER_PID} /bin/ps\n`
 
 test('Only a GitHub-hosted Apple Silicon runner passes the probe guard (contract: no accidental use on personal computers)',()=>{
   assert.doesNotThrow(()=>requireHostedArm64(HOSTED_ARM64))
@@ -177,21 +181,52 @@ test('Records refuse anything outside the fixed event, field and value lists (go
   assert.throws(()=>safeRecord('arm64-bootstrap-point',{offsetMs:1.5}),/Unsafe/)
 })
 
-test('The process sweep selects only programs inside the private derived-data folder, from a listing that shows this process (contract: cleanup of owned work)',()=>{
-  const derived='/Users/runner/work/_temp/fluux-diagnostic/arm64-bootstrap-derived',self=2207
+test('The process sweep selects only programs inside the private derived-data folder, from a listing that shows its own ps (goal: verified cleanup when the workflow starts Node by name)',()=>{
+  const derived='/Users/runner/work/_temp/fluux-diagnostic/arm64-bootstrap-derived'
   const rows=[
-    '    1 /sbin/launchd',
-    '  612 /usr/libexec/testmanagerd',
-    ' 2207 /Users/runner/hostedtoolcache/node/22.21.1/arm64/bin/node',
+    ...LISTING_HEAD.trimEnd().split('\n'),
     ` 4810 ${derived}/Build/Products/Debug/ProofUITests-Runner.app/Contents/MacOS/ProofUITests-Runner`,
     ` 4811 ${derived}-copy/Build/Products/Debug/ProofDriver.app/Contents/MacOS/ProofDriver`,
     ' 4812 /Applications/Xcode_16.4.app/Contents/Developer/usr/bin/xcodebuild',
   ]
-  assert.deepEqual(ownedPids(rows.join('\n'),derived,self),[4810])
-  // An empty, cut or name-only listing proves nothing about what is still running.
-  assert.throws(()=>ownedPids('',derived,self),/Unverified process listing/)
-  assert.throws(()=>ownedPids(rows.filter(row=>!row.startsWith(' 2207')).join('\n'),derived,self),/Unverified process listing/)
-  assert.throws(()=>ownedPids(' 2207 node\n 4810 ProofUITests-Runner\n',derived,self),/Unverified process listing/)
+  assert.deepEqual(ownedPids(rows.join('\n'),derived,LISTER_PID),[4810])
+  // An empty, cut, name-only or foreign listing proves nothing about what is still running.
+  assert.throws(()=>ownedPids('',derived,LISTER_PID),/Unverified process listing/)
+  assert.throws(()=>ownedPids(rows.filter(row=>row!==` ${LISTER_PID} /bin/ps`).join('\n'),derived,LISTER_PID),/Unverified process listing/)
+  assert.throws(()=>ownedPids(` 2207 node\n ${LISTER_PID} ps\n 4810 ProofUITests-Runner\n`,derived,LISTER_PID),/Unverified process listing/)
+  assert.throws(()=>ownedPids(rows.join('\n'),derived,LISTER_PID+1),/Unverified process listing/)
+  assert.throws(()=>ownedPids(rows.join('\n'),derived,undefined),/Unverified process listing/)
+})
+
+test('a Node process started by name, as the workflow starts it, clears only its owned program from a real ps listing (goal: verified cleanup when launched by its workflow)',{skip:process.platform!=='darwin'&&'macOS ps only',timeout:30_000},async t=>{
+  const root=await mkdtemp(join(tmpdir(),'arm64-bootstrap-sweep-'))
+  const derived=join(root,'arm64-bootstrap-derived')
+  const owned=join(derived,'Build','Products','ProofUITests-Runner'),sibling=join(`${derived}-copy`,'ProofUITests-Runner')
+  // A copied system program is refused by macOS; a link started by its own path is listed by that path.
+  for(const program of [owned,sibling]){await mkdir(dirname(program),{recursive:true});await symlink('/bin/sleep',program)}
+  const [ownedChild,siblingChild]=[owned,sibling].map(program=>spawn(program,['60'],{stdio:'ignore'}))
+  t.after(async()=>{for(const child of [ownedChild,siblingChild])child.kill('SIGKILL');await rm(root,{recursive:true,force:true})})
+  const ownedExit=once(ownedChild,'exit')
+  await Promise.all([once(ownedChild,'spawn'),once(siblingChild,'spawn')])
+  const script=`
+    const [bootstrap,supervisor,folder]=process.argv.slice(1)
+    const {execFileSync}=await import('node:child_process')
+    const {clearOwnedProcesses}=await import(bootstrap),{processRunner}=await import(supervisor)
+    const self=execFileSync('/bin/ps',['-o','comm=','-p',String(process.pid)],{encoding:'utf8'}).trim()
+    const runner=processRunner({jobStartedAt:Date.now()})
+    try {console.log(JSON.stringify({self,owned:await clearOwnedProcesses(runner.run,folder)}))}
+    catch(error) {console.log(JSON.stringify({self,reason:error.reason??'unclassified'}))}
+    finally {await runner.stop()}`
+  const modules=['./arm64-bootstrap.mjs','./diagnostic-process.mjs'].map(path=>new URL(path,import.meta.url).href)
+  const launch=spawn('node',['--input-type=module','--eval',script,...modules,derived],{env:{...process.env,PATH:`${dirname(process.execPath)}:${process.env.PATH}`},stdio:['ignore','pipe','inherit']})
+  let output=''
+  launch.stdout.on('data',chunk=>{output+=chunk})
+  const [code]=await once(launch,'close')
+  assert.equal(code,0)
+  assert.deepEqual(JSON.parse(output),{self:'node',owned:1})
+  assert.deepEqual(await ownedExit,[null,'SIGKILL'])
+  assert.equal(siblingChild.exitCode,null)
+  assert.equal(siblingChild.signalCode,null)
 })
 
 test('Child processes get the original private environment without credential-like variables (goal: no secret values)',()=>{
@@ -205,7 +240,6 @@ test('Child processes get the original private environment without credential-li
 async function standInRun(runner,{records,failures={}}) {
   const calls=[],tokens=[],count={xml1:0,ps:0}
   const ok=(stdout='')=>({exitCode:0,signal:null,timedOut:false,stdout,stderr:''})
-  const listing=`    1 /sbin/launchd\n  612 /usr/libexec/testmanagerd\n ${process.pid} /usr/local/bin/node\n`
   const run=async(program,args,options)=>{
     calls.push({program,args:[...args],timeoutMs:options.timeoutMs,env:options.env})
     if(program==='xcodegen'){await mkdir(join(options.cwd,'DesktopUpdateProof.xcodeproj'));return ok()}
@@ -222,8 +256,9 @@ async function standInRun(runner,{records,failures={}}) {
       if(args[0]==='-extract')return ok(JSON.parse(await readFile(args[5],'utf8'))[args[1]]+'\n')
     }
     if(program==='/bin/ps') {
+      options.onStart?.({pid:LISTER_PID})
       const reading=failures.ps?.[count.ps++]
-      return typeof reading==='function'?reading(options):reading??ok(listing)
+      return typeof reading==='function'?reading(options):reading??ok(LISTING_HEAD)
     }
     if(program==='xcodebuild'&&args[0]==='test-without-building') {
       if(failures.launch)return failures.launch
@@ -539,7 +574,7 @@ test('a failed owned-process stop stays failed with its fixed reason and retains
   const original=process.kill,pid=612345,attempts=[]
   process.kill=(found,signal)=>{attempts.push([found,signal]);throw Object.assign(new Error('expected owned stop denial'),{code:'EPERM'})}
   try {
-    const owned=options=>({exitCode:0,signal:null,timedOut:false,stdout:` ${process.pid} /usr/local/bin/node\n ${pid} ${join(options.cwd,'arm64-bootstrap-derived')}/Build/Products/ProofUITests-Runner.app/Contents/MacOS/ProofUITests-Runner\n`})
+    const owned=options=>({exitCode:0,signal:null,timedOut:false,stdout:`${LISTING_HEAD} ${pid} ${join(options.cwd,'arm64-bootstrap-derived')}/Build/Products/ProofUITests-Runner.app/Contents/MacOS/ProofUITests-Runner\n`})
     const {root,summary,records,calls}=await hostedProbe(t,bootstrapRunner,{ps:[owned]})
     assert.deepEqual(attempts,[[pid,'SIGKILL']])
     assert.equal(summary.cleanup,'failed')
@@ -570,7 +605,7 @@ test('owned processes still listed at the fixed deadline hold staging without sl
   try {
     const owned=options=>{
       if(++reads===2)now=TIMEOUTS.processes+1
-      return {exitCode:0,signal:null,timedOut:false,stdout:` ${process.pid} /usr/local/bin/node\n ${pid} ${join(options.cwd,'arm64-bootstrap-derived')}/Build/Products/ProofUITests-Runner.app/Contents/MacOS/ProofUITests-Runner\n`}
+      return {exitCode:0,signal:null,timedOut:false,stdout:`${LISTING_HEAD} ${pid} ${join(options.cwd,'arm64-bootstrap-derived')}/Build/Products/ProofUITests-Runner.app/Contents/MacOS/ProofUITests-Runner\n`}
     }
     const {root,summary,records,calls}=await hostedProbe(t,bootstrapRunner,{ps:[owned,owned]})
     assert.equal(stops,2)
