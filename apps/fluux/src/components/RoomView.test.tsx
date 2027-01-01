@@ -781,6 +781,39 @@ describe('RoomView', () => {
     }
   })
 
+  // Review finding: a retry takes the same room check as any protected send, so a paused room holds the text.
+  it('holds kept protected text while the room check pauses sending', async () => {
+    mockAccount = 'me@example.com'
+    mockActiveRoom = createRoom({ omemoEligible: true })
+    useRoomRetryStore.getState().add(mockAccount, mockActiveRoom.jid, { id: 'lost-1', body: 'private words' })
+    setRoomOmemo(mockAccount, mockActiveRoom.jid, true)
+    const ready = mockClient.e2ee.resolveOmemoRoomDevices
+    const mixed = vi.fn(async () => ({
+      ...await ready(),
+      devices: [{ jid: 'alice@example.com', deviceId: 7, version: 'legacy', trust: 'verified' },
+        { jid: 'alice@example.com', deviceId: 8, version: 'omemo2', trust: 'verified' }],
+    }))
+    mockClient.e2ee.resolveOmemoRoomDevices = mixed
+    const restorePlatform = setPlatformForTesting({ shell: 'desktop', os: 'macos' })
+    const { unmount } = render(<RoomView />)
+    try {
+      await waitFor(() => expect(mixed).toHaveBeenCalled())
+      await act(async () => {})
+      const retry = screen.getByRole('button', { name: 'chat.retry' }) as HTMLButtonElement
+      expect(retry.disabled).toBe(true)
+      await act(async () => { fireEvent.click(retry) })
+      expect(mockSendMessage).not.toHaveBeenCalled()
+      expect(screen.getByText('private words')).toBeTruthy()
+    } finally {
+      restorePlatform()
+      unmount()
+      mockClient.e2ee.resolveOmemoRoomDevices = ready
+      setRoomOmemo(mockAccount, mockActiveRoom.jid, false)
+      useRoomRetryStore.setState({ retries: {} })
+      mockAccount = null
+    }
+  })
+
   // Private room OMEMO is documented for desktops only, although phones register OMEMO for one-to-one chats.
   it.each([
     { shell: 'desktop', os: 'macos', offered: true },
