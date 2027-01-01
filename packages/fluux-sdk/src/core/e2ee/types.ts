@@ -84,10 +84,8 @@ export interface PeerSupport {
 /** How the account came back online, passed to {@link E2EEPlugin.onReconnected}. */
 export interface E2EEReconnectInfo {
   /**
-   * True when Stream Management resumed the previous session: the server
-   * replayed everything it queued while the client was away, PEP
-   * notifications included. False for a new session, which never receives
-   * the notifications sent while it was offline.
+   * True when Stream Management resumed the previous session. Replay
+   * cannot recover notifications that were never queued for this resource.
    */
   resumed: boolean
 }
@@ -975,10 +973,8 @@ export interface E2EEPlugin {
    * on arrival; it calls this once per reconnect, before the connection
    * reports online, so before anything is sent in the new session.
    *
-   * On a new session (`resumed` false) the plugin missed every PEP
-   * notification sent while it was offline: it must stop relying on state
-   * those notifications kept current, such as which peer key lists it had
-   * refreshed, before its next send. The host drops its own capability cache
+   * On every reconnect, including resumption, revalidate recipient lists
+   * before sending. The host drops its own capability cache
    * at the same time. Network work, such as re-publishing the plugin's own
    * key after an earlier publication failed, is started without blocking.
    */

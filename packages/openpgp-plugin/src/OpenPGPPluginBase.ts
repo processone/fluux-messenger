@@ -447,8 +447,8 @@ export abstract class OpenPGPPluginBase implements E2EEPlugin {
   // A persisted `active` flag is only tentative after startup/reconnect, so the
   // first send to a peer this session must trigger a definitive metadata
   // refresh. These four collections drive that and are cleared alongside
-  // `peerKeys` on shutdown/reset, and on their own when a reconnect starts a
-  // new session (see `onReconnected`).
+  // `peerKeys` on shutdown/reset, and on their own after every
+  // reconnect (see `onReconnected`).
   //
   // A JID here has had a definitive, complete metadata refresh this session.
   private readonly freshThisSession = new Set<BareJID>()
@@ -1433,6 +1433,7 @@ export abstract class OpenPGPPluginBase implements E2EEPlugin {
     this.ownBundle = null
     if (this.ctx) this.notifyKeysetChanged(this.ctx.account.jid)
     this.peerKeys.clear()
+    this.everSupported.clear()
     this.clearKeysetSessionState()
     this.pendingVerifications.clear()
     this.ctx = null
@@ -1444,19 +1445,16 @@ export abstract class OpenPGPPluginBase implements E2EEPlugin {
    * keeps it through a network loss so it decrypts what a resumed session
    * replays). Called before anything is sent in the new session.
    *
-   * A new session missed the PEP notifications sent while offline, so a key
-   * list refreshed in the previous one may name a key its owner has since
-   * withdrawn: forget which lists are fresh, and the next send to anyone,
-   * our own other devices included, re-reads them first. A resumed session
-   * received those notifications in its replay, so the lists stay current.
+   * Stream replay may omit PEP changes. Require a fresh read of peer and
+   * own keys on first use, keeping cached certificates for verification.
    *
    * On every reconnect, re-check and re-publish our own key and re-read the
    * verification list, as a newly registered plugin did: a best-effort
    * publication that failed earlier gets another try.
    */
-  onReconnected({ resumed }: E2EEReconnectInfo): void {
+  onReconnected(_info: E2EEReconnectInfo): void {
     if (!this.ctx) return
-    if (!resumed) this.clearKeysetSessionState()
+    this.clearKeysetSessionState()
     this.reconnectResync = this.reconnectResync
       .then(() => this.resyncAfterReconnect())
       .catch((err: unknown) => {
@@ -1481,7 +1479,6 @@ export abstract class OpenPGPPluginBase implements E2EEPlugin {
     }
     this.freshThisSession.clear()
     this.keysetIncomplete.clear()
-    this.everSupported.clear()
     this.keysetRetryAfter.clear()
     this.freshPeerRefreshGenerations.clear()
   }
@@ -1501,6 +1498,7 @@ export abstract class OpenPGPPluginBase implements E2EEPlugin {
       this.ownBundle = null
       if (this.ctx) this.notifyKeysetChanged(this.ctx.account.jid)
       this.peerKeys.clear()
+      this.everSupported.clear()
       this.clearKeysetSessionState()
     })
   }
@@ -3399,7 +3397,9 @@ export abstract class OpenPGPPluginBase implements E2EEPlugin {
    * {@link ensureFreshKeyset} populates it before the first send.
    */
   private getOwnAnnouncedPublics(): string[] {
-    return this.getUsedPeerPublics(getBareJid(this.requireCtx().account.jid))
+    const own = getBareJid(this.requireCtx().account.jid)
+    // An incomplete refresh cannot authorize any cached sibling.
+    return this.isCurrentPeerKeysetFresh(own) ? this.getUsedPeerPublics(own) : []
   }
 
   /**
@@ -3733,17 +3733,15 @@ export abstract class OpenPGPPluginBase implements E2EEPlugin {
     const recipients = [...new Set([...peerPublics, ...siblings])]
     const ownGeneration = this.peerRefreshGenerations.get(ownBareJid)
     const ownBundle = this.ownBundle
-    const matches = (jid: BareJID, expected: string[]) => {
-      const current = this.getUsedPeerPublics(jid)
-      return current.length === expected.length && current.every((key, index) => key === expected[index])
-    }
+    const matches = (current: string[], expected: string[]) =>
+      current.length === expected.length && current.every((key, index) => key === expected[index])
     // PEP may invalidate a list before its replacement arrives. Local trust
     // decisions can change the usable subset without changing the list.
     const assertCurrent = () => {
       if (this.ctx !== ctx || this._ownKeyConflict || this.ownBundle !== ownBundle ||
           peerGeneration !== this.peerRefreshGenerations.get(peer) || !this.isCurrentPeerKeysetFresh(peer) ||
           ownGeneration !== this.peerRefreshGenerations.get(ownBareJid) ||
-          !matches(peer, peerPublics) || (!isSelfChat && !matches(ownBareJid, siblings))) {
+          !matches(this.getUsedPeerPublics(peer), peerPublics) || (!isSelfChat && !matches(this.getOwnAnnouncedPublics(), siblings))) {
         throw new E2EEPluginError('transient', 'strategy-unavailable', 'OpenPGP recipients changed before send')
       }
     }

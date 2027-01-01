@@ -2717,14 +2717,10 @@ describe('SequoiaPgpPlugin', () => {
       })
     })
 
-    // FLM-157 review, finding R1: the plugin now stays registered through a
-    // network loss. When the server could not resume the session, the PEP
-    // notifications sent while offline are lost, so a key withdrawn meanwhile
-    // must not stay a recipient.
-    describe('a new session after a network loss, with the plugin kept registered', () => {
+    describe('reconnect with the plugin kept registered', () => {
       const ME = 'me@example.com'
 
-      it('re-reads the peer and own key lists before the next send', async () => {
+      it.each([true, false])('re-reads peer and own key lists after missed PEP (resumed=%s)', async resumed => {
         const built = makeContext(ME)
         await plugin.init(built.ctx)
         const mePep = installPeerPep(built, ME)
@@ -2739,15 +2735,32 @@ describe('SequoiaPgpPlugin', () => {
         expect(new Set(first)).toEqual(new Set([A.fingerprint, B.fingerprint, meSelf.fingerprint, meSib.fingerprint]))
 
         // While offline, Bob withdraws B and our other device withdraws its key.
-        // This client never hears of it: the old session is gone.
+        // No PEP notification reaches the client.
         bobPep.setAnnouncedFps([A.fingerprint])
         mePep.setAnnouncedFps([meSelf.fingerprint])
-        plugin.onReconnected({ resumed: false })
+        plugin.onReconnected({ resumed })
         // The keys stay known, to verify what was signed with them.
         expect(plugin.getPeerFingerprints(PEER)).toEqual([A.fingerprint, B.fingerprint])
 
         const after = recipientFpsFromEncrypt(await plugin.encrypt(await openBob(), encodeBodyAsPayload('after')))
         expect(new Set(after)).toEqual(new Set([A.fingerprint, meSelf.fingerprint]))
+      })
+
+      it('excludes a stale sibling when own metadata is unavailable after resume', async () => {
+        const built = makeContext(ME)
+        await plugin.init(built.ctx)
+        const own = installPeerPep(built, ME)
+        const sibling = validKey('SIBLINGKEY0001', ME)
+        own.announce([fake.accounts.get(ME)!, sibling])
+        const peer = validKey('AAAA000000000000000000000000000000000001')
+        installPeerPep(built, PEER).announce([peer])
+        const handle = await openBob()
+        const before = await plugin.encrypt(handle, encodeBodyAsPayload('before'))
+        expect(recipientFpsFromEncrypt(before)).toContain(sibling.fingerprint)
+        own.failMetadata()
+        plugin.onReconnected({ resumed: true })
+        const after = await plugin.encrypt(handle, encodeBodyAsPayload('after'))
+        expect(recipientFpsFromEncrypt(after)).toEqual([peer.fingerprint])
       })
 
       it('does not let a key list read before the reconnect count as fresh after it', async () => {

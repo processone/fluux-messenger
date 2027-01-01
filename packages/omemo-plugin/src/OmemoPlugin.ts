@@ -1225,19 +1225,27 @@ export class OmemoPlugin implements E2EEPlugin {
     }
   }
 
+  // The SDK may resume a stream without the desktop maintenance pause.
+  // Never reuse an outstanding discovery or prepared route across reconnects.
+  onReconnected(): void {
+    this.invalidateDeviceRoutes()
+  }
+
+  private invalidateDeviceRoutes(): void {
+    this.reads.clear()
+    this.probes.clear()
+    this.discoveries.clear()
+    this.sendTails.clear()
+    for (const watch of this.watched.values()) {
+      ++watch.revision
+      watch.interrupted = false
+    }
+  }
+
   pauseSignedPreKeyMaintenance(): void {
-    // The desktop keeps this plugin across transport reconnects. A missed PEP
-    // event cannot invalidate a pre-disconnect read or retained upload route.
     if (!this.routesPaused) {
       this.routesPaused = true
-      this.reads.clear()
-      this.probes.clear()
-      this.discoveries.clear()
-      this.sendTails.clear()
-      for (const watch of this.watched.values()) {
-        ++watch.revision
-        watch.interrupted = false
-      }
+      this.invalidateDeviceRoutes()
       if (this.lifecycle) this.ctx.invalidateAttachmentEligibility?.(null)
     }
     if (this.options.rotationGuard) this.publicationPaused = true

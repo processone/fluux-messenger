@@ -511,6 +511,21 @@ describe('OMEMO trust lifecycle at the SDK and PEP boundaries', () => {
     expect(snapshot.devices[phone].pendingReturn).toBeUndefined()
   })
 
+  it('invalidates prepared device routes on stream resumption without a desktop pause', async () => {
+    const alice = await ready(aliceJid)
+    const bob = referencePublisher(alice.net)
+    await bob.bundle(laptop)
+    await bob.list([laptop])
+    const prepared = await alice.manager.encryptOutbound(target(), body('Before'))
+    prepared!.assertCurrent()
+    await referencePublisher({ nodes: alice.net.nodes, subs: new Map() }).list([])
+    alice.manager.notifyReconnected({ resumed: true })
+    expect(() => prepared!.payload.assertCurrent!()).toThrow('device list or trust changed')
+    await expect(alice.manager.encryptOutbound(target(), body('After'))).rejects.toMatchObject({
+      code: 'omemo-no-active-devices',
+    })
+  })
+
   it.each([bobJid, aliceJid])('discards pre-disconnect routes when %s misses a withdrawal', async owner => {
     const alice = await ready(aliceJid)
     const bob = referencePublisher(alice.net)

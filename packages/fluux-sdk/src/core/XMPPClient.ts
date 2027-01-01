@@ -901,10 +901,9 @@ export class XMPPClient {
     })
 
     // A session started with the manager kept from before a network loss:
-    // tell its plugins before anything is sent in it. A new session missed
-    // the PEP notifications sent while offline, so key lists the plugins had
-    // refreshed may be out of date. A manager for another account is left
-    // alone; ensureE2EEManager replaces it.
+    // tell its plugins before anything is sent in it. Even on resumption, PEP
+    // notifications may be missing and recipient lists may be out of date.
+    // Leave another account’s manager alone until ensureE2EEManager replaces it.
     this.connection.setSessionStartedHandler((isResumption) => {
       this.rooms?.invalidateOmemoRecipients()
       void this.roomReadMarkers.invalidateSession()

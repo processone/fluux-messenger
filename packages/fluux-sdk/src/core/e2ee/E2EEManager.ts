@@ -823,19 +823,14 @@ export class E2EEManager {
 
   /**
    * The account is online again with this manager's plugins still
-   * registered (the host keeps them through a network loss). On a new
-   * session, which missed the PEP notifications sent while offline, forget
-   * every cached probe result: each rests on key lists that may have
-   * changed. Then tell each plugin (see {@link E2EEPlugin.onReconnected}).
-   * The host calls this before the connection reports online.
+   * registered. Stream resumption only replays queued stanzas. A missed PEP
+   * notification can leave both positive and negative probes stale.
+   * Invalidate routes before the connection reports online.
    */
   notifyReconnected(info: E2EEReconnectInfo): void {
-    if (!info.resumed) {
-      this.sessionRepairs.clear()
-      this.capabilitySession++
-      for (const { capabilities } of this.registrations.values()) capabilities.clear()
-      this.dispatchAttachmentEligibilityInvalidated(null)
-    }
+    if (!info.resumed) this.sessionRepairs.clear()
+    this.capabilitySession++
+    for (const { capabilities } of this.registrations.values()) capabilities.clear()
     this.logger.info(`E2EE plugins kept across a reconnect (${info.resumed ? 'session resumed' : 'new session'})`)
     for (const [id, plugin] of this.plugins) {
       try {
@@ -844,6 +839,7 @@ export class E2EEManager {
         this.logger.warn(`E2EE plugin ${id} onReconnected threw`, err)
       }
     }
+    this.dispatchAttachmentEligibilityInvalidated(null)
   }
 
   /** Forget any cached probe result for a peer (use on PEP change notices). */
@@ -942,6 +938,11 @@ export class E2EEManager {
     const pin = this.getPinnedStrategy(target)
     const policy = this.strategyPinPolicy
     const selected = await this.resolveStrategy(target)
+    // Even a negative result must belong to this connection. Returning null
+    // would let the caller evaluate plaintext using pre-reconnect discovery.
+    if (session !== this.capabilitySession) {
+      throw new E2EEPluginError('transient', STRATEGY_UNAVAILABLE, 'Connection changed during encryption discovery')
+    }
     if (!selected) return null
     const { plugin, options } = selected
     const registration = this.registrations.get(plugin.descriptor.id)

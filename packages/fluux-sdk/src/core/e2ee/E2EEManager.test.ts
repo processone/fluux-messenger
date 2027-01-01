@@ -1139,12 +1139,12 @@ describe('E2EEManager — shutdown', () => {
 })
 
 // FLM-157 review, finding R1: the host keeps its plugins through a network
-// loss, and a new session missed the PEP notifications sent while offline,
+// loss, and even a resumed session may miss PEP notifications,
 // so probe results cached in the previous session must not decide a send.
 describe('E2EEManager — reconnect with the plugins kept', () => {
   const target = { kind: 'direct' as const, peer: 'bob@example.com' }
 
-  it('forgets cached probe results on a new session, and keeps them on a resumed one', async () => {
+  it('forgets cached probe results on both resumed and new sessions', async () => {
     const mgr = makeManager()
     const plugin = new FakePlugin(weakDescriptor, 'urn:test:weak')
     await mgr.register(plugin)
@@ -1154,11 +1154,24 @@ describe('E2EEManager — reconnect with the plugins kept', () => {
 
     mgr.notifyReconnected({ resumed: true })
     await mgr.canEncryptTo(target)
-    expect(plugin.probed).toHaveLength(1)
+    expect(plugin.probed).toHaveLength(2)
 
     mgr.notifyReconnected({ resumed: false })
     await mgr.canEncryptTo(target)
-    expect(plugin.probed).toHaveLength(2)
+    expect(plugin.probed).toHaveLength(3)
+  })
+
+  it('rejects a stale negative probe instead of allowing plaintext after resume', async () => {
+    const mgr = makeManager()
+    const plugin = new FakePlugin(weakDescriptor, 'urn:test:weak')
+    await mgr.register(plugin)
+    plugin.probePeer = async () => {
+      mgr.notifyReconnected({ resumed: true })
+      return { supported: false, ttl: 60 }
+    }
+    await expect(mgr.encryptOutbound(target, new Uint8Array([1]))).rejects.toMatchObject({
+      code: 'strategy-unavailable',
+    })
   })
 
   it('does not let a probe started before a new session fill the cache after it', async () => {
