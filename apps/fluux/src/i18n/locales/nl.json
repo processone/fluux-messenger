@@ -305,6 +305,7 @@
         "omemoMismatch": "Dit apparaat ondersteunt de gekozen versie niet.",
         "omemoMixed": "Verzenden gepauzeerd omdat de apparaten verschillende OMEMO-versies vereisen.",
         "omemoIncomplete": "Ontvangst van versleutelde berichten kon niet voor alle leden worden bevestigd.",
+        "omemoRetryDraft": "Bezorging niet bevestigd. De tekst staat weer in het berichtveld.",
         "moderationSpam": "Spam: verbergen in gesprek",
         "moderationSpamHint": "De reden Spam verbergt berichten volledig in Fluux. Bij een andere reden of zonder reden blijft een melding staan dat het bericht is verwijderd.",
         "bulkModerationSender": "Meerdere berichten van {{nick}} verwijderen…",

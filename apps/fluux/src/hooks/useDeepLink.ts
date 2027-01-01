@@ -8,7 +8,8 @@
  */
 import { useEffect, useRef, useCallback } from 'react'
 import { useChatActions, useRoomActions, chatStore, roomStore, connectionStore, rosterStore, type Conversation, parseXmppUri, parseRoomMessageLink, isMucJid, getBareJid, getLocalPart, boundedPlainText } from '@fluux/sdk'
-import { addDraftText, type DraftOperations } from './useConversationDraft'
+import { addDraftText } from './useConversationDraft'
+import { chatDraftOperations, roomDraftOperations } from './conversationDrafts'
 import { useModalStore } from '@/stores/modalStore'
 import { useConnectionStore, useRosterStore, useRoomStore } from '@fluux/sdk/react'
 import { useNavigateToTarget } from './useNavigateToTarget'
@@ -30,19 +31,6 @@ function rosterLoadedFor(liveJid: string | null, roster: { isLoaded: boolean; ac
 
 /** Longest text a link may put in a composer, as for forwarded copies. */
 const MAX_LINK_BODY_CODE_POINTS = 4000
-
-const chatDrafts: DraftOperations = {
-  owner: chatStore,
-  getDraft: (id) => chatStore.getState().getDraft(id),
-  setDraft: (id, text) => chatStore.getState().setDraft(id, text),
-  clearDraft: (id) => chatStore.getState().clearDraft(id),
-}
-const roomDrafts: DraftOperations = {
-  owner: roomStore,
-  getDraft: (id) => roomStore.getState().getDraft(id),
-  setDraft: (id, text) => roomStore.getState().setDraft(id, text),
-  clearDraft: (id) => roomStore.getState().clearDraft(id),
-}
 
 /** Whether each server name hosts rooms, for the session; only real answers are kept. */
 const roomServiceByDomain = new Map<string, boolean>()
@@ -178,7 +166,7 @@ export function useDeepLink() {
     // A message link to a room never joins it: the room opens with its Join
     // button and the text waits as the room's draft.
     if (parsed.action === 'message' && await isRoomAddress(bareJid)) {
-      if (body) addDraftText(roomDrafts, bareJid, body)
+      if (body) addDraftText(roomDraftOperations, bareJid, body)
       openRoomWithoutJoining(bareJid)
       return
     }
@@ -248,7 +236,7 @@ export function useDeepLink() {
       }
 
       // The link's text waits in the composer, below any draft; it is never sent.
-      if (body) addDraftText(chatDrafts, contactJid, body)
+      if (body) addDraftText(chatDraftOperations, contactJid, body)
       navigateToConversation(contactJid)
     }
   }

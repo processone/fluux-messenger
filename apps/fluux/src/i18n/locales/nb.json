@@ -305,6 +305,7 @@
         "omemoMismatch": "Denne enheten støtter ikke den valgte versjonen.",
         "omemoMixed": "Sending satt på pause fordi enhetene krever ulike OMEMO-versjoner.",
         "omemoIncomplete": "Kunne ikke bekrefte at alle medlemmer kan motta krypterte meldinger.",
+        "omemoRetryDraft": "Levering ikke bekreftet. Teksten er tilbake i meldingsfeltet.",
         "moderationSpam": "Søppelpost: skjul i samtalen",
         "moderationSpamHint": "Grunnen Spam skjuler meldinger helt i Fluux. Med en annen grunn eller uten grunn blir en merknad om at meldingen er slettet stående.",
         "bulkModerationSender": "Slett flere meldinger fra {{nick}}…",

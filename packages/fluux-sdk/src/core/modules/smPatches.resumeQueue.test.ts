@@ -28,7 +28,7 @@ interface Harness {
 
 /** A new client holding what the previous one left unacknowledged, as Connection hydrates it. */
 function resumingClient(acked: number, unacknowledged: Element[], session = SESSION,
-  onRoomRetry?: (room: string, id: string) => void): Harness {
+  onRoomRetry?: (stanza: Element) => void): Harness {
   const xmppClient = client({
     service: 'wss://example.invalid/ws',
     domain: 'localhost',
@@ -93,7 +93,8 @@ describe('Resending after a resumption (patchSmResumeQueue)', () => {
     const retry = vi.fn()
     const harness = resumingClient(14, [encrypted, chat('direct', 'still queued')], SESSION, retry)
     await resumeWith(harness, 14)
-    expect(retry).toHaveBeenCalledWith('team@conference.localhost', 'old')
+    expect(retry).toHaveBeenCalledOnce()
+    expect(retry).toHaveBeenCalledWith(encrypted)
     expect(stanzasOn(harness.wire).map(s => s.attrs.id)).toEqual(['direct'])
   })
 

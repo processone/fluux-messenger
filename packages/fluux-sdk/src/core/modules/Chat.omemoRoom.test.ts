@@ -3,6 +3,8 @@ import type { Element } from '@xmpp/client'
 import { Chat } from './Chat'
 import { MAM } from './MAM'
 import type { ModuleDependencies } from './BaseModule'
+import type { RoomMessage } from '../types'
+import { queuedRoomText } from '../e2ee/roomOmemo'
 import { createMockRoom, createMockStores } from '../test-utils'
 import { NS_EME, NS_HINTS, NS_STANZA_ID } from '../namespaces'
 
@@ -77,6 +79,13 @@ describe('pinned OMEMO rooms', () => {
     expect(record).toHaveBeenCalledTimes(1)
   })
 
+  // Review finding: an interrupted connection never replays this stanza, so its text stays with it for a fresh send.
+  it('keeps the text with the written stanza', async () => {
+    const { chat, wire } = setup()
+    await chat.sendMessage(room, text)
+    expect(queuedRoomText(wire[0])).toBe(text)
+  })
+
   it('rebuilds once when membership changes while wrapping the keys', async () => {
     const { chat, prepareOmemoRoomText, resolve, wire, record } = setup()
     const discarded = vi.fn()
@@ -136,10 +145,11 @@ describe('pinned OMEMO rooms', () => {
 // publish its replacement text to the room in cleartext.
 describe('room corrections', () => {
   const own = `${room}/testuser`
-  const encryptedRow = {
-    id: 'sent-1', originId: 'sent-1', roomJid: room, from: own, nick: 'testuser', body: 'private text',
+  const encryptedRow: RoomMessage = {
+    type: 'groupchat', id: 'sent-1', originId: 'sent-1', stanzaId: undefined, occupantId: undefined,
+    roomJid: room, from: own, nick: 'testuser', body: 'private text',
     timestamp: new Date('2027-01-01T10:00:00Z'), isOutgoing: true,
-    securityContext: { protocolId: 'omemo:2', trust: 'tofu' as const },
+    securityContext: { protocolId: 'omemo:2', trust: 'tofu' },
   }
 
   it('refuses to correct a resident encrypted row once the room is no longer protected', async () => {

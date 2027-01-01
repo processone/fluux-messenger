@@ -307,6 +307,7 @@
         "omemoMismatch": "Acest dispozitiv nu acceptă versiunea selectată.",
         "omemoMixed": "Trimiterea este suspendată deoarece dispozitivele necesită versiuni diferite de OMEMO.",
         "omemoIncomplete": "Nu s-a putut confirma că toți membrii pot primi mesaje criptate.",
+        "omemoRetryDraft": "Livrare neconfirmată. Textul a revenit în câmpul mesajului.",
         "moderationSpam": "Spam: ascunde din conversație",
         "moderationSpamHint": "Motivul Spam ascunde complet mesajele în Fluux. Cu alt motiv sau fără motiv, rămâne o notificare că mesajul a fost șters.",
         "bulkModerationSender": "Șterge mai multe mesaje de la {{nick}}…",

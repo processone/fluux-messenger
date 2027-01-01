@@ -487,7 +487,7 @@ function startsNewSession(element: Element): boolean {
  * are left untouched.
  */
 export function patchSmResumeQueue(xmppClient: Client, onResumed?: (session: string, h: number) => void,
-  onRoomRetry?: (roomJid: string, id: string) => void): void {
+  onRoomRetry?: (stanza: Element) => void): void {
   const sm = xmppClient.streamManagement
   if (!Array.isArray(sm?.outbound_q) || typeof xmppClient.prependListener !== 'function') return
 
@@ -521,7 +521,7 @@ export function patchSmResumeQueue(xmppClient: Client, onResumed?: (session: str
         }
         return true
       })
-      for (const { attrs } of retry) if (attrs.to && attrs.id) onRoomRetry?.(attrs.to, attrs.id)
+      for (const stanza of retry) onRoomRetry?.(stanza)
     })
   })
 }

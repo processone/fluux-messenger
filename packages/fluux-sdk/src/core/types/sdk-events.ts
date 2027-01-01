@@ -394,8 +394,13 @@ export interface ChatEvents {
 // ============================================================================
 
 export interface RoomEvents {
-  /** Stream resumption requires fresh room membership and encryption before retry. */
-  'room:omemo-retry-required': { roomJid: string; id: string }
+  /**
+   * An encrypted room message was left unsent or unconfirmed by an interrupted
+   * connection. It is never resent as it was: a retry needs fresh room membership
+   * and encryption. `body` is its text, for the person to send again; it is absent
+   * when this session did not write the message.
+   */
+  'room:omemo-retry-required': { roomJid: string; id: string; body?: string }
 
   /** Room added or updated from bookmarks */
   'room:added': {

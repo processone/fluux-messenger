@@ -1,19 +1,18 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { renderHook } from '@testing-library/react'
+import { roomStore } from '@fluux/sdk'
 import { useSDKErrorToasts } from './useSDKErrorToasts'
 
 const mockSubscribe = vi.fn()
 
-vi.mock('@fluux/sdk', () => ({
+// The real room store holds the draft a restored message goes to.
+vi.mock('@fluux/sdk', async () => ({
+  ...await vi.importActual<typeof import('@fluux/sdk')>('@fluux/sdk'),
   useXMPP: () => ({
     client: {
       subscribe: mockSubscribe,
     },
   }),
-  getLocalPart: (jid: string) => jid.split('@')[0],
-  // Only referenced through `instanceof` by the join-error mapper, which this
-  // hook reaches via its condition-based entry point.
-  RoomJoinError: class RoomJoinError extends Error {},
 }))
 
 vi.mock('react-i18next', () => ({
@@ -38,9 +37,12 @@ vi.mock('@/stores/toastStore', () => ({
 }))
 
 describe('useSDKErrorToasts', () => {
+  const room = 'team@conference.example.com'
+
   beforeEach(() => {
     vi.clearAllMocks()
     mockSubscribe.mockReturnValue(vi.fn())
+    roomStore.getState().clearDraft(room)
   })
 
   it('should subscribe to the unattended failures on mount', () => {
@@ -54,8 +56,27 @@ describe('useSDKErrorToasts', () => {
   it('reports unconfirmed encrypted room delivery without showing message content', () => {
     renderHook(() => useSDKErrorToasts())
     const callback = mockSubscribe.mock.calls.find(([name]) => name === 'room:omemo-retry-required')![1]
-    callback({ roomJid: 'team@conference.example.com', id: 'm1' })
+    callback({ roomJid: room, id: 'm1' })
     expect(mockAddToast).toHaveBeenCalledWith('error', 'team@conference.example.com · chat.deliveryUnconfirmed')
+    expect(roomStore.getState().getDraft(room)).toBe('')
+  })
+
+  // Review finding: an interrupted protected send must leave its text available for a checked retry.
+  it('puts the text of an unsent encrypted room message back in its message field', () => {
+    renderHook(() => useSDKErrorToasts())
+    const callback = mockSubscribe.mock.calls.find(([name]) => name === 'room:omemo-retry-required')![1]
+    callback({ roomJid: room, id: 'm1', body: 'private words' })
+    expect(roomStore.getState().getDraft(room)).toBe('private words')
+    expect(mockAddToast).toHaveBeenCalledWith('error', 'team@conference.example.com · rooms.omemoRetryDraft')
+    expect(mockAddToast.mock.calls.flat().join(' ')).not.toContain('private words')
+  })
+
+  it('keeps what is already typed in the room above the restored text', () => {
+    roomStore.getState().setDraft(room, 'newer draft')
+    renderHook(() => useSDKErrorToasts())
+    const callback = mockSubscribe.mock.calls.find(([name]) => name === 'room:omemo-retry-required')![1]
+    callback({ roomJid: room, id: 'm1', body: 'private words' })
+    expect(roomStore.getState().getDraft(room)).toBe('newer draft\n\nprivate words')
   })
 
   it('should show error toast when room:invite-error fires', () => {

@@ -220,6 +220,8 @@ For text in a hidden, non-anonymous, members-only room, open the OMEMO control a
 
 A room with both dual-version and legacy-only devices may therefore work with **Legacy OMEMO**. A room with an OMEMO 2-only device and a legacy-only device has no common version. See [private room interoperability](OMEMO_INTEROP.md#private-room-interoperability).
 
+An encrypted room message is never sent again as it was prepared, because the room's members or devices may have changed. If the connection drops before the server confirms one, Fluux puts its text back in that room's message field and says delivery is unconfirmed. Sending it again checks the members and devices afresh. The text is kept in memory only, so it is lost if the app reloads or you sign out before it returns.
+
 
 On Linux, this screen shows **Key storage** for the selected account when OMEMO is on. **OS keyring** means Fluux confirmed the key is stored in the system keyring. **Local file** means Linux file permissions protect the key instead. **Unknown** means Fluux could not confirm the backing through ordinary storage use. The label updates if ordinary OMEMO use confirms the backing or can no longer confirm it. Opening Settings does not unlock or change storage.
 

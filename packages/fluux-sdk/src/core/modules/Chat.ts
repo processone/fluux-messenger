@@ -1,4 +1,4 @@
-import { isRoomOmemo, rememberRoomSend, roomOutgoing } from '../e2ee/roomOmemo'
+import { isRoomOmemo, rememberQueuedRoomText, rememberRoomSend, roomOutgoing } from '../e2ee/roomOmemo'
 import { saveOutboxBytes } from './pendingTexts'
 import { withBurstClaim } from './burstRecovery'
 import { badgeMessageKey } from '../../diagnostics/badgeIdentity'
@@ -1192,6 +1192,7 @@ export class Chat extends BaseModule {
           beforeWrite?.()
           if (!current() || !members.isCurrent() || !prepared.isCurrent()) throw blocked()
           cancelEcho = rememberRoomSend(manager, message, body, prepared.localDevice)
+          rememberQueuedRoomText(message, body)
         })
       } catch (error) {
         cancelEcho?.()

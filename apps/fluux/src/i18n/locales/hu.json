@@ -305,6 +305,7 @@
         "omemoMismatch": "Ez az eszköz nem támogatja a kiválasztott verziót.",
         "omemoMixed": "A küldés szünetel, mert az eszközök eltérő OMEMO-verziókat igényelnek.",
         "omemoIncomplete": "Nem sikerült megerősíteni, hogy minden tag tud titkosított üzeneteket fogadni.",
+        "omemoRetryDraft": "A kézbesítés nincs megerősítve. A szöveg visszakerült az üzenetmezőbe.",
         "moderationSpam": "Spam: elrejtés a beszélgetésből",
         "moderationSpamHint": "A Spam indok teljesen elrejti az üzeneteket a Fluuxban. Más indok esetén vagy indok nélkül megmarad az üzenet törléséről szóló értesítés.",
         "bulkModerationSender": "{{nick}} több üzenetének törlése…",

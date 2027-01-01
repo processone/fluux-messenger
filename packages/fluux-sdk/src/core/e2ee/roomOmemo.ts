@@ -50,6 +50,17 @@ export function rememberRoomSend(manager: E2EEManager, stanza: Element, body: st
   return () => { clearTimeout(timer); forget() }
 }
 
+// A sealed room stanza is never replayed after an interruption, because the
+// room's members or devices may have changed. Its text stays with the queued
+// stanza, in memory only, so it can be offered back for a fresh send.
+const queuedTexts = new WeakMap<Element, string>()
+export function rememberQueuedRoomText(stanza: Element, body: string): void {
+  queuedTexts.set(stanza, body)
+}
+export function queuedRoomText(stanza: Element): string | undefined {
+  return queuedTexts.get(stanza)
+}
+
 const outgoing = new WeakMap<Element, boolean>()
 export function roomOutgoing(stanza: Element): boolean | undefined {
   return outgoing.get(stanza)

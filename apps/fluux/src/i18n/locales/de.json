@@ -308,6 +308,7 @@
         "omemoMismatch": "Dieses Gerät unterstützt die gewählte Version nicht.",
         "omemoMixed": "Senden pausiert, weil die Geräte unterschiedliche OMEMO-Versionen benötigen.",
         "omemoIncomplete": "Der verschlüsselte Empfang konnte nicht für alle Mitglieder bestätigt werden.",
+        "omemoRetryDraft": "Zustellung nicht bestätigt. Der Text steht wieder im Nachrichtenfeld.",
         "moderationSpam": "Spam: im Gespräch ausblenden",
         "moderationSpamHint": "Der Grund Spam blendet Nachrichten in Fluux vollständig aus. Bei einem anderen oder keinem Grund bleibt ein Hinweis auf die entfernte Nachricht sichtbar.",
         "bulkModerationSender": "Mehrere Nachrichten von {{nick}} entfernen…",

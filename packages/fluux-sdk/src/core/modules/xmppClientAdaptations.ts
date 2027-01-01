@@ -25,7 +25,7 @@ interface XmppClientAdaptationOptions {
     disableKeepalive?: boolean
     recoverableInbound(): number
     checkpointInboundAck(session: string, h: number): void
-    onRoomRetry?(roomJid: string, id: string): void
+    onRoomRetry?(stanza: Element): void
     onResumedQueue(session: string, h: number): void
     onFeatures(element: Element): void
     onInlineResumption(): void

@@ -307,6 +307,7 @@
         "omemoMismatch": "Dan l-apparat ma jappoġġjax il-verżjoni magħżula.",
         "omemoMixed": "Il-bgħit twaqqaf għax l-apparati jeħtieġu verżjonijiet differenti ta’ OMEMO.",
         "omemoIncomplete": "Ma setax jiġi kkonfermat li kull membru jista’ jirċievi messaġġi kriptati.",
+        "omemoRetryDraft": "Il-kunsinna mhix ikkonfermata. It-test reġa' lura fil-qasam tal-messaġġ.",
         "moderationSpam": "Spam: aħbi mill-konversazzjoni",
         "moderationSpamHint": "Ir-raġuni Spam taħbi l-messaġġi kompletament fi Fluux. B’raġuni oħra jew mingħajr raġuni, jibqa’ avviż li l-messaġġ tneħħa.",
         "bulkModerationSender": "Neħħi diversi messaġġi minn {{nick}}…",

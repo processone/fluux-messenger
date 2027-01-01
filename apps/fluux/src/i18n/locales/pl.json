@@ -307,6 +307,7 @@
         "omemoMismatch": "To urządzenie nie obsługuje wybranej wersji.",
         "omemoMixed": "Wysyłanie wstrzymano, bo urządzenia wymagają różnych wersji OMEMO.",
         "omemoIncomplete": "Nie udało się potwierdzić, że wszyscy członkowie mogą odbierać zaszyfrowane wiadomości.",
+        "omemoRetryDraft": "Dostarczenie niepotwierdzone. Tekst wrócił do pola wiadomości.",
         "moderationSpam": "Spam: ukryj w rozmowie",
         "moderationSpamHint": "Powód Spam całkowicie ukrywa wiadomości we Fluux. Przy innym powodzie lub bez powodu pozostaje informacja o usunięciu wiadomości.",
         "bulkModerationSender": "Usuń wiele wiadomości od {{nick}}…",

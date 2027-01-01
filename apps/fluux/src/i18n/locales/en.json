@@ -305,6 +305,7 @@
         "omemoMismatch": "This device does not support the selected version.",
         "omemoMixed": "Sending is paused because the devices need different OMEMO versions.",
         "omemoIncomplete": "Could not confirm encrypted delivery to every member.",
+        "omemoRetryDraft": "Delivery unconfirmed. The text is back in the message field.",
         "moderationSpam": "Spam: hide from conversation",
         "moderationSpamHint": "Spam hides messages completely in Fluux. Other reasons, or no reason, leave a “Message removed” notice.",
         "bulkModerationSender": "Remove multiple messages from {{nick}}…",

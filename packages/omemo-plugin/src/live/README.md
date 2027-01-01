@@ -96,6 +96,8 @@ For [independent peers](../../../../docs/OMEMO_INTEROP.md#private-room-interoper
 check each protocol separately before mixed delivery.
 A retry must resolve membership again after
 `room:omemo-retry-required`. The SDK does not replay the old ciphertext.
+The event carries the message text, when this session wrote it, so the
+application can offer it for a fresh send.
 
 ## What the messaging fixture proves
 

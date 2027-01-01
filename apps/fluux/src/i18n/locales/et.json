@@ -307,6 +307,7 @@
         "omemoMismatch": "See seade ei toeta valitud versiooni.",
         "omemoMixed": "Saatmine on peatatud, sest seadmed vajavad erinevaid OMEMO versioone.",
         "omemoIncomplete": "Ei saanud kinnitada, et kõik liikmed saavad krüptitud sõnumeid vastu võtta.",
+        "omemoRetryDraft": "Kohaletoimetamine pole kinnitatud. Tekst on tagasi sõnumiväljal.",
         "moderationSpam": "Rämpspost: peida vestlusest",
         "moderationSpamHint": "Põhjus Spam peidab sõnumid Fluuxis täielikult. Muu põhjuse korral või põhjuseta jääb alles teade sõnumi kustutamise kohta.",
         "bulkModerationSender": "Kustuta mitu kasutaja {{nick}} sõnumit…",

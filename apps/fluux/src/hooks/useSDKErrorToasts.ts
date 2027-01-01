@@ -3,6 +3,8 @@ import { useTranslation } from 'react-i18next'
 import { useXMPP, getLocalPart } from '@fluux/sdk'
 import { useToastStore } from '@/stores/toastStore'
 import { getRoomJoinReasonMessage } from '@/utils/roomJoinError'
+import { addDraftText } from './useConversationDraft'
+import { roomDraftOperations } from './conversationDrafts'
 
 /**
  * Surfaces an SDK error event as a toast when no better place exists to show it.
@@ -12,6 +14,11 @@ import { getRoomJoinReasonMessage } from '@/utils/roomJoinError'
  * instead: a rejected send colours its own bubble, a presence error annotates
  * its contact row, and a failed archive query marks the top of the message
  * list. Room failures can occur while another conversation is open.
+ *
+ * An encrypted room message an interrupted connection left unsent goes back to
+ * its room's message field. Sending it again runs the room's membership and
+ * device checks afresh; the stanza prepared before the interruption is never
+ * replayed.
  *
  * Should be called once in ChatLayout alongside other global effect hooks.
  */
@@ -31,8 +38,9 @@ export function useSDKErrorToasts(): void {
           reason: getRoomJoinReasonMessage(t, reason, error),
         }))
       }),
-      client.subscribe('room:omemo-retry-required', ({ roomJid }) => {
-        addToast('error', roomJid + ' · ' + t('chat.deliveryUnconfirmed'))
+      client.subscribe('room:omemo-retry-required', ({ roomJid, body }) => {
+        if (body) addDraftText(roomDraftOperations, roomJid, body)
+        addToast('error', roomJid + ' · ' + t(body ? 'rooms.omemoRetryDraft' : 'chat.deliveryUnconfirmed'))
       }),
     ]
 

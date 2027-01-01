@@ -9,6 +9,7 @@ import { getBareJid, getDomain, getLocalPart, getResource } from '../jid'
 import { scramRefusalOf, ScramServerVerificationError } from '../scramServerSignature'
 import { getClientIdentity, getClientFeatures } from '../caps'
 import { NS_DISCO_INFO, NS_PING, NS_TIME } from '../namespaces'
+import { queuedRoomText } from '../e2ee/roomOmemo'
 import { logDebug, logInfo, logWarn, logError as logErr } from '../logger'
 import {
   type SmPatchState,
@@ -390,6 +391,7 @@ export class Connection extends BaseModule {
         autojoin: room.autojoin,
       })),
       console: { addEvent: (msg, cat) => this.stores.console.addEvent(msg, cat) },
+      onRoomRetry: (stanza) => this.reportRoomRetry(stanza),
     }, writes)
 
     // Create and start the connection state machine actor
@@ -2211,7 +2213,7 @@ export class Connection extends BaseModule {
         checkpointInboundAck: (id, h) => {
           if (xmppClient === this.xmpp) this.smPersistence.checkpointInboundAck(jid, id, h)
         },
-        onRoomRetry: (roomJid, id) => this.deps.emitSDK('room:omemo-retry-required', { roomJid, id }),
+        onRoomRetry: (stanza) => this.reportRoomRetry(stanza),
         onResumedQueue: (session, h) => this.smPersistence.settleResumed(session, h),
         onFeatures: (features) => {
           if (xmppClient === this.xmpp) this.csi.observeFeatures(features)
@@ -2329,6 +2331,13 @@ export class Connection extends BaseModule {
    * Hydrate Stream Management state for session resumption (XEP-0198).
    * Must be called after creating the client but before starting.
    */
+  private reportRoomRetry(stanza: Element): void {
+    const { to, id } = stanza.attrs
+    if (!to || !id) return
+    const body = queuedRoomText(stanza)
+    this.deps.emitSDK('room:omemo-retry-required', { roomJid: to, id, ...(body !== undefined && { body }) })
+  }
+
   /**
    * A new SM session was enabled (traditional or inline): record the window the
    * server granted, capped at our request, and give it to the state machine.

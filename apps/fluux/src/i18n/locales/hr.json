@@ -305,6 +305,7 @@
         "omemoMismatch": "Ovaj uređaj ne podržava odabranu verziju.",
         "omemoMixed": "Slanje je zaustavljeno jer uređaji zahtijevaju različite verzije OMEMO-a.",
         "omemoIncomplete": "Nije moguće potvrditi da svi članovi mogu primati šifrirane poruke.",
+        "omemoRetryDraft": "Isporuka nije potvrđena. Tekst je vraćen u polje poruke.",
         "moderationSpam": "Neželjena poruka: sakrij iz razgovora",
         "moderationSpamHint": "Razlog Spam potpuno skriva poruke u Fluuxu. Uz drugi razlog ili bez razloga ostaje obavijest da je poruka uklonjena.",
         "bulkModerationSender": "Ukloni više poruka korisnika {{nick}}…",

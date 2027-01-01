@@ -305,6 +305,7 @@
         "omemoMismatch": "Þetta tæki styður ekki valda útgáfu.",
         "omemoMixed": "Sending stöðvuð því tækin krefjast mismunandi útgáfa af OMEMO.",
         "omemoIncomplete": "Ekki tókst að staðfesta að allir meðlimir geti tekið við dulkóðuðum skilaboðum.",
+        "omemoRetryDraft": "Afhending óstaðfest. Textinn er aftur kominn í skilaboðareitinn.",
         "moderationSpam": "Ruslpóstur: fela í samtali",
         "moderationSpamHint": "Ástæðan Spam felur skilaboð alveg í Fluux. Með annarri ástæðu eða án ástæðu birtist áfram tilkynning um að skilaboðunum hafi verið eytt.",
         "bulkModerationSender": "Eyða mörgum skilaboðum frá {{nick}}…",

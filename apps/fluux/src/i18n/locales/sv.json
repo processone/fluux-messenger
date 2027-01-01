@@ -305,6 +305,7 @@
         "omemoMismatch": "Den här enheten stöder inte den valda versionen.",
         "omemoMixed": "Sändningen pausades eftersom enheterna kräver olika OMEMO-versioner.",
         "omemoIncomplete": "Det gick inte att bekräfta att alla medlemmar kan ta emot krypterade meddelanden.",
+        "omemoRetryDraft": "Leverans inte bekräftad. Texten finns åter i meddelandefältet.",
         "moderationSpam": "Skräppost: dölj i konversationen",
         "moderationSpamHint": "Orsaken Spam döljer meddelanden helt i Fluux. Med en annan orsak eller utan orsak finns en notis kvar om att meddelandet har tagits bort.",
         "bulkModerationSender": "Ta bort flera meddelanden från {{nick}}…",
