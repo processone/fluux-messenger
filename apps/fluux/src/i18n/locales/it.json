@@ -1378,6 +1378,7 @@
             "recoveryErrorDetails": "Dettagli tecnici",
             "recoveryFailed": "Impossibile ripristinare il backup.",
             "keychainRetry": {
+                "locked": "Fluux non può accedere al portachiavi di macOS. Sbloccalo e riprova.",
                 "title": "Avanzate: chiedi di nuovo al portachiavi",
                 "body": "macOS ha negato l’accesso a questa chiave nel portachiavi, quindi la chiave resta bloccata. Se non hai alcun backup, puoi chiedere a macOS ancora una volta. macOS potrebbe chiedere la password del portachiavi di login, che può essere una password precedente di questo Mac.",
                 "backupHint": "Se hai un codice o un file di backup, usa invece «{{action}}».",

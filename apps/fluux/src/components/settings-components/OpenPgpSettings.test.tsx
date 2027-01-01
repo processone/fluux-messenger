@@ -29,6 +29,10 @@ const ALICE_FP = fixtureMeta.aliceFingerprint
 const BOB_FP = fixtureMeta.bobFingerprint
 const fixtureFile = (name: string) => readFileSync(resolve(__dirname, '../../../../../packages/openpgp-plugin/src/fixtures', name), 'utf8')
 
+import { setStorageScopeJid } from '../../../../../packages/fluux-sdk/src/utils/storageScope'
+import { invoke } from '@tauri-apps/api/core'
+vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn() }))
+
 const mockCheckPepSupport = vi.fn<() => Promise<boolean>>()
 
 let mockStatus = 'online'
@@ -221,6 +225,50 @@ describe('OpenPgpSettings PEP support', () => {
   })
 
   describe('reactive registration failure', () => {
+    it('only retries a refused native store on request and keeps encryption enabled on refusal', async () => {
+      usePlatform('desktop')
+      setStorageScopeJid('me@example.com')
+      try {
+        useEncryptionSettingsStore.setState({
+          openpgpEnabled: true,
+          registrationError: { kind: 'transient', code: 'e2ee-keychain-refused' },
+        })
+        vi.mocked(invoke).mockRejectedValueOnce('e2ee-keychain-refused: private detail')
+        render(<OpenPgpSettings />)
+        expect(screen.getByText('settings.encryption.keychainRetry.locked')).toBeVisible()
+        expect(invoke).not.toHaveBeenCalled()
+        fireEvent.click(screen.getByRole('button', { name: 'settings.encryption.keychainRetry.action' }))
+        expect(await screen.findByText('settings.encryption.keychainRetry.refusedAgain')).toBeVisible()
+        expect(invoke).toHaveBeenCalledWith('e2ee_store_retry_keychain_access', { account: 'me@example.com' })
+        expect(useEncryptionSettingsStore.getState().openpgpEnabled).toBe(true)
+      } finally {
+        setStorageScopeJid(null)
+      }
+    })
+
+    it('ignores a keychain unlock for a previous account', async () => {
+      usePlatform('desktop')
+      setStorageScopeJid('me@example.com')
+      try {
+        useEncryptionSettingsStore.setState({
+          openpgpEnabled: true,
+          registrationError: { kind: 'transient', code: 'e2ee-keychain-refused' },
+        })
+        vi.mocked(invoke).mockImplementationOnce(async () => {
+          setStorageScopeJid('other@example.com')
+          return true
+        })
+        render(<OpenPgpSettings />)
+        const retry = screen.getByRole('button', { name: 'settings.encryption.keychainRetry.action' })
+        await act(async () => { fireEvent.click(retry) })
+        expect(invoke).toHaveBeenCalledTimes(1)
+        expect(retry).toBeEnabled()
+        expect(mockClient.setE2EEStorageBackend).not.toHaveBeenCalled()
+      } finally {
+        setStorageScopeJid(null)
+      }
+    })
+
     it('surfaces pep-unsupported immediately with a specific message', async () => {
       useEncryptionSettingsStore.setState({
         openpgpEnabled: true,

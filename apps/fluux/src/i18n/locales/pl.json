@@ -1379,6 +1379,7 @@
             "recoveryErrorDetails": "Szczegóły techniczne",
             "recoveryFailed": "Nie udało się przywrócić kopii zapasowej.",
             "keychainRetry": {
+                "locked": "Fluux nie ma dostępu do pęku kluczy macOS. Odblokuj go i spróbuj ponownie.",
                 "title": "Zaawansowane: zapytaj ponownie pęk kluczy",
                 "body": "macOS odmówił dostępu do tego klucza w pęku kluczy, więc klucz pozostaje zablokowany. Jeśli nie masz żadnej kopii zapasowej, możesz zapytać macOS jeszcze raz. macOS może poprosić o hasło pęku kluczy logowania, które może być wcześniejszym hasłem tego Maca.",
                 "backupHint": "Jeśli masz kod lub plik kopii zapasowej, użyj zamiast tego opcji „{{action}}”.",

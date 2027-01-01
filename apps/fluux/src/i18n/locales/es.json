@@ -1377,6 +1377,7 @@
             "recoveryErrorDetails": "Detalles técnicos",
             "recoveryFailed": "No se ha podido restaurar la copia de seguridad.",
             "keychainRetry": {
+                "locked": "Fluux no puede acceder al llavero de macOS. Desbloquéalo y vuelve a intentarlo.",
                 "title": "Avanzado: volver a preguntar al llavero",
                 "body": "macOS ha denegado el acceso a esta clave en el llavero, así que la clave sigue bloqueada. Si no tienes ninguna copia de seguridad, puedes preguntar a macOS una vez más. macOS puede pedir la contraseña de tu llavero de inicio de sesión, que puede ser una contraseña anterior de este Mac.",
                 "backupHint": "Si tienes un código o un archivo de copia de seguridad, usa «{{action}}» en su lugar.",

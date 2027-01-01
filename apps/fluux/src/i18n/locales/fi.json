@@ -1373,6 +1373,7 @@
             "recoveryErrorDetails": "Tekniset tiedot",
             "recoveryFailed": "Varmuuskopiota ei voitu palauttaa.",
             "keychainRetry": {
+                "locked": "Fluux ei pääse macOS:n avainnippuun. Avaa sen lukitus ja yritä uudelleen.",
                 "title": "Lisäasetukset: kysy avainnipulta uudelleen",
                 "body": "macOS esti pääsyn tähän avaimeen avainnipussa, joten avain pysyy lukittuna. Jos sinulla ei ole varmuuskopiota, voit kysyä macOS:ltä vielä kerran. macOS voi pyytää kirjautumisavainnipun salasanaa, joka voi olla tämän Macin aiempi salasana.",
                 "backupHint": "Jos sinulla on varmuuskopion koodi tai varmuuskopiotiedosto, käytä sen sijaan toimintoa ”{{action}}”.",

@@ -1375,6 +1375,7 @@
             "recoveryErrorDetails": "Tehnički detalji",
             "recoveryFailed": "Sigurnosnu kopiju nije moguće obnoviti.",
             "keychainRetry": {
+                "locked": "Fluux ne može pristupiti privjesku ključeva sustava macOS. Otključajte ga i pokušajte ponovno.",
                 "title": "Napredno: ponovno pitaj privjesak ključeva",
                 "body": "macOS je odbio pristup ovom ključu u privjesku ključeva, pa ključ ostaje zaključan. Ako nemate nijednu sigurnosnu kopiju, možete još jednom pitati macOS. macOS može tražiti lozinku privjeska ključeva za prijavu, koja može biti ranija lozinka ovog Maca.",
                 "backupHint": "Ako imate kod ili datoteku sigurnosne kopije, radije upotrijebite „{{action}}”.",

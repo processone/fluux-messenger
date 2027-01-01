@@ -1208,6 +1208,7 @@
             "recoveryErrorDetails": "Technical details",
             "recoveryFailed": "The backup could not be restored.",
             "keychainRetry": {
+                "locked": "Fluux can’t access the macOS keychain. Unlock it and try again.",
                 "title": "Advanced: ask the keychain again",
                 "body": "macOS refused access to this key in the keychain, so the key stays locked. If you have no backup, you can ask macOS once more. macOS may ask for your login keychain password, which can be an earlier password of this Mac.",
                 "backupHint": "If you have a backup code or a backup file, use {{action}} instead.",

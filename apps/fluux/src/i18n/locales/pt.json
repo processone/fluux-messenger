@@ -1378,6 +1378,7 @@
             "recoveryErrorDetails": "Detalhes técnicos",
             "recoveryFailed": "Não foi possível restaurar a cópia de segurança.",
             "keychainRetry": {
+                "locked": "O Fluux não consegue aceder ao porta-chaves do macOS. Desbloqueie-o e tente novamente.",
                 "title": "Avançado: perguntar novamente ao porta-chaves",
                 "body": "O macOS recusou o acesso a esta chave no porta-chaves, pelo que a chave continua bloqueada. Se não tens nenhuma cópia de segurança, podes perguntar ao macOS mais uma vez. O macOS pode pedir a palavra-passe do porta-chaves de início de sessão, que pode ser uma palavra-passe anterior deste Mac.",
                 "backupHint": "Se tens um código ou um ficheiro de cópia de segurança, usa antes «{{action}}».",

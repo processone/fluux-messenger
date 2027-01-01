@@ -1379,6 +1379,7 @@
             "recoveryErrorDetails": "Sonraí teicniúla",
             "recoveryFailed": "Níorbh fhéidir an cúltaca a athchóiriú.",
             "keychainRetry": {
+                "locked": "Ní féidir le Fluux rochtain a fháil ar eochairshlabhra macOS. Díghlasáil é agus bain triail eile as.",
                 "title": "Ardleibhéal: fiafraigh den eochairfháinne arís",
                 "body": "Dhiúltaigh macOS rochtain ar an eochair seo san eochairfháinne, mar sin fanann an eochair faoi ghlas. Mura bhfuil cúltaca agat, is féidir leat macOS a fhiafraí uair amháin eile. D’fhéadfadh macOS pasfhocal d’eochairfháinne logála isteach a iarraidh, agus d’fhéadfadh gur pasfhocal níos sine den Mac seo é.",
                 "backupHint": "Má tá cód cúltaca nó comhad cúltaca agat, úsáid “{{action}}” ina ionad.",

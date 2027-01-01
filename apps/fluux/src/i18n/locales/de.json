@@ -1376,6 +1376,7 @@
             "recoveryErrorDetails": "Technische Details",
             "recoveryFailed": "Das Backup konnte nicht wiederhergestellt werden.",
             "keychainRetry": {
+                "locked": "Fluux kann nicht auf den macOS-Schlüsselbund zugreifen. Entsperre ihn und versuche es erneut.",
                 "title": "Erweitert: Schlüsselbund erneut fragen",
                 "body": "macOS hat den Zugriff auf diesen Schlüssel im Schlüsselbund verweigert, daher bleibt er gesperrt. Wenn du kein Backup hast, kannst du macOS noch einmal fragen. macOS fragt eventuell nach dem Passwort deines Anmelde-Schlüsselbunds; das kann ein früheres Passwort dieses Macs sein.",
                 "backupHint": "Wenn du einen Backup-Code oder eine Backup-Datei hast, verwende stattdessen „{{action}}“.",

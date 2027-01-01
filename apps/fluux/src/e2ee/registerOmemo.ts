@@ -1,3 +1,4 @@
+import { keychainFailure } from './keychainAccess'
 import { connectionStore, E2EEPluginError, getBareJid, getStorageScopeJid } from '@fluux/sdk'
 import type { XMPPClient } from '@fluux/sdk/core'
 import type { OmemoPlugin } from '@fluux/omemo-plugin'
@@ -158,10 +159,8 @@ export function registerOmemo(client: XMPPClient): Promise<void> {
     } catch (error) {
       if (sleeping.has(client) || publicationPaused(account) || withdrawing.has(manager) || !belongsToSession(client, manager) ||
         (attempt.readyAgain && readyForMaintenance(client, manager))) return
-      const message = error instanceof Error ? error.message : String(error)
-      const failure = message.startsWith('e2ee-keychain-refused:')
-        ? { kind: 'transient' as const, code: 'e2ee-keychain-refused' }
-        : error instanceof E2EEPluginError ? error : { kind: 'transient' as const, code: 'omemo-publication-failed' }
+      const failure = keychainFailure(error) ?? (error instanceof E2EEPluginError
+        ? error : { kind: 'transient' as const, code: 'omemo-publication-failed' })
       settings().setOmemoRegistration(false, { kind: failure.kind, code: failure.code })
     }
   })().finally(() => {

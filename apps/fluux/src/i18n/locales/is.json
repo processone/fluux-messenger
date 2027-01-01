@@ -1373,6 +1373,7 @@
             "recoveryErrorDetails": "Tæknilegar upplýsingar",
             "recoveryFailed": "Ekki tókst að endurheimta öryggisafritið.",
             "keychainRetry": {
+                "locked": "Fluux hefur ekki aðgang að lyklakippu macOS. Aflæstu henni og reyndu aftur.",
                 "title": "Ítarlegt: spyrja lyklakippuna aftur",
                 "body": "macOS hafnaði aðgangi að þessum lykli í lyklakippunni, svo lykillinn er enn læstur. Ef þú átt ekkert öryggisafrit geturðu spurt macOS einu sinni enn. macOS gæti beðið um lykilorð innskráningarlyklakippunnar, sem getur verið eldra lykilorð þessarar Mac-tölvu.",
                 "backupHint": "Ef þú átt öryggisafritskóða eða öryggisafritsskrá skaltu frekar nota „{{action}}“.",

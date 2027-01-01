@@ -1378,6 +1378,7 @@
             "recoveryErrorDetails": "Technické podrobnosti",
             "recoveryFailed": "Zálohu sa nepodarilo obnoviť.",
             "keychainRetry": {
+                "locked": "Fluux nemá prístup ku kľúčenke macOS. Odomknite ju a skúste to znova.",
                 "title": "Rozšírené: znova sa opýtať kľúčenky",
                 "body": "macOS odmietol prístup k tomuto kľúču v kľúčenke, takže kľúč zostáva zamknutý. Ak nemáte žiadnu zálohu, môžete sa macOS opýtať ešte raz. macOS si môže vyžiadať heslo prihlasovacej kľúčenky, čo môže byť skoršie heslo tohto Macu.",
                 "backupHint": "Ak máte kód zálohy alebo súbor zálohy, použite radšej „{{action}}“.",

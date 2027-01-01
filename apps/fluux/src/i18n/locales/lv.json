@@ -1376,6 +1376,7 @@
             "recoveryErrorDetails": "Tehniskā informācija",
             "recoveryFailed": "Dublējumu neizdevās atjaunot.",
             "keychainRetry": {
+                "locked": "Fluux nevar piekļūt macOS atslēgu saišķim. Atbloķējiet to un mēģiniet vēlreiz.",
                 "title": "Papildu: vēlreiz vaicāt atslēgu saišķim",
                 "body": "macOS liedza piekļuvi šai atslēgai atslēgu saišķī, tāpēc atslēga paliek bloķēta. Ja jums nav rezerves kopijas, varat vēl vienu reizi vaicāt macOS. macOS var prasīt pieteikšanās atslēgu saišķa paroli, kas var būt šī Mac iepriekšējā parole.",
                 "backupHint": "Ja jums ir rezerves kopijas kods vai rezerves kopijas fails, izmantojiet “{{action}}”.",

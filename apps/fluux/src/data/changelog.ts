@@ -44,6 +44,7 @@ export const changelog: ChangelogEntry[] = [
     }, {
       type: 'fixed',
       items: [
+        'On macOS, you can retry OpenPGP setup in Encryption settings after unlocking the keychain without restarting Fluux.',
         'Desktop moves existing OpenPGP trust decisions into encrypted native storage. Fluux saves each decision and its pending verification update together so that an interrupted update can resume after a restart.',
         'Verifying an OpenPGP key on another device no longer overrides your decision to distrust that key on this device.',
         'When a withdrawn OpenPGP key reappears, Fluux waits for your approval before sending to it again, even if you previously verified it.',

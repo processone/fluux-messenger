@@ -74,6 +74,12 @@ describe('registerE2EEPlugins failure surfacing', () => {
     errorSpy.mockRestore()
   })
 
+  it.each(['e2ee-keychain-refused', 'e2ee-keychain-unavailable'])('preserves %s without logging native details', async code => {
+    await registerE2EEPlugins(makeClient(() => Promise.reject(code + ': private detail')))
+    expect(useEncryptionSettingsStore.getState().registrationError).toEqual({ kind: 'transient', code })
+    expect(JSON.stringify(errorSpy.mock.calls)).not.toContain('private detail')
+  })
+
   it('stores kind + code from an E2EEPluginError (pep-unsupported)', async () => {
     const client = makeClient(() =>
       Promise.reject(

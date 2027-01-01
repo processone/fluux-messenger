@@ -1208,6 +1208,7 @@
             "recoveryErrorDetails": "기술 세부 정보",
             "recoveryFailed": "백업을 복원할 수 없습니다.",
             "keychainRetry": {
+                "locked": "Fluux가 macOS 키체인에 접근할 수 없습니다. 잠금을 해제하고 다시 시도하세요.",
                 "title": "고급: 키체인에 다시 요청",
                 "body": "macOS가 키체인에 있는 이 키에 대한 접근을 거부하여 키가 잠긴 상태로 남아 있습니다. 백업이 없다면 macOS에 한 번 더 요청할 수 있습니다. macOS가 로그인 키체인 암호를 요청할 수 있으며, 이는 이 Mac의 이전 암호일 수 있습니다.",
                 "backupHint": "백업 코드나 백업 파일이 있다면 대신 '{{action}}'을(를) 사용하세요.",

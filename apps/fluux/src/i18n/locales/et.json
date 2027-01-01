@@ -1375,6 +1375,7 @@
             "recoveryErrorDetails": "Tehnilised üksikasjad",
             "recoveryFailed": "Varukoopiat ei saanud taastada.",
             "keychainRetry": {
+                "locked": "Fluux ei pääse macOS-i võtmehoidjale ligi. Ava see lukust ja proovi uuesti.",
                 "title": "Täpsem: küsi võtmehoidjalt uuesti",
                 "body": "macOS keelas juurdepääsu sellele võtmele võtmehoidjas, seega jääb võti lukku. Kui sul pole varukoopiat, võid macOS-ilt veel korra küsida. macOS võib küsida sisselogimise võtmehoidja parooli, mis võib olla selle Maci varasem parool.",
                 "backupHint": "Kui sul on varukoopia kood või varukoopiafail, kasuta selle asemel valikut „{{action}}“.",

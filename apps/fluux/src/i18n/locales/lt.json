@@ -1377,6 +1377,7 @@
             "recoveryErrorDetails": "Techninė informacija",
             "recoveryFailed": "Nepavyko atkurti atsarginės kopijos.",
             "keychainRetry": {
+                "locked": "„Fluux“ negali pasiekti „macOS“ raktinės. Atrakinkite ją ir bandykite dar kartą.",
                 "title": "Išplėstinės: dar kartą paklausti raktinės",
                 "body": "macOS neleido pasiekti šio rakto raktinėje, todėl raktas lieka užrakintas. Jei neturite atsarginės kopijos, galite dar kartą paklausti macOS. macOS gali paprašyti prisijungimo raktinės slaptažodžio, kuris gali būti ankstesnis šio Mac slaptažodis.",
                 "backupHint": "Jei turite atsarginės kopijos kodą arba failą, verčiau naudokite „{{action}}“.",

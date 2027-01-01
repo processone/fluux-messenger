@@ -1373,6 +1373,7 @@
             "recoveryErrorDetails": "Technikai részletek",
             "recoveryFailed": "A biztonsági másolatot nem sikerült visszaállítani.",
             "keychainRetry": {
+                "locked": "A Fluux nem fér hozzá a macOS kulcskarikájához. Oldja fel, majd próbálja újra.",
                 "title": "Speciális: kulcskarika ismételt megkérdezése",
                 "body": "A macOS megtagadta a hozzáférést ehhez a kulcshoz a kulcskarikában, ezért a kulcs zárolva marad. Ha nincs biztonsági mentésed, még egyszer megkérdezheted a macOS-t. A macOS kérheti a bejelentkezési kulcskarika jelszavát, amely lehet ennek a Macnek egy korábbi jelszava.",
                 "backupHint": "Ha van biztonsági mentési kódod vagy mentési fájlod, inkább ezt használd: „{{action}}”.",

@@ -1373,6 +1373,7 @@
             "recoveryErrorDetails": "Technische details",
             "recoveryFailed": "De back-up kon niet worden hersteld.",
             "keychainRetry": {
+                "locked": "Fluux heeft geen toegang tot de macOS-sleutelhanger. Ontgrendel deze en probeer het opnieuw.",
                 "title": "Geavanceerd: sleutelhanger opnieuw vragen",
                 "body": "macOS heeft de toegang tot deze sleutel in de sleutelhanger geweigerd, dus de sleutel blijft vergrendeld. Als je geen back-up hebt, kun je macOS nog één keer vragen. macOS kan om het wachtwoord van je inlogsleutelhanger vragen; dat kan een eerder wachtwoord van deze Mac zijn.",
                 "backupHint": "Heb je een back-upcode of een back-upbestand, gebruik dan ‘{{action}}’.",

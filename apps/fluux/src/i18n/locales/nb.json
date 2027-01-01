@@ -1373,6 +1373,7 @@
             "recoveryErrorDetails": "Tekniske detaljer",
             "recoveryFailed": "Sikkerhetskopien kunne ikke gjenopprettes.",
             "keychainRetry": {
+                "locked": "Fluux får ikke tilgang til macOS-nøkkelringen. Lås den opp og prøv igjen.",
                 "title": "Avansert: spør nøkkelringen på nytt",
                 "body": "macOS nektet tilgang til denne nøkkelen i nøkkelringen, så nøkkelen forblir låst. Hvis du ikke har noen sikkerhetskopi, kan du spørre macOS én gang til. macOS kan be om passordet til påloggingsnøkkelringen, som kan være et tidligere passord for denne Macen.",
                 "backupHint": "Hvis du har en sikkerhetskopikode eller en sikkerhetskopifil, bruk «{{action}}» i stedet.",

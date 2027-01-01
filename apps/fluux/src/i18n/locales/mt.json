@@ -1381,6 +1381,7 @@
             "recoveryErrorDetails": "Dettalji tekniċi",
             "recoveryFailed": "Il-backup ma setax jiġi rrestawrat.",
             "keychainRetry": {
+                "locked": "Fluux ma jistax jaċċessa l-ġabra taċ-ċwievet ta’ macOS. Iftaħha u erġa’ pprova.",
                 "title": "Avvanzat: erġa’ staqsi lill-keychain",
                 "body": "macOS ċaħad l-aċċess għal din iċ-ċavetta fil-keychain, għalhekk iċ-ċavetta tibqa’ msakkra. Jekk m’għandekx backup, tista’ terġa’ tistaqsi lil macOS darba oħra. macOS jista’ jitlob il-password tal-keychain tal-login, li tista’ tkun password preċedenti ta’ dan il-Mac.",
                 "backupHint": "Jekk għandek kodiċi jew fajl ta’ backup, uża “{{action}}” minflok.",

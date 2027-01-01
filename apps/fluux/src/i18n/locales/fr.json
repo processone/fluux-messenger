@@ -1409,6 +1409,7 @@
             "recoveryErrorDetails": "Détails techniques",
             "recoveryFailed": "La sauvegarde n’a pas pu être restaurée.",
             "keychainRetry": {
+                "locked": "Fluux ne peut pas accéder au trousseau macOS. Déverrouillez-le et réessayez.",
                 "title": "Avancé : redemander au trousseau",
                 "body": "macOS a refusé l’accès à cette clé dans le trousseau, elle reste donc verrouillée. Si vous n’avez aucune sauvegarde, vous pouvez redemander à macOS. macOS peut demander le mot de passe de votre trousseau de session, qui peut être un ancien mot de passe de ce Mac.",
                 "backupHint": "Si vous avez un code ou un fichier de sauvegarde, utilisez plutôt « {{action}} ».",

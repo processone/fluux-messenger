@@ -1377,6 +1377,7 @@
             "recoveryErrorDetails": "Detalls tècnics",
             "recoveryFailed": "No s’ha pogut restaurar la còpia de seguretat.",
             "keychainRetry": {
+                "locked": "Fluux no pot accedir al clauer del macOS. Desbloquegeu-lo i torneu-ho a provar.",
                 "title": "Avançat: tornar a preguntar al clauer",
                 "body": "El macOS ha denegat l’accés a aquesta clau al clauer, així que la clau continua bloquejada. Si no tens cap còpia de seguretat, pots tornar a preguntar al macOS una vegada més. El macOS pot demanar la contrasenya del clauer d’inici de sessió, que pot ser una contrasenya anterior d’aquest Mac.",
                 "backupHint": "Si tens un codi o un fitxer de còpia de seguretat, fes servir «{{action}}» en lloc d’això.",

@@ -6,6 +6,7 @@ import { SettingsSection } from '@/components/ui/SettingsSection'
 import { SettingsDisclosure } from '@/components/ui/SettingsDisclosure'
 import { useConnection, useXMPPContext, getBareJid, isE2EEPluginError } from '@fluux/sdk'
 import { useEncryptionSettingsStore } from '@/stores/encryptionSettingsStore'
+import { retryKeychainAccess, keychainFailure } from '@/e2ee/keychainAccess'
 import { registerE2EEPlugins, unregisterE2EEPlugins } from '@/e2ee/registerPlugins'
 import {
   deleteOwnKey,
@@ -196,6 +197,27 @@ export function OpenPgpSettings() {
   } | null>(null)
 
   const online = status === 'online'
+  const keychainBlocked = platform().shell === 'desktop' && platform().os === 'macos' &&
+    (registrationError?.code === 'e2ee-keychain-refused' || registrationError?.code === 'e2ee-keychain-unavailable')
+  const [retryError, setRetryError] = useState<string | null>(null)
+  async function retryRegistration() {
+    const manager = client.e2ee
+    if (!online || !jid || !manager || !keychainBlocked || keychainRetryBusy) return
+    const account = getBareJid(jid)
+    const enabled = () => useEncryptionSettingsStore.getState().openpgpEnabled
+    setKeychainRetryBusy(true)
+    setRetryError(null)
+    try {
+      if (!await retryKeychainAccess(client, account, enabled)) return
+      await registerE2EEPlugins(client)
+      if (client.e2ee === manager && enabled() && manager.getPlugin('openpgp')) client.notifyE2EEKeyUnlocked()
+    } catch (error) {
+      if (client.e2ee === manager) setRetryError(keychainFailure(error)?.code === 'e2ee-keychain-refused'
+        ? 'settings.encryption.keychainRetry.refusedAgain' : 'settings.encryption.keychainRetry.failed')
+    } finally {
+      setKeychainRetryBusy(false)
+    }
+  }
   // A typed registration failure means no plugin got registered at all —
   // it outranks the web "locked" state, whose unlock flow needs a
   // registered plugin to act on.
@@ -1115,7 +1137,17 @@ export function OpenPgpSettings() {
                 {pluginStatus === 'ready' && t('settings.encryption.statusReady')}
                 {pluginStatus === 'generation-failed' &&
                   t('settings.encryption.statusGenerationFailed')}
-                {pluginStatus === 'registration-failed' &&
+                {pluginStatus === 'registration-failed' && keychainBlocked && (
+                  <div className="space-y-2">
+                    <p>{t('settings.encryption.keychainRetry.locked')}</p>
+                    {retryError && <p role="alert">{t(retryError)}</p>}
+                    <button type="button" disabled={keychainRetryBusy} onClick={() => void retryRegistration()}
+                      className="px-3 py-2 text-sm rounded-lg bg-fluux-hover text-fluux-text hover:bg-fluux-active disabled:opacity-60">
+                      {t(keychainRetryBusy ? 'settings.encryption.keychainRetry.busy' : 'settings.encryption.keychainRetry.action')}
+                    </button>
+                  </div>
+                )}
+                {pluginStatus === 'registration-failed' && !keychainBlocked &&
                   (registrationError?.code === 'pep-unsupported'
                     ? t('settings.encryption.statusPepUnsupported')
                     : t('settings.encryption.statusRegistrationFailed', {
