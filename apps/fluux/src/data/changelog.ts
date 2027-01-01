@@ -40,10 +40,6 @@ export const changelog: ChangelogEntry[] = [
         'The sign-in form now flags an address with a slash before the @, such as team/x@example.com, and does not try to connect with it.',
         'On iPhone, macOS, Windows and Linux, signing out or signing in with Remember me unticked now erases every password saved with Remember me, including one saved for an account you used before switching to another and one still being saved as you signed out. Passwords an earlier version left behind go too. The sign-in form shown after you sign out no longer fills in a saved password. While a password saved earlier cannot be removed, Fluux saves no new one and tells you how to try again, and it also tells you when it could not make sure a password would be removed',
         'On iPhone, macOS, Windows and Linux, the sign-in form no longer sends a saved password to another account or server. Changing the account or the server, by typing or by opening a sign-in link, empties the password field unless you typed the password yourself. After you try to sign in to another account, Fluux no longer signs back in to the earlier one when it starts or reloads, even if that sign-in or saving its password failed, and the sign-in form no longer fills in the earlier password. On iPhone, when Fluux cannot save which account you chose, it says so and does not sign in.',
-      ],
-    }, {
-      type: 'fixed',
-      items: [
         'Desktop remembers refused OMEMO and OMEMO 2 fingerprints in the system keychain. If you lose your profile, they stay blocked on the same computer when the keychain and profile location are unchanged. Erasing OMEMO data clears these refusals too.',
         'After restoring your OpenPGP private key, Fluux recovers contact keys you explicitly refused if those decisions were synced to your server.',
         'Desktop remembers which accounts have saved trust data. If the OMEMO or OpenPGP storage folder disappears, Fluux blocks that method until you restore the data or explicitly reset it.',
