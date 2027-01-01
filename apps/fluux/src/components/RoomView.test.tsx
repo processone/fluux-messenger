@@ -162,7 +162,6 @@ vi.mock('@fluux/sdk', async (importOriginal) => ({
   savedStore: (await importOriginal<typeof import('@fluux/sdk')>()).savedStore,
   // On desktop the message list subscribes to live arrivals; keep the real chat store.
   chatStore: (await importOriginal<typeof import('@fluux/sdk')>()).chatStore,
-  isEncryptedSource: (await importOriginal<typeof import('@fluux/sdk')>()).isEncryptedSource,
   findRoomMessageLink: (await importOriginal<typeof import('@fluux/sdk')>()).findRoomMessageLink,
   getResource: (await importOriginal<typeof import('@fluux/sdk')>()).getResource,
   findMentionRanges: (await importOriginal<typeof import('@fluux/sdk')>()).findMentionRanges,
@@ -741,6 +740,25 @@ describe('RoomView', () => {
       restorePlatform()
       unmount()
       setRoomOmemo(mockAccount, mockActiveRoom.jid, false)
+      mockAccount = null
+    }
+  })
+
+  // Private room OMEMO is documented for desktops only, although phones register OMEMO for one-to-one chats.
+  it.each([
+    { shell: 'desktop', os: 'macos', offered: true },
+    { shell: 'mobile', os: 'ios', offered: false },
+    { shell: 'web', os: 'macos', offered: false },
+  ] as const)('shows room protection on $shell: $offered', async ({ offered, ...host }) => {
+    mockAccount = 'me@example.com'
+    mockActiveRoom = createRoom({ omemoEligible: true })
+    const restorePlatform = setPlatformForTesting(host)
+    const { unmount } = render(<RoomView />)
+    try {
+      expect(!!screen.queryByRole('button', { name: /OMEMO/ })).toBe(offered)
+    } finally {
+      restorePlatform()
+      unmount()
       mockAccount = null
     }
   })

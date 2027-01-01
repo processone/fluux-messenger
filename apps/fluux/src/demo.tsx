@@ -39,7 +39,6 @@ import { WindowControls } from './components/WindowControls'
 import { ROUTER_USE_TRANSITIONS } from './config/routerTransitions'
 import { DemoTutorialProvider } from './demo/tutorial/DemoTutorialProvider'
 import { ROOM_OMEMO_PREFIX } from './e2ee/roomOmemoPolicy'
-import { ROOM_JID } from './demo/constants'
 import { buildDemoData, buildDemoAnimation } from './demo/demoData'
 import { buildShowcaseData, seedShowcaseSaved, SHOWCASE_SELF_NAME } from './demo/showcase'
 import { DESIGN_ROOM, EMMA } from './demo/showcase/constants'
@@ -139,11 +138,6 @@ const demoAnimation = showcaseScene ? [] : buildDemoAnimation()
 if (params.get('perf') === '1' && params.has('cachedChats')) setDemoStorageScope(demoData.self.jid)
 const demoClient = new DemoClient()
 demoClient.populateDemo(demoData)
-// Exercise the unavailable-plugin state without simulating encryption in the web demo.
-if (params.get('roomOmemo') === '1') {
-  setDemoStorageScope(demoData.self.jid)
-  roomStore.getState().updateRoom(ROOM_JID, { isPrivate: true, isNonAnonymous: true, omemoEligible: true })
-}
 if (showcaseScene) {
   connectionStore.getState().setOwnNickname(SHOWCASE_SELF_NAME)
   seedShowcaseSaved(demoData)

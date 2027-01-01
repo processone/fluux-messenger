@@ -1,6 +1,7 @@
 import { SessionRepairNotice } from './SessionRepairNotice'
 import { RoomOmemoControl } from './RoomOmemoControl'
 import { requiresRoomOmemo, useRoomOmemoPolicy } from '@/e2ee/roomOmemoPolicy'
+import { roomOmemoOffered } from '@/e2ee/omemoAvailability'
 import { iosHaptic } from '@/platform/ios/haptics'
 import { isSpamModerated } from '@/utils/spamModeration'
 import { SpamModerationOption } from './SpamModerationOption'
@@ -466,7 +467,7 @@ export function RoomView({ onBack, mainContentRef, composerRef, showOccupants = 
         }
         aboveList={
           <>
-          {membershipPhase === 'joined' && activeRoom.omemoEligible && account && (
+          {membershipPhase === 'joined' && roomOmemoOffered() && activeRoom.omemoEligible && account && (
             <SessionRepairNotice account={account} conversation={activeRoom.jid} />
           )}
           {bulkModerationRoomJid === activeRoom.jid && (
@@ -549,7 +550,7 @@ export function RoomView({ onBack, mainContentRef, composerRef, showOccupants = 
               <RoomVoiceControls room={activeRoom} isConnected={thread.isConnected} allowWhisper={!!whisperTarget}>
                 <RoomMessageInput
                   {...thread.composerProps}
-                  protectionAccount={activeRoom.omemoEligible || protectedRoom ? account : null}
+                  protectionAccount={roomOmemoOffered() && (activeRoom.omemoEligible || protectedRoom) ? account : null}
                   protection={protection}
                   onShowProfile={onShowProfile}
                   key={activeRoom.jid}

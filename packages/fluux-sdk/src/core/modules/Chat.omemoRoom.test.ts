@@ -23,7 +23,7 @@ function setup() {
   const plugin = { prepareOmemoRoomText }
   const manager = {
     getPlugin: () => plugin, getAccountJid: () => sender, isForcedPlaintext: () => false,
-    getPinnedStrategy: () => state.pinned ? 'omemo:2' : null,
+    getPinnedStrategy: () => state.pinned ? 'omemo:2' : null, roomOmemo: true,
   }
   const resolve = vi.fn(async () => ({
     status: 'ready', roomJid: room, account: sender, jids: [sender, 'peer@example.org'], isCurrent: () => state.current,
@@ -38,7 +38,7 @@ function setup() {
     },
   } as unknown as ModuleDependencies
   const chat = new Chat(deps, new MAM(deps))
-  return { chat, wire, state, resolve, record, prepareOmemoRoomText, stores }
+  return { chat, wire, state, resolve, record, prepareOmemoRoomText, stores, manager }
 }
 
 describe('pinned OMEMO rooms', () => {
@@ -51,6 +51,15 @@ describe('pinned OMEMO rooms', () => {
     } as unknown as ModuleDependencies, {} as MAM)
     await expect(chat.sendMessage(room, text)).rejects.toMatchObject({ name: 'E2EEEncryptionRequiredError' })
     expect(sendStanza).not.toHaveBeenCalled()
+  })
+
+  // Private room OMEMO is desktop-only; a phone's OMEMO plugin encrypts direct chats alone.
+  it('writes no room text where the host does not offer room OMEMO', async () => {
+    const { chat, wire, manager, prepareOmemoRoomText } = setup()
+    manager.roomOmemo = false
+    await expect(chat.sendMessage(room, text, { requireOmemoRoom: true })).rejects.toMatchObject({ name: 'E2EEEncryptionRequiredError' })
+    expect(prepareOmemoRoomText).not.toHaveBeenCalled()
+    expect(wire).toHaveLength(0)
   })
 
   it('writes one groupchat with a stable origin, no original text or public references', async () => {

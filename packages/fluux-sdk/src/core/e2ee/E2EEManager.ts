@@ -69,6 +69,11 @@ export interface E2EEManagerOptions {
   getFullJid?: () => string | null
   /** Whether `peer` is someone this account knows; the live key check ignores requests from anyone else. */
   isContact?: (peer: BareJID) => boolean
+  /**
+   * Whether this host offers OMEMO in rooms. Without it, room ciphertext reads
+   * as an unsupported method, as on a host without OMEMO, and no room text is encrypted.
+   */
+  roomOmemo?: boolean
 }
 
 /** Listener for plugin-driven security-context upgrades. See {@link E2EEManager.onSecurityContextUpdated}. */
@@ -183,8 +188,11 @@ export class E2EEManager {
   // until something else (encrypt path, conversation open) probes the peer.
   private readonly pendingPeerKeyChanges = new Map<string, Set<BareJID>>()
   private readonly sasExchange: SasExchange
+  /** See {@link E2EEManagerOptions.roomOmemo}. */
+  readonly roomOmemo: boolean
 
   constructor(options: E2EEManagerOptions) {
+    this.roomOmemo = options.roomOmemo === true
     this.storage = options.storage
     this.xmpp = options.xmpp
     this.account = options.account

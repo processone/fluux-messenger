@@ -339,6 +339,11 @@ export async function decryptStanzaInPlace(
   source: InboundSource = 'live',
   options: DecryptOptions = {},
 ): Promise<DecryptInPlaceResult> {
+  if (isRoomOmemo(stanza) && !manager.roomOmemo) {
+    // The OMEMO plugin may be registered for direct chats; room text still shows the sender's fallback body.
+    const disposition = recordUnclaimedEME(stanza, true, { peer: senderPeer, source, entityKind: 'room' })
+    return disposition.kind === 'unsupported' ? { attempted: false, unsupportedEncryption: disposition.info } : { attempted: false }
+  }
   if (!isRoomOmemo(stanza) || (!stanzaHasE2EEClaim(stanza, manager) && isUnsupportedNamespace(manager, OMEMO2_NAMESPACE))) {
     return decryptContent(stanza, manager, senderPeer, source, options)
   }

@@ -3679,7 +3679,7 @@ export class MAM extends BaseModule {
       // live path's no-manager handling: stash an EME-tagged payload for
       // deferred retry so it self-heals (decrypts, or is tagged unsupported)
       // once a manager + plugin come online.
-      if (isRoomOmemo(messageEl)) deferRoomOmemo(messageEl, peer, 'archive', { archiveId })
+      if (isRoomOmemo(messageEl) && this.deps.requiresRoomOmemo) deferRoomOmemo(messageEl, peer, 'archive', { archiveId })
       else recordUnclaimedEME(messageEl, false, { peer, source: 'archive', entityKind })
       return false
     }

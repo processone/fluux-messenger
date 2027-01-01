@@ -95,6 +95,8 @@ describe('imported shares', () => {
     const api = inbox()
     vi.mocked(api.file).mockResolvedValue(new File(['x'], 'test.pdf'))
     setRoomOmemo(mocks.account, jid, true)
+    // Room protection exists on desktop only, where macOS receives shared files.
+    const restorePlatform = setPlatformForTesting({ shell: 'desktop', os: 'macos' })
     const { unmount } = render(<ShareInbox api={api} />)
     try {
       fireEvent.click(await screen.findByRole('button', { name: 'Room' }))
@@ -104,6 +106,7 @@ describe('imported shares', () => {
       expect(mocks.upload).not.toHaveBeenCalled()
     } finally {
       unmount()
+      restorePlatform()
       setRoomOmemo(mocks.account, jid, false)
     }
   })

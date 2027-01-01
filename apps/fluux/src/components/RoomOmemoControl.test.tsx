@@ -128,15 +128,3 @@ it('previews a version before enabling and keeps protection when the selected ve
   expect(requiresRoomOmemo(account, room)).toBe(true)
   expect(ready).toHaveBeenLastCalledWith(false)
 })
-
-// Private room OMEMO is documented for desktops only, although phones now register OMEMO for one-to-one chats.
-it('keeps room protection unavailable on a phone where OMEMO is registered', async () => {
-  restorePlatform()
-  restorePlatform = setPlatformForTesting({ shell: 'mobile', os: 'android' })
-  render(<Control />)
-  fireEvent.click(screen.getByRole('button', { name: /OMEMO/ }))
-  expect(await screen.findByText('contacts.encryption.unavailableNowTitle')).toBeTruthy()
-  expect(screen.getByRole('combobox', { name: 'rooms.omemoProtocol' }).hasAttribute('disabled')).toBe(true)
-  expect(screen.getByText('settings.encryption.omemo.label').hasAttribute('disabled')).toBe(true)
-  expect(resolve).not.toHaveBeenCalled()
-})

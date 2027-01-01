@@ -1,10 +1,18 @@
-import { afterEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { setPlatformForTesting } from '@/platform'
+import { bootNativeLocalStorage, nativeStorageReadFailed } from '@/utils/nativeLocalStorage'
 import { requiresRoomOmemo, roomProtocol, setRoomOmemo } from './roomOmemoPolicy'
 
 const account = 'me@example.org'
 const room = 'team@conference.example.org'
+let restorePlatform: () => void
+beforeEach(() => {
+  restorePlatform = setPlatformForTesting({ shell: 'desktop', os: 'macos' })
+})
 afterEach(() => {
+  restorePlatform()
   vi.unstubAllGlobals()
+  vi.restoreAllMocks()
   localStorage.clear()
 })
 
@@ -36,4 +44,19 @@ it('never authorizes plaintext when storage cannot be read', () => {
   vi.stubGlobal('localStorage', { getItem() { throw new Error('unavailable') } })
   expect(roomProtocol(account, room)).toBe('blocked')
   expect(requiresRoomOmemo(account, room)).toBe(true)
+})
+
+// Private room text is desktop-only: an iPhone whose native store failed to load still sends ordinary room messages.
+it.each([
+  { shell: 'mobile', os: 'ios' },
+  { shell: 'web', os: 'macos' },
+] as const)('leaves rooms unprotected on $shell where storage cannot be read', async host => {
+  restorePlatform()
+  restorePlatform = setPlatformForTesting(host)
+  vi.stubGlobal('localStorage', { getItem: () => 'omemo2' })
+  vi.spyOn(console, 'error').mockImplementation(() => {})
+  await bootNativeLocalStorage({ load: () => Promise.reject(new Error('unavailable')), apply: async () => {} })
+  expect(nativeStorageReadFailed(localStorage)).toBe(true)
+  expect(requiresRoomOmemo(account, room)).toBe(false)
+  expect(roomProtocol(account, room)).toBeUndefined()
 })

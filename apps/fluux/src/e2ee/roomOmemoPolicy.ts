@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from 'react'
 
 import { nativeStorageReadFailed } from '@/utils/nativeLocalStorage'
+import { roomOmemoOffered } from './omemoAvailability'
 
 export const ROOM_OMEMO_PREFIX = 'fluux:room-omemo:'
 // The demo shares an origin with the app but never accesses its protection choices.
@@ -10,6 +11,8 @@ const changed = 'fluux:room-omemo-changed'
 
 export type RoomProtocol = 'omemo2' | 'legacy'
 function read(account: string, room: string): RoomProtocol | 'off' | 'required' | 'unknown' {
+  // Where rooms are never protected, an unreadable store cannot block ordinary room sends.
+  if (!roomOmemoOffered()) return 'off'
   try {
     const store = storage()
     if (nativeStorageReadFailed(store)) return 'unknown'

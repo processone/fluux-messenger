@@ -672,7 +672,7 @@ export class Chat extends BaseModule {
   ): boolean {
     const manager = this.deps.getE2EEManager?.()
     if (!manager || !stanzaHasE2EEClaim(stanza, manager)) {
-      if (isRoomOmemo(stanza)) {
+      if (isRoomOmemo(stanza) && this.deps.requiresRoomOmemo) {
         const room = getBareJid(stanza.attrs.from ?? '')
         this.deps.flushRoomOccupants?.(room)
         deferRoomOmemo(stanza, room, 'live', { roomStore: this.deps.stores?.room, historicalDelivery: !!context.delayEl }, manager)
@@ -727,7 +727,7 @@ export class Chat extends BaseModule {
     try {
       const current = () => scope.isCurrent() && jid === this.deps.getCurrentJid() && manager === this.deps.getE2EEManager?.()
       const nick = getResource(stanza.attrs.from ?? '')
-      if (isRoomOmemo(stanza)) this.deps.flushRoomOccupants?.(peer)
+      if (isRoomOmemo(stanza) && manager.roomOmemo) this.deps.flushRoomOccupants?.(peer)
       await decryptStanzaInPlace(stanza, manager, peer, 'live', {
         roomStore: this.deps.stores?.room,
         isSelfOutgoing, historicalDelivery: !!delayed, presenceHidden, entityKind: this.badgeEntityKind(stanza),
@@ -1155,7 +1155,7 @@ export class Chat extends BaseModule {
     const manager = this.deps.getE2EEManager?.()
     const plugin = manager?.getPlugin('omemo:2')
     const resolve = this.deps.resolveOmemoRecipients
-    if (!body || !id || to !== target.room || !manager || !plugin?.prepareOmemoRoomText || !resolve ||
+    if (!body || !id || to !== target.room || !manager?.roomOmemo || !plugin?.prepareOmemoRoomText || !resolve ||
         !this.isOmemoRoom(to) || manager.isForcedPlaintext(target)) throw blocked()
     const session = this.captureQuery()
     const current = () => session.isCurrent() && manager.getPlugin('omemo:2') === plugin &&

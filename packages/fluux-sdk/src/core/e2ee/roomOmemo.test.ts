@@ -21,12 +21,25 @@ function setup(version = 'omemo2') {
     securityContext: { protocolId: 'omemo:2', trust: 'tofu', authenticatedDevice: { jid: author, deviceId: '1', fingerprint: 'fp' } },
   }))
   const manager = {
-    getAccountJid: () => 'me@example.org',
+    getAccountJid: () => 'me@example.org', roomOmemo: true,
     claimInbound: (el: { name: string }) => el.name === 'encrypted' ? { plugin, payload: { stanzaElement: el } } : null,
     decryptArchive: decrypt, decryptInbound: decrypt,
   } as unknown as E2EEManager
   return { stanza, manager, decrypt }
 }
+
+// Private room OMEMO is desktop-only: a phone registers the OMEMO plugin for direct chats, and room text keeps its fallback body.
+it.each([['live', 'omemo2'], ['archive', 'legacy']] as const)(
+  'reads %s %s room ciphertext as unsupported where the host does not offer room OMEMO', async (source, version) => {
+    const { stanza, manager, decrypt } = setup(version)
+    Object.assign(manager, { roomOmemo: false })
+    stanza.children.push(xml('x', { xmlns: NS_MUC_USER }, xml('item', { jid: author })))
+    const result = await decryptStanzaInPlace(stanza, manager, room, source)
+    expect(decrypt).not.toHaveBeenCalled()
+    expect(result.unsupportedEncryption?.namespace).toBe(version === 'legacy' ? 'eu.siacs.conversations.axolotl' : 'urn:xmpp:omemo:2')
+    expect(stanza.getChildText('body')).toBe('public fallback')
+    expect(readStashedEncryptedPayload(stanza)).toBeUndefined()
+  })
 
 it('uses current presence instead of an author supplied by a live message', async () => {
   const { stanza, manager, decrypt } = setup()

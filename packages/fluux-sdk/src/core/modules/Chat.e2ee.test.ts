@@ -12,7 +12,7 @@ import type { Element } from '@xmpp/client'
 import { Chat } from './Chat'
 import * as uuid from '../../utils/uuid'
 import { sortMessagesByTimestamp } from '../../stores/shared/messageArrayUtils'
-import { createMockStores } from '../test-utils'
+import { createMockRoom, createMockStores } from '../test-utils'
 import { connectionStore } from '../../stores/connectionStore'
 import { MAM } from './MAM'
 import type { ModuleDependencies } from './BaseModule'
@@ -1389,7 +1389,7 @@ describe('Chat E2EE wiring', () => {
     /**
      * Helper: build deps with no E2EE manager at all (getE2EEManager returns null).
      */
-    function makeDepsNoManager(jid: string) {
+    function makeDepsNoManager(jid: string, extra: Partial<ModuleDependencies> = {}) {
       const emitted: unknown[] = []
       const sdkEmitted: unknown[] = []
       const deps: ModuleDependencies = {
@@ -1406,6 +1406,7 @@ describe('Chat E2EE wiring', () => {
         },
         getXmpp: () => null,
         getE2EEManager: () => null,
+        ...extra,
       }
       return { deps, emitted, sdkEmitted }
     }
@@ -1433,6 +1434,31 @@ describe('Chat E2EE wiring', () => {
       expect(chatMessageEvent!.payload.message.encryptedPayload).toBeDefined()
       expect(chatMessageEvent!.payload.message.encryptedPayload).toContain('urn:xmpp:openpgp:0')
       expect(chatMessageEvent!.payload.message.body).toBe('[OpenPGP-encrypted message]')
+    })
+
+    // Private room OMEMO is desktop-only: where rooms are never protected, room ciphertext keeps its fallback like a direct chat.
+    it.each([
+      { host: 'offers room OMEMO', extra: { requiresRoomOmemo: () => false }, fallback: false },
+      { host: 'does not offer room OMEMO', extra: {}, fallback: true },
+    ])('stashes live room ciphertext for retry where the host $host', async ({ extra, fallback }) => {
+      const stores = createMockStores()
+      stores.room.getRoom.mockReturnValue(createMockRoom('team@conference.example.com', { joined: true }))
+      const built = makeDepsNoManager('me@example.com', { ...extra, stores })
+      const noManagerChat = new Chat(built.deps, new MAM(built.deps))
+      noManagerChat.handle(xml(
+        'message',
+        { from: 'team@conference.example.com/alice', to: 'me@example.com', type: 'groupchat', id: 'm-deferred-room' },
+        xml('body', {}, 'This message is OMEMO encrypted.'),
+        xml('encrypted', { xmlns: 'urn:xmpp:omemo:2' }, xml('header', { sid: '777' }), xml('payload', {}, 'AAAA')),
+        xml('encryption', { xmlns: 'urn:xmpp:eme:0', namespace: 'urn:xmpp:omemo:2', name: 'OMEMO' }),
+      ))
+      await new Promise((r) => setTimeout(r, 0))
+
+      const roomMessageEvent = built.sdkEmitted.find(
+        (e) => (e as { event: string }).event === 'room:message',
+      ) as { payload: { message: { body: string; encryptedPayload?: string } } } | undefined
+      expect(roomMessageEvent!.payload.message.encryptedPayload).toContain('urn:xmpp:omemo:2')
+      expect(roomMessageEvent!.payload.message.body === 'This message is OMEMO encrypted.').toBe(fallback)
     })
 
     it('does not set encryptedPayload on a plain message without EME', async () => {

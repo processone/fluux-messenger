@@ -4,7 +4,6 @@ import { ChevronRight, LockKeyhole, LockKeyholeOpen, ShieldAlert } from 'lucide-
 import { getStorageScopeJid, useXMPPContext, type OmemoRoomDevices, type OmemoRoomDeviceIssue } from '@fluux/sdk'
 import { setRoomOmemo, type RoomProtocol, type useRoomOmemoPolicy } from '@/e2ee/roomOmemoPolicy'
 import { useEncryptionSettingsStore } from '@/stores/encryptionSettingsStore'
-import { platform } from '@/platform'
 import { ModalShell } from './ModalShell'
 import { ConfirmDialog } from './ConfirmDialog'
 
@@ -44,9 +43,7 @@ function canRetryDiscovery(result: OmemoRoomDevices): boolean {
 export function RoomOmemoControl({ account, room, policy, connected, revision, onReady, onShowProfile }: Props) {
   const { t } = useTranslation()
   const { client } = useXMPPContext()
-  // Room protection is offered on desktop only. Phones register OMEMO for one-to-one
-  // chats, but private room text has not been qualified there.
-  const registered = useEncryptionSettingsStore(s => s.omemoEnabled && s.omemoRegistered) && platform().shell === 'desktop'
+  const registered = useEncryptionSettingsStore(s => s.omemoEnabled && s.omemoRegistered)
   const [open, setOpen] = useState(false)
   const [confirm, setConfirm] = useState(false)
   const [failed, setFailed] = useState(false)
@@ -175,7 +172,6 @@ export function RoomOmemoControl({ account, room, policy, connected, revision, o
         <div role="status" className="mt-3">
           {failed || policy === 'unknown' ? t('contacts.encryption.unavailableNowTitle')
             : !connected ? t('settings.encryption.omemoDevices.offline')
-            : !registered && platform().shell !== 'desktop' ? t('contacts.encryption.unavailableNowTitle')
             : !registered ? t('settings.categories.encryption') + ' → ' + t('settings.encryption.omemo.label')
             : checking ? t('settings.encryption.omemoDevices.loading')
             : mixed ? t('rooms.omemoMixed')

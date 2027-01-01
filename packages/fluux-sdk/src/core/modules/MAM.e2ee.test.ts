@@ -146,7 +146,7 @@ function makeHarness(options: {
  * Variant of makeHarness where getE2EEManager returns undefined.
  * Used to test the no-manager early-return path in decryptArchiveEntryIfNeeded.
  */
-function makeHarnessNoManager(jid: string): TestHarness {
+function makeHarnessNoManager(jid: string, extra: Partial<ModuleDependencies> = {}): TestHarness {
   const collectors = new Map<string, (stanza: Element) => void>()
   const emitted: { event: string; payload: Record<string, unknown> }[] = []
   let pendingResolve: ((value: Element) => void) | null = null
@@ -175,6 +175,7 @@ function makeHarnessNoManager(jid: string): TestHarness {
       collectors.set(queryId, collector)
       return () => collectors.delete(queryId)
     },
+    ...extra,
   }
 
   const mam = new MAM(deps)
@@ -807,6 +808,30 @@ describe('MAM E2EE wiring', () => {
       expect(msg.unsupportedEncryption).toBeUndefined()
       // Fallback body must be preserved.
       expect(msg.body).toBe('I sent you an OMEMO-encrypted message but your client does not seem to support that.')
+    })
+
+    // Private room OMEMO is desktop-only: where rooms are never protected, room ciphertext keeps its fallback like a direct chat.
+    it.each([
+      { host: 'offers room OMEMO', extra: { requiresRoomOmemo: () => false }, fallback: false },
+      { host: 'does not offer room OMEMO', extra: {}, fallback: true },
+    ])('stashes a room archive entry for retry where the host $host', async ({ extra, fallback }) => {
+      const roomHarness = makeHarnessNoManager(ME, extra)
+      const ROOM = 'room@conference.example.com'
+      const forwardedMessage = xml('message', { from: ROOM + '/alice', to: ME, type: 'groupchat', id: 'mam-no-mgr-room' },
+        xml('body', {}, 'This message is OMEMO encrypted.'),
+        xml('encrypted', { xmlns: 'urn:xmpp:omemo:2' }, xml('header', { sid: '777' }), xml('payload', {}, 'AAAA')))
+      const archiveEntry = buildMAMResult({ archiveId: 'arch-no-mgr-room', forwardedMessage })
+
+      const resultPromise = roomHarness.mam.queryRoomArchive({ roomJid: ROOM, max: 10 })
+      await roomHarness.iqPending()
+      const [queryId, collector] = [...roomHarness.collectors.entries()][0]
+      archiveEntry.getChild('result', 'urn:xmpp:mam:2')!.attrs.queryid = queryId
+      collector(archiveEntry)
+      roomHarness.resolveNextIQ(xml('iq', {}, xml('fin', { xmlns: 'urn:xmpp:mam:2', complete: 'true' })))
+      const [msg] = (await resultPromise).messages
+
+      expect(msg.encryptedPayload).toContain('urn:xmpp:omemo:2')
+      expect(msg.body === 'This message is OMEMO encrypted.').toBe(fallback)
     })
 
     it('does NOT stash encryptedPayload for a cleartext archive entry when manager is absent', async () => {

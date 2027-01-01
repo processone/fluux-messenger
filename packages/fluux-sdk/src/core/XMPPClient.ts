@@ -795,7 +795,7 @@ export class XMPPClient {
       registerMAMCollector: (queryId: string, collector: (stanza: Element) => void) => this.registerMAMCollector(queryId, collector),
       privacyOptions: this.privacyOptions,
       getE2EEManager: () => this.e2ee,
-      requiresRoomOmemo: (room: string) => this.roomProtectionRequired(room),
+      ...(this.requiresRoomOmemo && { requiresRoomOmemo: (room: string) => this.roomProtectionRequired(room) }),
       resolveOmemoRecipients: (room: string) => this.rooms.resolveOmemoRecipients(room),
       getOmemoOutboxStorage: () => this.e2eeStorageByPlugin.get('omemo:2'),
       getBurstStorage: () => this.e2eeStorageByPlugin.get('omemo:2') ?? this.e2eeStorageBackend,
@@ -2081,6 +2081,7 @@ export class XMPPClient {
       getFullJid: () => this.getXmpp()?.jid?.toString() ?? null,
       isContact: (peer) => this.stores?.roster.hasContact(peer) ?? false,
       ...(this.e2eePlugins && { expectedPlugins: this.e2eePlugins }),
+      roomOmemo: !!this.requiresRoomOmemo,
     })
     this.e2ee = manager
     this.configureE2EE?.(manager)

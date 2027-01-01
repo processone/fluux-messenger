@@ -33,7 +33,7 @@ import { sweepExpiredPassphrases } from '@fluux/openpgp-plugin'
 import { prepareAccountEncryption } from './e2ee/sealedAccountIdentity'
 import { requiresRoomOmemo } from './e2ee/roomOmemoPolicy'
 import { assertPlaintextWithoutE2EE } from './e2ee/encryptionSendPolicy'
-import { supportsOmemoEndpoint } from './e2ee/omemoAvailability'
+import { roomOmemoOffered, supportsOmemoEndpoint } from './e2ee/omemoAvailability'
 import { E2EE_PLUGIN_IDS, configureAccountEncryption } from './e2ee/registerPlugins'
 import { getReconnectIntent } from './utils/reconnectIntent'
 import { captureWebLoginPrefill } from './utils/loginPrefillSources'
@@ -206,7 +206,7 @@ const renderApp = () => ReactDOM.createRoot(document.getElementById('root')!).re
         shouldAutoReconnect={() => getReconnectIntent() === 'active'}
         e2eePlugins={E2EE_PLUGIN_IDS}
         configureE2EE={configureAccountEncryption}
-        requiresRoomOmemo={requiresRoomOmemo}
+        requiresRoomOmemo={roomOmemoOffered() ? requiresRoomOmemo : undefined}
         prepareAccountEncryption={supportsOmemoEndpoint() ? prepareAccountEncryption : undefined}
         assertPlaintextWithoutE2EE={assertPlaintextWithoutE2EE}
       >
