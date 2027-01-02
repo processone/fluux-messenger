@@ -230,13 +230,28 @@ describe('room link reader previews', () => {
     const other = { ...target, id: target.stanzaId!, stanzaId: '1731490000123500', body: 'Another room update' }
     show()
     await screen.findByText(target.body)
-    await act(async () => events.emit('room:message-updated', { roomJid: jid, messageId: other.id, target: other,
+    await act(async () => events.emit('room:message-updated', { roomJid: jid, messageId: other.id, selection: other,
       updates: { isRetracted: true, retractedAt: new Date(), body: '' } }))
     expect(screen.getByText(target.body)).toBeTruthy()
     expect(screen.queryByText('Message deleted')).toBeNull()
-    await act(async () => events.emit('room:message-updated', { roomJid: jid, messageId: target.id, target,
+    await act(async () => events.emit('room:message-updated', { roomJid: jid, messageId: target.id, selection: target,
       updates: { isRetracted: true, retractedAt: new Date(), body: '' } }))
     expect(await screen.findByText('Message deleted')).toBeTruthy()
+  })
+
+  it('keeps a detached quote when its author edits a different, unarchived message with the same client ID', async () => {
+    roomStore.getState().addRoom(room)
+    const other = { ...target, stanzaId: undefined, body: 'A later room update', timestamp: new Date('2026-05-01T11:00:00Z') }
+    resolveTarget.mockResolvedValue({ kind: 'found', message: other })
+    show()
+    await screen.findByText(target.body)
+    await act(async () => events.emit('room:message-updated', { roomJid: jid, messageId: other.id, target: other,
+      correctionActor: { actorJid: other.from, actorOccupantId: other.occupantId },
+      updates: { body: 'The later update, revised', isEdited: true, liveCorrection: true,
+        correctionRevision: { ids: ['origin:later-revision'], supersedes: [], receiveOrder: { session: 'room-preview', sequence: 1 } } } }))
+    expect(screen.queryByText('The later update, revised')).toBeNull()
+    expect(screen.getByText(target.body)).toBeTruthy()
+    expect(resolveTarget).toHaveBeenCalledWith(expect.objectContaining({ stanzaId: target.stanzaId }), other.id, expect.anything())
   })
 
   it('aborts the reader request when its quote is unmounted', async () => {

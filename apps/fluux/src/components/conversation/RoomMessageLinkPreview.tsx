@@ -53,8 +53,8 @@ export function useRoomMessagePreview(target: RoomMessageLink) {
   const project = useCallback(async (message: RoomMessage, event: QuoteUpdate, signal: AbortSignal): Promise<PreviewResult> => {
     // A retraction naming the quote below its archive ID, or its edit's, may name another message too: it leaves the quote as it is.
     if (!('updates' in event) && !namesRoomArchiveId(message, event.targetId)) return { kind: 'found', message }
-    // An update that names its row applies only to that row, whatever other message shares its reference.
-    const selected = 'updates' in event ? event.target : undefined
+    // A deletion that names its row applies only to that row, whatever other message shares its reference.
+    const selected = 'updates' in event ? event.selection : undefined
     if (selected && !event.canonicalTarget && findRoomMessageIndex([message], selected) === -1) return { kind: 'found', message }
     const target = event.canonicalTarget ? { kind: 'found' as const, message: event.canonicalTarget }
       : selected ? { kind: 'found' as const, message }

@@ -2357,7 +2357,7 @@ export class Chat extends BaseModule {
     if (type === 'groupchat') {
       const selected = roomTarget?.resident ?? roomTarget?.row
       if (selected) {
-        this.deps.emitSDK('room:message-updated', { roomJid: to, messageId: originalMessageId, target: selected, updates })
+        this.deps.emitSDK('room:message-updated', { roomJid: to, messageId: originalMessageId, selection: selected, updates })
       }
     } else {
       if (originalChatMessage || typeof target !== 'string') {
@@ -3132,7 +3132,7 @@ export class Chat extends BaseModule {
       const retractionData = applyRetraction(!!original)
       if (retractionData && original) {
         shareInboundRecovery(stanza, retractionData)
-        this.deps.emitSDK('room:message-updated', { roomJid: conversationId, messageId: originalId, target: original, updates: retractionData })
+        this.deps.emitSDK('room:message-updated', { roomJid: conversationId, messageId: originalId, selection: original, updates: retractionData })
       } else if (resolution.status !== 'none' || !resolution.authoritative || resolution.rung !== 0) {
         const pending = {
           roomJid: conversationId,

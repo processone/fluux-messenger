@@ -3621,7 +3621,7 @@ export class MAM extends BaseModule {
       }
       if (retraction.roomTarget) {
         this.deps.emitSDK('room:message-updated', {
-          roomJid, messageId: retraction.targetId, target: retraction.roomTarget,
+          roomJid, messageId: retraction.targetId, selection: retraction.roomTarget,
           updates: { isRetracted: true, retractedAt: retraction.roomTarget.retractedAt ?? new Date() },
         })
         continue

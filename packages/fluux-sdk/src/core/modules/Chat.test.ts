@@ -3293,7 +3293,7 @@ describe('XMPPClient Message', () => {
       expect(emitSDKSpy).toHaveBeenCalledWith('room:message-updated', {
         roomJid: 'room@conference.example.com',
         messageId: 'original-room-msg-456',
-        target: original,
+        selection: original,
         updates: expect.objectContaining({
           isRetracted: true,
           retractedAt: expect.any(Date),
@@ -4085,7 +4085,7 @@ describe('XMPPClient Message', () => {
       expect(emitSDKSpy).toHaveBeenCalledWith('room:message-updated', {
         roomJid: 'room@conference.example.com',
         messageId: 'server-stanza-id-999',
-        target: original,
+        selection: original,
         updates: {
           isRetracted: true,
           retractedAt: expect.any(Date),

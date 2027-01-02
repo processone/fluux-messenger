@@ -493,12 +493,10 @@ export interface RoomEvents {
   'room:message-updated': {
     roomJid: string
     messageId: string
-    /**
-     * The row the update applies to, as the sender resolved it; the store then updates that row
-     * instead of resolving messageId. For our own correction it is the whole original row; for a
-     * reaction or deletion, the selected row (see {@link RoomMessageTarget}).
-     */
-    target?: RoomMessage | Exclude<RoomMessageTarget, string>
+    /** The row the sender already resolved; the store then updates that row instead of resolving messageId. */
+    target?: RoomMessage
+    /** The room message a deletion was verified against; the store deletes that row instead of resolving messageId. See {@link RoomMessageTarget}. */
+    selection?: Exclude<RoomMessageTarget, string>
     correctionActor?: MessageActor
     onCorrectionMissing?: (reason?: 'refused') => void
     onCorrectionResolved?: (message: StoredRoomMessage, isCurrent: () => boolean) => void

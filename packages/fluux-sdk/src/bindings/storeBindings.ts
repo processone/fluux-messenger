@@ -562,13 +562,11 @@ export function createStoreBindings(
     })
   })
 
-  on('room:message-updated', ({ roomJid, messageId, target, updates, correctionActor, onCorrectionMissing, onCorrectionResolved }) => {
+  on('room:message-updated', ({ roomJid, messageId, target, selection, updates, correctionActor, onCorrectionMissing, onCorrectionResolved }) => {
     const stores = getStores()
-    // A correction's target is the whole original row the sender resolved.
-    const original = target && 'roomJid' in target ? target : undefined
-    if (correctionActor && (onCorrectionMissing || onCorrectionResolved)) stores.room.updateMessage(roomJid, messageId, updates, undefined, original, correctionActor, onCorrectionMissing, onCorrectionResolved)
-    else if (correctionActor) stores.room.updateMessage(roomJid, messageId, updates, undefined, original, correctionActor)
-    else stores.room.updateMessage(roomJid, target ?? messageId, updates)
+    if (correctionActor && (onCorrectionMissing || onCorrectionResolved)) stores.room.updateMessage(roomJid, messageId, updates, undefined, target, correctionActor, onCorrectionMissing, onCorrectionResolved)
+    else if (correctionActor) stores.room.updateMessage(roomJid, messageId, updates, undefined, target, correctionActor)
+    else stores.room.updateMessage(roomJid, selection ?? messageId, updates)
   })
 
   on('room:reactions', ({ roomJid, messageId, target, whisper, reactorNick, emojis }) => {
