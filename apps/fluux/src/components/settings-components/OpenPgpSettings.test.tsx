@@ -489,6 +489,20 @@ describe('OpenPgpSettings PEP support', () => {
         expect(document.querySelector('input[name="passphrase"]')).toBeNull()
       })
     })
+
+    it.each([
+      ['a key exported by GnuPG', 'gnupg_modern_key.asc', 'settings.encryption.keyFilePassphrasePlaceholder'],
+      ['a backup', 'openkeychain_numeric9x4_backup.asc', 'settings.encryption.restorePassphrasePlaceholder'],
+    ])('asks for the passphrase that protects %s', async (_kind, file, hint) => {
+      mockPickKeyFile.mockResolvedValue(fixtureFile(file))
+
+      render(<OpenPgpSettings />)
+
+      await openKeyManagement()
+      fireEvent.click(await screen.findByRole('button', { name: 'settings.encryption.importFileAction' }))
+
+      expect(await screen.findByPlaceholderText(hint)).toBeInTheDocument()
+    })
   })
 
   // The backup row used to be hidden once the local marker matched the

@@ -5,6 +5,7 @@ import { readBackupStatus, type BackupStatusReads } from './openPgpBackupStatus'
 import { useEncryptionSettingsStore } from '@/stores/encryptionSettingsStore'
 import { platform } from '@/platform'
 import { useWebKeyLocked } from '@/hooks/useWebKeyLocked'
+import { useStoredKeyLocked } from './useStoredKeyLocked'
 import { useOwnKeyConflict, useTrustStateVerdict } from '@/e2ee/openpgpTrustView'
 
 /** What the overview's OpenPGP row says. Each value has its own line of text. */
@@ -24,7 +25,7 @@ export interface OpenPgpOverviewInputs {
   enabled: boolean
   online: boolean
   registrationError: boolean
-  /** Web: the key needs this session's passphrase. */
+  /** Web: the key waits for this session's passphrase, also while one is being tried. */
   locked: boolean
   /** This device's key fingerprint once the key is ready, else null. */
   fingerprint: string | null
@@ -105,13 +106,15 @@ export function useOpenPgpOverviewState(): OpenPgpOverviewState {
         (platform().nativeOpenpgp && !!fingerprint && plugin?.isKeychainBacked?.() === false),
     })
   }, [enabled, online, registrationError, client, pluginRegisteredAt, unlockCount, webKeyLocked])
+  const fingerprint = local?.fingerprint ?? null
+  const locked = useStoredKeyLocked(fingerprint)
 
   // The server answers arrive later and only add to the reading.
   const [remote, setRemote] = useState<{ pepUnsupported: boolean; backupStatus: BackupStatus | null }>({
     pepUnsupported: false,
     backupStatus: null,
   })
-  const hasKey = !!local?.fingerprint
+  const hasKey = !!fingerprint
   useEffect(() => {
     setRemote({ pepUnsupported: false, backupStatus: null })
     if (!local) return
@@ -137,8 +140,8 @@ export function useOpenPgpOverviewState(): OpenPgpOverviewState {
     enabled,
     online,
     registrationError: !!registrationError,
-    locked: webKeyLocked && enabled && !registrationError,
-    fingerprint: local?.fingerprint ?? null,
+    locked,
+    fingerprint,
     warning: !!local?.keyWarning || remote.pepUnsupported || !!ownKeyConflict || trustCompromised,
     backupStatus: remote.backupStatus,
   })

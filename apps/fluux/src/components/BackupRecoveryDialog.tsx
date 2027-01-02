@@ -4,8 +4,8 @@ import { useConnection, type E2EEManager } from '@fluux/sdk'
 import type { XMPPClient } from '@fluux/sdk/core'
 import type { RestoreResult } from '@fluux/openpgp-plugin'
 import type { OpenPGPPluginBase } from '@fluux/openpgp-plugin'
-import { parseArmorPassphraseFormat } from '@fluux/openpgp-plugin'
 import { ModalOverlay } from './ModalOverlay'
+import { KeyFilePassphraseDialog, hasOwnPassphrase } from './KeyFilePassphraseDialog'
 import { RestorePassphraseDialog } from './RestorePassphraseDialog'
 import { KeyPickerDialog } from './KeyPickerDialog'
 import { backupRecoveryError } from './backupRecoveryError'
@@ -76,10 +76,12 @@ export function BackupRecoveryDialog({ client, manager, onClose, onRestored }: {
   if (!current()) return null
   if (preview) return <KeyPickerDialog candidates={preview.candidates} recommendedFingerprint={preview.recommendedFingerprint} onConfirm={install} onCancel={onClose}
     restoreBlocked={preview.restoreBlocked} warning={t('settings.encryption.recoveryWarning', { account: accountJid })} />
-  if (source !== 'choose') return <RestorePassphraseDialog title={t('settings.encryption.recoveryTitle')}
-    body={t('settings.encryption.recoveryCodeBody', { account: accountJid })}
-    confirmLabel={t('settings.encryption.recoveryPreview')} mode={source === 'file' ? 'import' : 'restore'} isBackupCode={source === 'file' ? parseArmorPassphraseFormat(file!) === 'xep0373' : undefined}
-    onConfirm={readBackup} onCancel={onClose} />
+  const question = { title: t('settings.encryption.recoveryTitle'), confirmLabel: t('settings.encryption.recoveryPreview'),
+    body: source === 'file' && hasOwnPassphrase(file!) ? t('settings.encryption.recoveryKeyFileBody')
+      : t('settings.encryption.recoveryCodeBody', { account: accountJid }),
+    onConfirm: readBackup, onCancel: onClose }
+  if (source === 'file') return <KeyFilePassphraseDialog file={file!} {...question} />
+  if (source === 'server') return <RestorePassphraseDialog {...question} />
   return <ModalOverlay onClose={onClose} dismissable={!busy} width="max-w-lg">
     <div className="p-5 space-y-4">
       <h3 className="text-lg font-semibold text-fluux-text">{t('settings.encryption.recoveryTitle')}</h3>

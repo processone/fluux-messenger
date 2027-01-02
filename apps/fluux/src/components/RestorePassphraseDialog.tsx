@@ -61,6 +61,8 @@ interface RestorePassphraseDialogProps {
    * whose passphrase is the user's own saved Fluux backup code.
    */
   mode?: 'restore' | 'import'
+  /** Override the free-text field's hint. Defaults to asking for the backup passphrase. */
+  placeholder?: string
   /** Hide the "replaces the local key" warning for a read-only use, such as checking a backup. */
   hideReplaceWarning?: boolean
 }
@@ -88,6 +90,7 @@ export function RestorePassphraseDialog({
   confirmLabel,
   isBackupCode = !USE_V6_KEYS,
   mode = 'restore',
+  placeholder,
   hideReplaceWarning = false,
 }: RestorePassphraseDialogProps) {
   const { t } = useTranslation()
@@ -250,7 +253,7 @@ export function RestorePassphraseDialog({
                   setPassphrase(e.target.value)
                   if (error) setError(null)
                 }}
-                placeholder={t('settings.encryption.restorePassphrasePlaceholder')}
+                placeholder={placeholder ?? t('settings.encryption.restorePassphrasePlaceholder')}
                 className="w-full px-3 py-2 pe-10 rounded-lg bg-fluux-bg border border-fluux-hover text-fluux-text disabled:opacity-50"
               />
               {isImport && (

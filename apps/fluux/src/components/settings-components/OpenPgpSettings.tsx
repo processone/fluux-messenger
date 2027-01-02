@@ -11,7 +11,6 @@ import { registerE2EEPlugins, unregisterE2EEPlugins } from '@/e2ee/registerPlugi
 import {
   deleteOwnKey,
   type OwnKeyDeletionPlugin,
-  parseArmorPassphraseFormat,
   isKeyLocked,
 } from '@fluux/openpgp-plugin'
 import { useToastStore } from '@/stores/toastStore'
@@ -20,6 +19,7 @@ import { DeleteOpenpgpKeyDialog } from '@/components/DeleteOpenpgpKeyDialog'
 import { BackupPassphraseDialog } from '@/components/BackupPassphraseDialog'
 import { readBackupStatus, readBackupHoldsOtherKey, type BackupStatusReads } from './openPgpBackupStatus'
 import { RestorePassphraseDialog } from '@/components/RestorePassphraseDialog'
+import { KeyFilePassphraseDialog } from '@/components/KeyFilePassphraseDialog'
 import { BackupRecoveryDialog } from '@/components/BackupRecoveryDialog'
 import type { E2EEManager } from '@fluux/sdk'
 import { IdentityChoiceDialog } from '@/components/IdentityChoiceDialog'
@@ -37,6 +37,7 @@ import {
 } from '@fluux/openpgp-plugin'
 import { platform } from '@/platform'
 import { useWebKeyLocked } from '@/hooks/useWebKeyLocked'
+import { useStoredKeyLocked } from './useStoredKeyLocked'
 
 type PluginStatus =
   | 'recovery-needed'
@@ -182,11 +183,6 @@ export function OpenPgpSettings() {
   const [pendingImportFileArmored, setPendingImportFileArmored] = useState<string | null>(null)
   const openWebUnlockDialog = useWebUnlockDialogStore((s) => s.openWebUnlockDialog)
   const keyLocked = useWebKeyLocked()
-  // An unlock sets the passphrase before trying it, so a key stored in this
-  // browser is locked until it opens. A registered plugin may have no stored key:
-  // it makes none while the server holds an identity, and the identity choice
-  // settles that.
-  const [keyStored, setKeyStored] = useState(false)
   // The plugin announces a key that opened, whichever screen or startup path opened it.
   const [unlockCount, setUnlockCount] = useState(0)
   useEffect(() => client.subscribe('e2ee:key-unlocked', () => setUnlockCount((n) => n + 1)), [client])
@@ -249,7 +245,7 @@ export function OpenPgpSettings() {
   // A typed registration failure means no plugin got registered at all —
   // it outranks the web "locked" state, whose unlock flow needs a
   // registered plugin to act on.
-  const webLocked = openpgpEnabled && !registrationError && (keyLocked || (keyStored && !fingerprint))
+  const webLocked = useStoredKeyLocked(fingerprint)
   const pluginStatus: PluginStatus = !openpgpEnabled
     ? 'disabled'
     : !online
@@ -300,22 +296,6 @@ export function OpenPgpSettings() {
   // the feature off — the preference may have been set while offline or
   // before a server config change.
   const toggleDisabled = isToggling || (!openpgpEnabled && pepSupported === false)
-
-  useEffect(() => {
-    if (!openpgpEnabled || !online || !platform().keyNeedsSessionPassphrase) return
-    const plugin = client.e2ee?.getPlugin('openpgp') as
-      | { hasNoLocalKey?: () => Promise<boolean> }
-      | null
-    let cancelled = false
-    void plugin?.hasNoLocalKey?.().then(
-      (none) => { if (!cancelled) setKeyStored(!none) },
-      () => {},
-    )
-    return () => {
-      cancelled = true
-      setKeyStored(false)
-    }
-  }, [openpgpEnabled, online, client, jid, pluginRegisteredAt])
 
   // Track fingerprint — poll briefly after enable so the "Generating…"
   // state resolves without needing a manual reload. The plugin exposes
@@ -1601,15 +1581,8 @@ export function OpenPgpSettings() {
       )}
 
       {showImportFileDialog && pendingImportFileArmored && (
-        <RestorePassphraseDialog
-          title={t('settings.encryption.importFileDialogTitle')}
-          body={t('settings.encryption.importFileDialogBody')}
-          confirmLabel={t('settings.encryption.importFileAction')}
-          // Foreign keys (GnuPG / OpenKeychain) carry an arbitrary passphrase:
-          // free-text entry with a reveal toggle, no autofill, trimming. A Fluux
-          // backup file (Passphrase-Format: xep0373) gets the masked dashed input.
-          mode="import"
-          isBackupCode={parseArmorPassphraseFormat(pendingImportFileArmored) === 'xep0373'}
+        <KeyFilePassphraseDialog
+          file={pendingImportFileArmored}
           onConfirm={handleImportFileConfirm}
           onCancel={() => {
             setShowImportFileDialog(false)

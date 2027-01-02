@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { render, screen, fireEvent, waitFor } from '@testing-library/react'
+import { NoRecoveryAvailableError } from '@fluux/openpgp-plugin'
 import { UnlockEncryptionDialog } from './UnlockEncryptionDialog'
 
 const cachePassphrase = vi.fn()
@@ -132,5 +133,33 @@ describe('inconclusive backup probe', () => {
     expect(
       screen.getByLabelText('settings.encryption.restorePassphraseLabel'),
     ).toHaveAttribute('name', 'passphrase')
+  })
+})
+
+describe('UnlockEncryptionDialog import from file', () => {
+  it('asks for the passphrase of the chosen file instead of trying the one typed to unlock', async () => {
+    const file = '-----BEGIN PGP PRIVATE KEY BLOCK-----\n'
+    const importKeyFromFile = vi.fn().mockResolvedValue({ fingerprint: 'ab'.repeat(20) })
+    const plugin = {
+      unlock: vi.fn().mockRejectedValue(new NoRecoveryAvailableError(true)),
+      pickKeyFile: vi.fn().mockResolvedValue(file),
+      importKeyFromFile,
+    }
+    const client = { getJid: () => 'alice@example.com/web', e2ee: { getPlugin: () => plugin } } as unknown as
+      Parameters<typeof UnlockEncryptionDialog>[0]['client']
+    const onClose = vi.fn()
+    render(<UnlockEncryptionDialog client={client} onClose={onClose} />)
+
+    fireEvent.change(screen.getByPlaceholderText('settings.encryption.unlockPassphrasePlaceholder'), { target: { value: 'typed to unlock' } })
+    fireEvent.click(screen.getByRole('button', { name: 'settings.encryption.unlockAction' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'settings.encryption.importFileAction' }))
+
+    const field = await screen.findByPlaceholderText('settings.encryption.keyFilePassphrasePlaceholder')
+    expect(importKeyFromFile).not.toHaveBeenCalled()
+    fireEvent.change(field, { target: { value: 'the passphrase of this key' } })
+    fireEvent.click(screen.getByRole('button', { name: 'settings.encryption.importFileAction' }))
+
+    await waitFor(() => expect(onClose).toHaveBeenCalledWith(true))
+    expect(importKeyFromFile).toHaveBeenCalledExactlyOnceWith(file, 'the passphrase of this key')
   })
 })

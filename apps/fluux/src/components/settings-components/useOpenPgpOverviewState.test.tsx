@@ -14,7 +14,7 @@ let webLocked = false
 let conflict: unknown = null
 let verdict = { status: 'ok' }
 let unlockListener: (() => void) | null = null
-let platformFlags = { nativeOpenpgp: false }
+let platformFlags: { nativeOpenpgp: boolean; keyNeedsSessionPassphrase?: boolean } = { nativeOpenpgp: false }
 const checkPepSupport = vi.fn()
 
 // One client for every render, as the real context provides.
@@ -104,6 +104,22 @@ describe('useOpenPgpOverviewState', () => {
     plugin.getOwnFingerprint = () => null
     const { result } = renderHook(() => useOpenPgpOverviewState())
     expect(result.current).toBe('locked')
+  })
+
+  it('stays Locked while a passphrase is being tried, until the key opens', async () => {
+    platformFlags = { nativeOpenpgp: false, keyNeedsSessionPassphrase: true }
+    webLocked = true
+    plugin.getOwnFingerprint = () => null
+    plugin.hasNoLocalKey = () => Promise.resolve(false)
+    const { result, rerender } = renderHook(() => useOpenPgpOverviewState())
+    await act(async () => {})
+    // The passphrase is set before the key is tried.
+    webLocked = false
+    rerender()
+    expect(result.current).toBe('locked')
+    plugin.getOwnFingerprint = () => FP
+    act(() => unlockListener?.())
+    await waitFor(() => expect(result.current).toBe('on-backed-up'))
   })
 
   it('updates when a key unlock or recovery finishes elsewhere', async () => {
