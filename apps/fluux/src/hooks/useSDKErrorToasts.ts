@@ -2,8 +2,19 @@ import { useEffect } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useXMPP, getLocalPart, getStorageScopeJid, roomStore } from '@fluux/sdk'
 import { useToastStore } from '@/stores/toastStore'
-import { useRoomRetryStore, roomRetriesShown } from '@/stores/roomRetryStore'
+import { useRoomRetryStore, roomRetriesShown, whenRoomRetriesShown } from '@/stores/roomRetryStore'
 import { getRoomJoinReasonMessage } from '@/utils/roomJoinError'
+
+/** Removes the toast once the room's notice of kept text comes into view; stops waiting once the toast has gone. */
+function leaveToNotice(account: string, room: string, toast: string) {
+  let release = () => {}
+  const stop = useToastStore.subscribe(({ toasts }) => {
+    if (toasts.some(item => item.id === toast)) return
+    stop()
+    release()
+  })
+  release = whenRoomRetriesShown(account, room, () => useToastStore.getState().removeToast(toast))
+}
 
 /**
  * Surfaces an SDK error event as a toast when no better place exists to show it.
@@ -18,7 +29,8 @@ import { getRoomJoinReasonMessage } from '@/utils/roomJoinError'
  * apart from the room's draft, to be sent again only encrypted. That send runs
  * the room's membership and device checks afresh; the stanza prepared before
  * the interruption is never replayed. While that room's notice of kept text is
- * on screen, the notice alone reports it.
+ * on screen, the notice alone reports it, and it takes over from a toast that
+ * reported the text while the notice was out of sight.
  *
  * Should be called once in ChatLayout alongside other global effect hooks.
  */
@@ -44,7 +56,8 @@ export function useSDKErrorToasts(): void {
         if (kept) useRoomRetryStore.getState().add(account, roomJid, { id, body })
         if (kept && roomRetriesShown(account, roomJid)) return
         const room = roomStore.getState().getRoom(roomJid)?.name || getLocalPart(roomJid) || roomJid
-        addToast('error', t(kept ? 'rooms.omemoRetryKept' : 'rooms.deliveryUnconfirmed', { room }))
+        const toast = addToast('error', t(kept ? 'rooms.omemoRetryKept' : 'rooms.deliveryUnconfirmed', { room }))
+        if (kept) leaveToNotice(account, roomJid, toast)
       }),
     ]
 

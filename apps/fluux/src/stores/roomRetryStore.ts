@@ -71,9 +71,9 @@ export const useRoomRetryStore = create<RoomRetryState>((set, get) => ({
   })),
 }))
 
-// Not in the store's state: nothing renders from it, and the failure handler reads it only when the text arrives.
-// A mounted room can still be out of sight, under the compact member list or behind a loading pane; the
-// layout then makes it inert or hidden, so that is read when the text arrives.
+// Not in the store's state: nothing renders from it. The failure handler reads it when the text arrives, and a
+// toast waiting for the notice reads it when the notice may have come into view. A mounted room can still be out
+// of sight, under the compact member list or behind a loading pane; the layout then makes it inert or hidden.
 const shownNotices = new Map<string, Set<Element>>()
 
 /** Registers where a room's notice of kept text shows, until the returned release runs. */
@@ -82,17 +82,61 @@ export function showRoomRetries(account: string, room: string, place: Element): 
   const places = shownNotices.get(key) ?? new Set<Element>()
   places.add(place)
   shownNotices.set(key, places)
+  if (waiting.size) runWaiting()
   return () => {
     places.delete(place)
     if (places.size === 0 && shownNotices.get(key) === places) shownNotices.delete(key)
   }
 }
 
-export function roomRetriesShown(account: string, room: string): boolean {
-  for (const place of shownNotices.get(roomRetryKey(account, room)) ?? []) {
+function noticeShown(key: string): boolean {
+  for (const place of shownNotices.get(key) ?? []) {
     if (place.isConnected && !place.closest('[inert], [aria-hidden="true"]')) return true
   }
   return false
+}
+
+export function roomRetriesShown(account: string, room: string): boolean {
+  return noticeShown(roomRetryKey(account, room))
+}
+
+const waiting = new Map<string, Set<() => void>>()
+// Watched only while something waits: the layout sets and lifts these attributes often.
+let watcher: MutationObserver | undefined
+
+function stopWatchingWhenIdle() {
+  if (waiting.size) return
+  watcher?.disconnect()
+  watcher = undefined
+}
+
+function runWaiting() {
+  for (const [key, runs] of waiting) {
+    if (!noticeShown(key)) continue
+    waiting.delete(key)
+    for (const run of runs) run()
+  }
+  stopWatchingWhenIdle()
+}
+
+/**
+ * Runs `run` once the room's notice of kept text comes into view, unless the returned release runs first.
+ * The notice comes into view when it mounts, or when the layout lifts inert or aria-hidden from above it.
+ */
+export function whenRoomRetriesShown(account: string, room: string, run: () => void): () => void {
+  const key = roomRetryKey(account, room)
+  const runs = waiting.get(key) ?? new Set<() => void>()
+  runs.add(run)
+  waiting.set(key, runs)
+  if (!watcher) {
+    watcher = new MutationObserver(runWaiting)
+    watcher.observe(document.documentElement, { subtree: true, attributes: true, attributeFilter: ['inert', 'aria-hidden'] })
+  }
+  return () => {
+    runs.delete(run)
+    if (runs.size === 0 && waiting.get(key) === runs) waiting.delete(key)
+    stopWatchingWhenIdle()
+  }
 }
 
 export function selectRoomRetries(account: string | null, room: string) {

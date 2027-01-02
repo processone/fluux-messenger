@@ -1,7 +1,8 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { renderHook } from '@testing-library/react'
+import { renderHook, waitFor } from '@testing-library/react'
 import { roomStore } from '@fluux/sdk'
 import { useRoomRetryStore, roomRetryKey, showRoomRetries } from '@/stores/roomRetryStore'
+import { useToastStore } from '@/stores/toastStore'
 import { useSDKErrorToasts } from './useSDKErrorToasts'
 
 const mockSubscribe = vi.fn()
@@ -35,11 +36,8 @@ vi.mock('react-i18next', () => ({
   }),
 }))
 
-const mockAddToast = vi.fn()
-vi.mock('@/stores/toastStore', () => ({
-  useToastStore: (selector: (state: { addToast: typeof mockAddToast }) => unknown) =>
-    selector({ addToast: mockAddToast }),
-}))
+/** The toasts on screen, as their kind and text. */
+const shown = () => useToastStore.getState().toasts.map(item => [item.type, item.message])
 
 describe('useSDKErrorToasts', () => {
   const room = 'team@conference.example.com'
@@ -51,6 +49,7 @@ describe('useSDKErrorToasts', () => {
     roomStore.getState().clearDraft(room)
     roomStore.getState().removeRoom(room)
     useRoomRetryStore.setState({ retries: {} })
+    for (const item of useToastStore.getState().toasts) useToastStore.getState().removeToast(item.id)
   })
 
   it('should subscribe to the unattended failures on mount', () => {
@@ -68,7 +67,7 @@ describe('useSDKErrorToasts', () => {
     renderHook(() => useSDKErrorToasts())
     const callback = mockSubscribe.mock.calls.find(([name]) => name === 'room:omemo-retry-required')![1]
     callback({ roomJid: room, id: 'm1' })
-    expect(mockAddToast).toHaveBeenCalledExactlyOnceWith('error', 'Team planning: Delivery unconfirmed')
+    expect(shown()).toEqual([['error', 'Team planning: Delivery unconfirmed']])
     expect(useRoomRetryStore.getState().retries).toEqual({})
   })
 
@@ -81,8 +80,8 @@ describe('useSDKErrorToasts', () => {
     callback({ roomJid: room, id: 'm1', body: 'private words' })
     expect(useRoomRetryStore.getState().retries).toEqual({ [roomRetryKey('me@example.com', room)]: [{ id: 'm1', body: 'private words' }] })
     expect(roomStore.getState().getDraft(room)).toBe('newer draft')
-    expect(mockAddToast).toHaveBeenCalledExactlyOnceWith('error', 'team: Delivery unconfirmed. You can retry it from the room.')
-    expect(mockAddToast.mock.calls.flat().join(' ')).not.toContain('private words')
+    expect(shown()).toEqual([['error', 'team: Delivery unconfirmed. You can retry it from the room.']])
+    expect(shown().flat().join(' ')).not.toContain('private words')
   })
 
   // The room's notice, with Retry beside the text, is then the only report.
@@ -99,13 +98,14 @@ describe('useSDKErrorToasts', () => {
       place.remove()
     }
     expect(useRoomRetryStore.getState().retries).toEqual({ [roomRetryKey('me@example.com', room)]: [{ id: 'm1', body: 'private words' }] })
-    expect(mockAddToast).toHaveBeenCalledExactlyOnceWith('error', 'team: Delivery unconfirmed')
+    expect(shown()).toEqual([['error', 'team: Delivery unconfirmed']])
     callback({ roomJid: room, id: 'm3', body: 'later words' })
-    expect(mockAddToast).toHaveBeenLastCalledWith('error', 'team: Delivery unconfirmed. You can retry it from the room.')
+    expect(shown().at(-1)).toEqual(['error', 'team: Delivery unconfirmed. You can retry it from the room.'])
   })
 
   // At compact width the member list covers the still-mounted room, which the layout makes inert and hidden.
-  it('names the room while its notice is covered, and leaves the text to the notice once uncovered', () => {
+  // Uncovered before the toast expires, the notice takes over its report; a failure that kept no text stays reported.
+  it('names the room while its notice is covered, and leaves the text to the notice once uncovered', async () => {
     renderHook(() => useSDKErrorToasts())
     const callback = mockSubscribe.mock.calls.find(([name]) => name === 'room:omemo-retry-required')![1]
     const roomPane = document.body.appendChild(document.createElement('div'))
@@ -114,17 +114,34 @@ describe('useSDKErrorToasts', () => {
     const release = showRoomRetries('me@example.com', room, roomPane.appendChild(document.createElement('div')))
     try {
       callback({ roomJid: room, id: 'm1', body: 'private words' })
-      expect(mockAddToast).toHaveBeenCalledExactlyOnceWith('error', 'team: Delivery unconfirmed. You can retry it from the room.')
+      callback({ roomJid: room, id: 'm2' })
+      expect(shown()).toEqual([['error', 'team: Delivery unconfirmed. You can retry it from the room.'], ['error', 'team: Delivery unconfirmed']])
       roomPane.removeAttribute('inert')
       roomPane.removeAttribute('aria-hidden')
-      callback({ roomJid: room, id: 'm2', body: 'later words' })
+      await waitFor(() => expect(shown()).toEqual([['error', 'team: Delivery unconfirmed']]))
+      callback({ roomJid: room, id: 'm3', body: 'later words' })
     } finally {
       release()
       roomPane.remove()
     }
-    expect(mockAddToast).toHaveBeenCalledOnce()
-    expect(mockAddToast.mock.calls.flat().join(' ')).not.toContain('private words')
+    expect(shown()).toEqual([['error', 'team: Delivery unconfirmed']])
     expect(useRoomRetryStore.getState().retries[roomRetryKey('me@example.com', room)]).toHaveLength(2)
+  })
+
+  // Another conversation was open when the text was kept; opening the room shows its notice, which then reports it alone.
+  it('leaves the text to the room’s notice once the room opens', () => {
+    renderHook(() => useSDKErrorToasts())
+    const callback = mockSubscribe.mock.calls.find(([name]) => name === 'room:omemo-retry-required')![1]
+    callback({ roomJid: room, id: 'm1', body: 'private words' })
+    expect(shown()).toEqual([['error', 'team: Delivery unconfirmed. You can retry it from the room.']])
+    const place = document.body.appendChild(document.createElement('div'))
+    const release = showRoomRetries('me@example.com', room, place)
+    try {
+      expect(shown()).toEqual([])
+    } finally {
+      release()
+      place.remove()
+    }
   })
 
   it('says only that delivery is unconfirmed when no account holds the text', () => {
@@ -133,7 +150,7 @@ describe('useSDKErrorToasts', () => {
     const callback = mockSubscribe.mock.calls.find(([name]) => name === 'room:omemo-retry-required')![1]
     callback({ roomJid: room, id: 'm1', body: 'private words' })
     expect(useRoomRetryStore.getState().retries).toEqual({})
-    expect(mockAddToast).toHaveBeenCalledExactlyOnceWith('error', 'team: Delivery unconfirmed')
+    expect(shown()).toEqual([['error', 'team: Delivery unconfirmed']])
   })
 
   it('should show error toast when room:invite-error fires', () => {
@@ -142,7 +159,7 @@ describe('useSDKErrorToasts', () => {
     const callback = mockSubscribe.mock.calls[0][1]
     callback({ error: 'Forbidden', condition: 'forbidden', errorType: 'auth' })
 
-    expect(mockAddToast).toHaveBeenCalledWith('error', 'Invitation rejected: Forbidden')
+    expect(shown()).toEqual([['error', 'Invitation rejected: Forbidden']])
   })
 
   it('should show server text when available in error field', () => {
@@ -151,10 +168,7 @@ describe('useSDKErrorToasts', () => {
     const callback = mockSubscribe.mock.calls[0][1]
     callback({ error: 'You are not allowed to invite users', condition: 'forbidden', errorType: 'auth' })
 
-    expect(mockAddToast).toHaveBeenCalledWith(
-      'error',
-      'Invitation rejected: You are not allowed to invite users',
-    )
+    expect(shown()).toEqual([['error', 'Invitation rejected: You are not allowed to invite users']])
   })
 
   it('should translate the reason of a failed rejoin', () => {
@@ -168,7 +182,7 @@ describe('useSDKErrorToasts', () => {
       condition: 'conflict',
     })
 
-    expect(mockAddToast).toHaveBeenCalledWith('error', 'Could not rejoin team: Nickname already in use')
+    expect(shown()).toEqual([['error', 'Could not rejoin team: Nickname already in use']])
   })
 
   it('should fall back to the server text on an unrecognized reason', () => {
@@ -182,10 +196,7 @@ describe('useSDKErrorToasts', () => {
       condition: 'system-shutdown',
     })
 
-    expect(mockAddToast).toHaveBeenCalledWith(
-      'error',
-      'Could not rejoin team: The service is going down for maintenance',
-    )
+    expect(shown()).toEqual([['error', 'Could not rejoin team: The service is going down for maintenance']])
   })
 
   it('should unsubscribe every subscription on unmount', () => {
@@ -199,9 +210,9 @@ describe('useSDKErrorToasts', () => {
     expect(mockUnsubscribe).toHaveBeenCalledTimes(3)
   })
 
-  it('should not call addToast before an event fires', () => {
+  it('shows no toast before an event fires', () => {
     renderHook(() => useSDKErrorToasts())
 
-    expect(mockAddToast).not.toHaveBeenCalled()
+    expect(shown()).toEqual([])
   })
 })
