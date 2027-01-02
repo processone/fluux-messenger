@@ -1535,6 +1535,7 @@
             "unlockPassphraseMismatch": "Aðgangsorðin stemma ekki",
             "unlockPassphraseTooShort": "Aðgangsorðið verður að vera að minnsta kosti 8 stafir",
             "wrongPassphrase": "Þetta aðgangsorð virkaði ekki. Athugaðu það og reyndu aftur.",
+            "wrongPassphraseBackupUnchecked": "Þetta aðgangsorð opnaði ekki lykilinn þinn og ekki var hægt að athuga öryggisafritið þitt á þjóninum. Athugaðu aðgangsorðið og tenginguna og reyndu aftur.",
             "lockedBannerBody": "Dulkóðunarlykillinn þinn er læstur. Sláðu inn aðgangsorð til að virkja dulkóðun fyrir þessa lotu.",
             "rotateNotSupportedWeb": "Lyklaskipti eru ekki tiltæk á vefnum. Notaðu skjáborðsforritið."
         },

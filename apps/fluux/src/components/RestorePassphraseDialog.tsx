@@ -179,8 +179,6 @@ export function RestorePassphraseDialog({
       // mounted and spinner-disabled so a successful-but-slow path
       // doesn't let the user mash the button.
     } catch (err) {
-      // Whatever the failure, show it and let the user edit the field
-      // and retry.
       setError(err)
       setIsRestoring(false)
     }

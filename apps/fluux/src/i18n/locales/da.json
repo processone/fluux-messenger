@@ -1535,6 +1535,7 @@
             "unlockPassphraseMismatch": "Adgangssætningerne stemmer ikke overens",
             "unlockPassphraseTooShort": "Adgangssætningen skal være mindst 8 tegn",
             "wrongPassphrase": "Adgangssætningen virkede ikke. Tjek den, og prøv igen.",
+            "wrongPassphraseBackupUnchecked": "Adgangssætningen låste ikke din nøgle op, og din sikkerhedskopi på serveren kunne ikke kontrolleres. Tjek adgangssætningen og din forbindelse, og prøv igen.",
             "lockedBannerBody": "Din krypteringsnøgle er låst. Indtast din adgangssætning for at aktivere kryptering for denne session.",
             "rotateNotSupportedWeb": "Nøglerotation er ikke tilgængelig på webbet. Brug desktopappen."
         },

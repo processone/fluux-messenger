@@ -2943,6 +2943,29 @@ describe('WebOpenPGPPlugin', () => {
       })
     })
 
+    it.each([
+      ['the backup request times out', 'transient', async () => { throw new Error('IQ timed out') }],
+      ['the backup cannot be read', 'permanent', async () => [{
+        id: 'current',
+        payload: { name: 'secretkey', attrs: { xmlns: 'urn:xmpp:openpgp:0' }, children: [btoa('not a backup')] },
+      }]],
+    ])('says the passphrase was refused and the backup unchecked when %s', async (_case, kind, queryPEP) => {
+      const backend = new InMemoryStorageBackend()
+      setSessionPassphrase('local-pp')
+      await new WebOpenPGPPlugin().init(makeCtx('alice@example.com', backend).ctx)
+
+      clearSessionPassphrase()
+      const device = new WebOpenPGPPlugin()
+      const { ctx } = makeCtx('alice@example.com', backend)
+      await device.init(ctx)
+      const answering = ctx.xmpp.queryPEP
+      ctx.xmpp.queryPEP = queryPEP
+      await expect(device.unlock('not-the-local-one')).rejects.toMatchObject({ kind, code: 'wrong-passphrase-backup-unchecked' })
+
+      ctx.xmpp.queryPEP = answering
+      await expect(device.unlock('local-pp')).resolves.toEqual({ recovered: false })
+    })
+
     it('re-raises needs-identity-decision when the server has a published key but no secret backup', async () => {
       // No local key + server advertises a public key but holds no secret
       // backup → recovery has nothing to restore, so the original

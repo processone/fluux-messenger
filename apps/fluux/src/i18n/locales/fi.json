@@ -1535,6 +1535,7 @@
             "unlockPassphraseMismatch": "Tunnuslauseet eivät täsmää",
             "unlockPassphraseTooShort": "Tunnuslauseessa on oltava vähintään 8 merkkiä",
             "wrongPassphrase": "Tämä tunnuslause ei toiminut. Tarkista se ja yritä uudelleen.",
+            "wrongPassphraseBackupUnchecked": "Tämä tunnuslause ei avannut avaintasi, eikä palvelimen varmuuskopiota voitu tarkistaa. Tarkista tunnuslause ja yhteytesi ja yritä uudelleen.",
             "lockedBannerBody": "Salausavaimesi on lukittu. Syötä tunnuslause ottaaksesi salauksen käyttöön tässä istunnossa.",
             "rotateNotSupportedWeb": "Avaimen kierto ei ole käytettävissä verkossa. Käytä työpöytäsovellusta."
         },

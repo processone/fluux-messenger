@@ -1535,6 +1535,7 @@
             "unlockPassphraseMismatch": "Wachtwoordzinnen komen niet overeen",
             "unlockPassphraseTooShort": "De wachtwoordzin moet minimaal 8 tekens bevatten",
             "wrongPassphrase": "Die wachtwoordzin werkte niet. Controleer hem en probeer het opnieuw.",
+            "wrongPassphraseBackupUnchecked": "Die wachtwoordzin heeft je sleutel niet ontgrendeld en je back-up op de server kon niet worden gecontroleerd. Controleer de wachtwoordzin en je verbinding en probeer het opnieuw.",
             "lockedBannerBody": "Je versleutelingssleutel is vergrendeld. Voer je wachtwoordzin in om versleuteling voor deze sessie te activeren.",
             "rotateNotSupportedWeb": "Sleutelrotatie is niet beschikbaar op het web. Gebruik de desktopapp."
         },

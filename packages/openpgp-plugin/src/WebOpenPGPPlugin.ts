@@ -24,7 +24,7 @@
 
 import type { PrivateKey } from 'openpgp'
 import { E2EEPluginError, isE2EEPluginError, type PluginContext } from '@fluux/sdk'
-import { OpenPGPPluginBase } from './OpenPGPPluginBase'
+import { BackupNotOpenedError, OpenPGPPluginBase } from './OpenPGPPluginBase'
 import {
   accountUserId,
   keyExportFilename,
@@ -98,7 +98,15 @@ function classifyRecoveryFailure(localErr: unknown, recoverErr: unknown): Error 
       recoverErr,
     )
   }
-  // Transient (server unreachable, etc.) — surface as-is so the user retries.
+  if (localCode === 'wrong-passphrase' && recoverErr instanceof BackupNotOpenedError) {
+    return new E2EEPluginError(
+      recoverErr.kind,
+      'wrong-passphrase-backup-unchecked',
+      `WebOpenPGPPlugin: wrong passphrase for the local key, and the server backup could not be checked — ${recoverErr.message}`,
+      recoverErr,
+    )
+  }
+  // No passphrase was rejected, or the backup opened and a later step failed — surface as-is.
   return recoverErr instanceof Error ? recoverErr : new Error(String(recoverErr))
 }
 

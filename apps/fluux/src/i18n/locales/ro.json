@@ -1539,6 +1539,7 @@
             "unlockPassphraseMismatch": "Frazele de acces nu se potrivesc",
             "unlockPassphraseTooShort": "Fraza de acces trebuie să aibă cel puțin 8 caractere",
             "wrongPassphrase": "Această frază de acces nu a funcționat. Verific-o și încearcă din nou.",
+            "wrongPassphraseBackupUnchecked": "Această frază de acces nu a deblocat cheia ta, iar copia ta de rezervă de pe server nu a putut fi verificată. Verifică fraza de acces și conexiunea, apoi încearcă din nou.",
             "lockedBannerBody": "Cheia de criptare este blocată. Introdu fraza de acces pentru a activa criptarea pentru această sesiune.",
             "rotateNotSupportedWeb": "Rotația cheii nu este disponibilă pe web. Folosește aplicația desktop."
         },

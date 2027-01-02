@@ -1539,6 +1539,7 @@
             "unlockPassphraseMismatch": "Las frases de contraseña no coinciden",
             "unlockPassphraseTooShort": "La frase de contraseña debe tener al menos 8 caracteres",
             "wrongPassphrase": "Esa frase de contraseña no ha funcionado. Compruébala e inténtalo de nuevo.",
+            "wrongPassphraseBackupUnchecked": "Esa frase de contraseña no desbloqueó tu clave y no se pudo comprobar tu copia de seguridad en el servidor. Comprueba la frase de contraseña y tu conexión e inténtalo de nuevo.",
             "lockedBannerBody": "Tu clave de cifrado está bloqueada. Introduce tu frase de contraseña para activar el cifrado en esta sesión.",
             "rotateNotSupportedWeb": "La rotación de claves no está disponible en la web. Usa la aplicación de escritorio."
         },

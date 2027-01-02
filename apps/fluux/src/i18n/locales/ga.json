@@ -1541,6 +1541,7 @@
             "unlockPassphraseMismatch": "Ní hionann na pasfhrásaí",
             "unlockPassphraseTooShort": "Caithfidh an pasfhrása a bheith ar a laghad 8 gcarachtar",
             "wrongPassphrase": "Níor oibrigh an pasfhrása sin. Seiceáil é agus bain triail eile as.",
+            "wrongPassphraseBackupUnchecked": "Níor dhíghlasáil an pasfhrása sin d’eochair, agus níorbh fhéidir do chúltaca ar an bhfreastalaí a sheiceáil. Seiceáil an pasfhrása agus do cheangal, agus bain triail eile as.",
             "lockedBannerBody": "Tá d'eochair criptiúcháin glasáilte. Cuir isteach do phasfhrása chun criptiú a chumasú don seisiún seo.",
             "rotateNotSupportedWeb": "Níl rothlú eochrach ar fáil ar an ngréasán. Úsáid an aip deisce."
         },

@@ -1538,6 +1538,7 @@
             "unlockPassphraseMismatch": "Passphrasen stimmen nicht überein",
             "unlockPassphraseTooShort": "Die Passphrase muss mindestens 8 Zeichen lang sein",
             "wrongPassphrase": "Diese Passphrase hat nicht funktioniert. Bitte prüfen und erneut versuchen.",
+            "wrongPassphraseBackupUnchecked": "Diese Passphrase hat Ihren Schlüssel nicht entsperrt, und Ihre Serversicherung konnte nicht geprüft werden. Bitte Passphrase und Verbindung prüfen und erneut versuchen.",
             "lockedBannerBody": "Dein Verschlüsselungsschlüssel ist gesperrt. Gib deine Passphrase ein, um die Verschlüsselung für diese Sitzung zu aktivieren.",
             "rotateNotSupportedWeb": "Schlüsselrotation ist im Web nicht verfügbar. Verwende die Desktop-App."
         },

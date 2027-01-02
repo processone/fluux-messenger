@@ -8,7 +8,7 @@ import { KeyPickerDialog } from './KeyPickerDialog'
 import { KeyPickerRequiredError, NoRecoveryAvailableError } from '@fluux/openpgp-plugin'
 import type { KeyBundle, BackupProbeResult, BackupContext, KeyInstallOptions } from '@fluux/openpgp-plugin'
 import { platform } from '@/platform'
-import { backupRecoveryError } from './backupRecoveryError'
+import { wrongPassphraseMessage } from './backupRecoveryError'
 import { ModalOverlay } from './ModalOverlay'
 import {
   cachePassphrase,
@@ -159,7 +159,7 @@ export function UnlockEncryptionDialog({ client, onClose }: UnlockEncryptionDial
         setIsWorking(false)
         return
       }
-      setError(backupRecoveryError(err, t).message)
+      setError(wrongPassphraseMessage(err, t) ?? (err instanceof Error ? err.message : String(err)))
       setIsWorking(false)
     }
   }, [passphrase, confirmPassphrase, mode, client, onClose, t, rememberPassphrase])

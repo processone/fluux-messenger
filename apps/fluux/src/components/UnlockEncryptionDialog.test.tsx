@@ -40,7 +40,6 @@ beforeEach(() => {
 })
 
 describe('a wrong passphrase', () => {
-  const wrongPassphrase = () => new E2EEPluginError('permanent', 'wrong-passphrase', 'WebOpenPGPPlugin: wrong passphrase')
   const submit = async (passphrase: string) => {
     fireEvent.change(await screen.findByPlaceholderText('settings.encryption.unlockPassphrasePlaceholder'), {
       target: { value: passphrase },
@@ -48,18 +47,30 @@ describe('a wrong passphrase', () => {
     fireEvent.click(screen.getByText('settings.encryption.unlockAction'))
   }
 
-  it('says it did not work, without the plugin detail, and allows a retry', async () => {
-    const unlock = vi.fn().mockRejectedValueOnce(wrongPassphrase()).mockResolvedValue({ recovered: false })
+  it.each([
+    ['wrong-passphrase', 'settings.encryption.wrongPassphrase'],
+    ['wrong-passphrase-backup-unchecked', 'settings.encryption.wrongPassphraseBackupUnchecked'],
+  ])('says what failed for %s, without the plugin detail, and allows a retry', async (code, message) => {
+    const unlock = vi.fn().mockRejectedValueOnce(new E2EEPluginError('permanent', code, 'WebOpenPGPPlugin: wrong passphrase'))
+      .mockResolvedValue({ recovered: false })
     const onClose = vi.fn()
     render(<UnlockEncryptionDialog client={makeClient(unlock)} onClose={onClose} />)
 
     await submit('not-the-passphrase')
-    expect(await screen.findByText('settings.encryption.wrongPassphrase')).toBeInTheDocument()
+    expect(await screen.findByText(message)).toBeInTheDocument()
     expect(document.body).not.toHaveTextContent('WebOpenPGPPlugin')
 
     await submit('my-passphrase')
     await waitFor(() => expect(onClose).toHaveBeenCalledWith(true))
     expect(unlock).toHaveBeenLastCalledWith('my-passphrase')
+  })
+
+  it('leaves the text of a failure that is not about the passphrase', async () => {
+    const unlock = vi.fn().mockRejectedValue(new E2EEPluginError('permanent', 'recovery-account-changed', 'Backup restore account changed'))
+    render(<UnlockEncryptionDialog client={makeClient(unlock)} onClose={vi.fn()} />)
+
+    await submit('my-passphrase')
+    expect(await screen.findByText('Backup restore account changed')).toBeInTheDocument()
   })
 })
 

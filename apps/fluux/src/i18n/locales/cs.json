@@ -1541,6 +1541,7 @@
             "unlockPassphraseMismatch": "Hesla se neshodují",
             "unlockPassphraseTooShort": "Heslo musí mít alespoň 8 znaků",
             "wrongPassphrase": "Toto heslo nefunguje. Zkontrolujte ho a zkuste to znovu.",
+            "wrongPassphraseBackupUnchecked": "Toto heslo neodemklo váš klíč a zálohu na serveru se nepodařilo ověřit. Zkontrolujte heslo a připojení a zkuste to znovu.",
             "lockedBannerBody": "Šifrovací klíč je uzamčen. Zadej heslo pro aktivaci šifrování pro toto sezení.",
             "rotateNotSupportedWeb": "Rotace klíče není na webu dostupná. Použij desktopovou aplikaci."
         },
