@@ -1365,15 +1365,18 @@ describe('LoginScreen — advanced-mode toggle', () => {
     expect(order).toEqual([remember, sw, server])
   })
 
-  // The ask: no keyboard capitalization or autocorrect in the Server field. These attributes are
-  // what the browser hands the keyboard; how a phone keyboard honours them is checked on devices.
-  it('asks the keyboard for no capitals or corrections in the server field', () => {
+  it.each([
+    ['login.jidLabel', 'email'],
+    ['login.serverLabel', 'url'],
+  ])('requests an address keyboard without capitals or corrections for %s', (label, mode) => {
     useAdvancedModeStore.setState({ advancedMode: true })
     render(<LoginScreen />)
-    const server = document.querySelector('#server') as HTMLElement
-    expect(server).toHaveAttribute('autocapitalize', 'none')
-    expect(server).toHaveAttribute('autocorrect', 'off')
-    expect(server).toHaveAttribute('spellcheck', 'false')
+    const field = screen.getByLabelText(label)
+    expect(field).toHaveAttribute('inputmode', mode)
+    expect(field).toHaveAttribute('type', 'text')
+    expect(field).toHaveAttribute('autocapitalize', 'none')
+    expect(field).toHaveAttribute('autocorrect', 'off')
+    expect(field).toHaveAttribute('spellcheck', 'false')
   })
 
   it('has no legacy pressed button for Advanced mode', () => {
@@ -1728,7 +1731,8 @@ describe('LoginScreen credential validation', () => {
     })
     it('keeps keyboard corrections disabled when the password is revealed', async () => {
         const { container } = render(<LoginScreen />)
-        await screen.findByText('login.storedInKeychain')
+        const showPassword = screen.getByRole('button', { name: 'login.showPassword' })
+        await waitFor(() => expect(showPassword).toBeEnabled())
         const jid = container.querySelector('#jid')!
         const password = container.querySelector('#password')! as HTMLInputElement
         fireEvent.change(password, { target: { value: "local-'quote-secret" } })
@@ -1743,7 +1747,7 @@ describe('LoginScreen credential validation', () => {
             expect(password.value).toBe("local-'quote-secret")
         }
         assertTraits()
-        fireEvent.click(screen.getByRole('button', { name: 'login.showPassword' }))
+        fireEvent.click(showPassword)
         expect(password.type).toBe('text')
         assertTraits()
     })
