@@ -122,7 +122,8 @@ export function OmemoSettings() {
       addToast('success', t(`${key}.erased`))
       setConfirmAccount(null)
     } catch (error) {
-      addToast('error', t(profileAccessMessage(nativeStorageFailure(error)?.code) ?? `${key}.eraseFailed`))
+      const access = profileAccessMessage(nativeStorageFailure(error)?.code)
+      addToast('error', access ? { text: t(access), wrap: true } : t(`${key}.eraseFailed`))
     } finally {
       releasePublication?.()
       resumeOmemoMaintenance(client)

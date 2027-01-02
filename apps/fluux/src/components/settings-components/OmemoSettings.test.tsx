@@ -231,7 +231,8 @@ it.each([
   const [, confirm] = screen.getAllByRole('button', { name: `${label}.eraseAction` })
   fireEvent.click(confirm)
   await waitFor(() => expect(useToastStore.getState().toasts).toEqual([
-    expect.objectContaining({ type: 'error', message: `settings.encryption.${message}` }),
+    // The whole explanation stays readable rather than cut to three lines.
+    expect.objectContaining({ type: 'error', message: `settings.encryption.${message}`, wrap: true }),
   ]))
   expect(unregister).not.toHaveBeenCalled()
   expect(invoke).not.toHaveBeenCalledWith('e2ee_store_erase_account', expect.anything())
