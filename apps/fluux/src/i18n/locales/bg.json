@@ -1505,6 +1505,7 @@
             "rememberPassphrase": "Запази паролата на това устройство за 24 часа",
             "rememberPassphraseHint": "Съхранена в шифрован вид. Всеки с достъп до устройството може да я използва до изтичане на срока.",
             "unlockPassphrasePlaceholder": "Въведете паролата си",
+            "unlockConfirmPassphraseLabel": "Парола (потвърждение)",
             "unlockPassphraseMismatch": "Паролите не съвпадат",
             "unlockPassphraseTooShort": "Паролата трябва да е поне 8 символа",
             "lockedBannerBody": "Ключът ти е заключен. Въведи паролата, за да активираш шифроването за тази сесия.",
