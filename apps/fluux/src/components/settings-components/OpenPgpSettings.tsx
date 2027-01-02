@@ -180,10 +180,11 @@ export function OpenPgpSettings() {
   const [pendingImportFileArmored, setPendingImportFileArmored] = useState<string | null>(null)
   const openWebUnlockDialog = useWebUnlockDialogStore((s) => s.openWebUnlockDialog)
   const keyLocked = useWebKeyLocked()
-  // An unlock sets the passphrase before trying it, so a registered plugin is
-  // locked until its key opens. A plugin that already holds the passphrase opens
-  // or generates its key before it registers: that is no unlock.
-  const [awaitingUnlock, setAwaitingUnlock] = useState(false)
+  // An unlock sets the passphrase before trying it, so a key stored in this
+  // browser is locked until it opens. A registered plugin may have no stored key:
+  // it makes none while the server holds an identity, and the identity choice
+  // settles that.
+  const [keyStored, setKeyStored] = useState(false)
   // The plugin announces a key that opened, whichever screen or startup path opened it.
   const [unlockCount, setUnlockCount] = useState(0)
   useEffect(() => client.subscribe('e2ee:key-unlocked', () => setUnlockCount((n) => n + 1)), [client])
@@ -198,7 +199,7 @@ export function OpenPgpSettings() {
   // A typed registration failure means no plugin got registered at all —
   // it outranks the web "locked" state, whose unlock flow needs a
   // registered plugin to act on.
-  const webLocked = openpgpEnabled && !registrationError && (keyLocked || awaitingUnlock)
+  const webLocked = openpgpEnabled && !registrationError && (keyLocked || (keyStored && !fingerprint))
   const pluginStatus: PluginStatus = !openpgpEnabled
     ? 'disabled'
     : !online
@@ -248,13 +249,28 @@ export function OpenPgpSettings() {
   // before a server config change.
   const toggleDisabled = isToggling || (!openpgpEnabled && pepSupported === false)
 
+  useEffect(() => {
+    if (!openpgpEnabled || !online || !platform().keyNeedsSessionPassphrase) return
+    const plugin = client.e2ee?.getPlugin('openpgp') as
+      | { hasNoLocalKey?: () => Promise<boolean> }
+      | null
+    let cancelled = false
+    void plugin?.hasNoLocalKey?.().then(
+      (none) => { if (!cancelled) setKeyStored(!none) },
+      () => {},
+    )
+    return () => {
+      cancelled = true
+      setKeyStored(false)
+    }
+  }, [openpgpEnabled, online, client, jid, pluginRegisteredAt])
+
   // Track fingerprint — poll briefly after enable so the "Generating…"
   // state resolves without needing a manual reload. The plugin exposes
   // its fingerprint synchronously via a direct method on the instance.
   useEffect(() => {
     if (!openpgpEnabled || !online) {
       setFingerprint(null)
-      setAwaitingUnlock(false)
       setGenerationFailed(false)
       setRecoveryNeeded(false)
       return
@@ -277,7 +293,6 @@ export function OpenPgpSettings() {
         | { getOwnFingerprint?: () => string | null; isKeyRecoveryNeeded?: () => boolean }
         | null
       const fp = plugin?.getOwnFingerprint?.() ?? null
-      setAwaitingUnlock(platform().keyNeedsSessionPassphrase && !!plugin && !fp)
       if (fp) {
         setFingerprint(fp)
         setGenerationFailed(false)
