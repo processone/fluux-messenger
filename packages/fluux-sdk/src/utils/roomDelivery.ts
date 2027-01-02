@@ -31,8 +31,10 @@ export function receiptInstant(m: DeliveryFields): number | undefined {
 /**
  * Whether a retraction received at `retractedAt` cannot be about `message`: a
  * first delivery received AFTER it, since a room delivers a message before any
- * retraction of it. Both instants come from the client's own clock. A shared client or origin
- * id cannot override this evidence, because the sender can reuse either id.
+ * retraction of it. Use the local receipt instant of the row the copy re-delivers
+ * (`adoptDeliveryEvidence`), not the copy's own timestamp. The deletion time can
+ * come from the room archive for moderation. A shared client or origin ID cannot
+ * override this evidence, because the sender can reuse either ID.
  */
 export function retractionPrecedesDelivery(message: DeliveryFields, retractedAt: Date | number): boolean {
   if (!isFirstDelivery(message)) return false

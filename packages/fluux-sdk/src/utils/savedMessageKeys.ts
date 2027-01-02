@@ -21,7 +21,7 @@ function cyrb53(text: string, seed: number): string {
 
 /** What names a message; a whole entry satisfies it too. */
 export type SavedIdentity = Pick<SavedMessage, 'conversationJid'> &
-  Partial<Pick<SavedMessage, 'type' | 'from' | 'occupantId' | 'stanzaId' | 'stanzaIdBy' | 'originId' | 'messageId'>>
+  Partial<Pick<SavedMessage, 'type' | 'from' | 'occupantId' | 'stanzaId' | 'stanzaIdBy' | 'originId' | 'messageId' | 'sentAt'>>
 
 /**
  * The author an origin or client id belongs to. Those ids are chosen by the
@@ -87,10 +87,21 @@ export function sameSavedMessage(a: SavedIdentity, b: SavedIdentity): boolean {
     : sameChatMessage(left, right)
 }
 
+export type SavedDeletionTarget = SavedIdentity & { retractedAt?: Date | number }
+
+/** Saved entries carry a send stamp, not the original's local receipt instant. */
+export function savedRoomMessageFollowsDeletion(
+  entry: Pick<SavedIdentity, 'stanzaId' | 'sentAt'>,
+  target: Pick<SavedDeletionTarget, 'stanzaId' | 'retractedAt'>,
+): boolean {
+  return !(entry.stanzaId && entry.stanzaId === target.stanzaId) &&
+    entry.sentAt !== undefined && target.retractedAt !== undefined && entry.sentAt > +target.retractedAt
+}
+
 /** A direct deletion needs an archive ID and its authority, or a shared origin ID from the same author. */
-export function matchesSavedDeletion(entry: SavedIdentity, target: SavedIdentity): boolean {
+export function matchesSavedDeletion(entry: SavedIdentity, target: SavedDeletionTarget): boolean {
   if (!sameSavedMessage(entry, target)) return false
-  if (entry.type === 'groupchat') return true
+  if (entry.type === 'groupchat') return !savedRoomMessageFollowsDeletion(entry, target)
   if (entry.stanzaId && entry.stanzaIdBy && target.stanzaId && target.stanzaIdBy) {
     return entry.stanzaId === target.stanzaId && entry.stanzaIdBy === target.stanzaIdBy
   }

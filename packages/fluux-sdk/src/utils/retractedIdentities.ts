@@ -49,6 +49,7 @@
 import { rowSignalAuthentication, type SignalRow, type SignalActor } from './signalAuthentication'
 import { mergeModerationMetadata, type ModerationMetadata } from './moderation'
 import { getStorageScopeJid } from './storageScope'
+import { isFirstDelivery, receiptInstant, retractionPrecedesDelivery } from './roomDelivery'
 import {
   archiveIdentityConflict,
   CHAT_SCOPE,
@@ -100,8 +101,8 @@ export interface VerifiedRetraction extends Pick<SignalActor, 'unauthenticated'>
   /**
    * `{kind}\0{entityId}\0{actorJid}\0{actorOccupantId}\0{anchor}`, where `anchor`
    * starts with the first recorded alias, qualified by account archive identity when known,
-   * and ends with a suffix when the retraction is unauthenticated.
-   * Stable across merges.
+   * and ends with qualifiers for authentication, room audience and, for room origin IDs without
+   * an archive ID, the occurrence. Stable across merges.
    */
   key: string
   kind: 'chat' | 'room'
@@ -116,8 +117,10 @@ export interface VerifiedRetraction extends Pick<SignalActor, 'unauthenticated'>
   originId?: string
   /** A verified chat archive reference, kept separately from the generic stanza ID. */
   ownArchive?: { id: string; by: string }
-  /** Epoch ms; the earliest delivery of the retraction wins. */
+  /** Epoch ms; the earliest deletion time of this occurrence wins. */
   retractedAt: number
+  /** Local first receipt of a room message with an origin ID, when known. */
+  receivedAt?: number
   /** Epoch ms on the client's own clock; the rotation order. */
   notedAt: number
   moderation?: ModerationMetadata
@@ -335,6 +338,11 @@ function removeRecord(ledger: Ledger, key: string, persist: boolean): void {
   if (persist) queueDelete(ledger, key)
 }
 
+function roomRecordsNameSeparateDeliveries(left: VerifiedRetraction, right: VerifiedRetraction): boolean {
+  if (left.kind !== 'room' || (left.stanzaId && left.stanzaId === right.stanzaId)) return false
+  return retractionPrecedesDelivery(left, right.retractedAt) || retractionPrecedesDelivery(right, left.retractedAt)
+}
+
 /**
  * The records under any of these aliases that are about the same retraction as `incoming`. A record
  * kept before audiences were is about neither audience for certain, so it takes no alias of one, and
@@ -346,12 +354,20 @@ function matchingRecords(ledger: Ledger, incoming: VerifiedRetraction): Verified
     for (const key of ledger.byAlias.get(aliasKey(incoming.kind, incoming.entityId, alias)) ?? []) {
       const record = ledger.records.get(key)
       if (record && !matches.has(key) && sameActor(record, incoming) && sameArchiveQualification(record, incoming) &&
-        record.isPrivate === incoming.isPrivate && (!record.isPrivate || sameRoomAudience(record, incoming))) {
+        record.isPrivate === incoming.isPrivate && (!record.isPrivate || sameRoomAudience(record, incoming)) &&
+        !roomRecordsNameSeparateDeliveries(record, incoming)) {
         matches.set(key, record)
       }
     }
   }
-  return [...matches.values()].sort((a, b) => a.notedAt - b.notedAt)
+  const records = [...matches.values()].sort((a, b) => a.notedAt - b.notedAt)
+  // An unqualified copy can answer to two records that cannot describe one occurrence.
+  if (records.some((record, index) => records.slice(index + 1).some(other => roomRecordsNameSeparateDeliveries(record, other)))) {
+    return records.filter(record => record.key === incoming.key ||
+      (incoming.stanzaId && record.stanzaId === incoming.stanzaId) ||
+      (incoming.receivedAt !== undefined && record.receivedAt === incoming.receivedAt))
+  }
+  return records
 }
 
 /**
@@ -361,16 +377,17 @@ function matchingRecords(ledger: Ledger, incoming: VerifiedRetraction): Verified
  */
 function mergeRecord(
   record: VerifiedRetraction,
-  incoming: Pick<VerifiedRetraction, 'aliases' | 'retractedAt' | 'stanzaId' | 'originId' | 'moderation'> & { notedAt?: number }
+  incoming: Pick<VerifiedRetraction, 'aliases' | 'retractedAt' | 'stanzaId' | 'originId' | 'moderation' | 'receivedAt'> & { notedAt?: number }
 ): VerifiedRetraction {
   const aliases = incoming.aliases.filter((alias) => !record.aliases.includes(alias))
   const retractedAt = Math.min(record.retractedAt, incoming.retractedAt)
   const notedAt = incoming.notedAt === undefined ? record.notedAt : Math.min(record.notedAt, incoming.notedAt)
+  const receivedAt = incoming.receivedAt === undefined ? record.receivedAt : Math.min(record.receivedAt ?? incoming.receivedAt, incoming.receivedAt)
   const stanzaId = record.stanzaId ?? incoming.stanzaId
   const originId = record.originId ?? incoming.originId
   const moderation = mergeModerationMetadata(record.moderation, incoming.moderation)
   if (
-    aliases.length === 0 && retractedAt === record.retractedAt && notedAt === record.notedAt &&
+    aliases.length === 0 && retractedAt === record.retractedAt && notedAt === record.notedAt && receivedAt === record.receivedAt &&
     stanzaId === record.stanzaId && originId === record.originId && sameModeration(moderation, record.moderation)
   ) return record
   return {
@@ -378,6 +395,7 @@ function mergeRecord(
     aliases: [...record.aliases, ...aliases],
     retractedAt,
     notedAt,
+    ...(receivedAt !== undefined ? { receivedAt } : {}),
     ...(stanzaId ? { stanzaId } : {}),
     ...(originId ? { originId } : {}),
     ...(moderation ? { moderation } : {}),
@@ -823,7 +841,7 @@ export function adoptPendingRetraction(
 export function noteRetractedIdentity(
   scope: RetractionScope,
   aliases: readonly string[],
-  actor: Pick<IdentityFields, 'from' | 'occupantId' | 'stanzaId' | 'originId'> & SignalRow & RoomAudience & { ownArchiveId?: string; ownArchiveBy?: string },
+  actor: Pick<IdentityFields, 'from' | 'occupantId' | 'stanzaId' | 'originId' | 'receivedAt' | 'isDelayed' | 'isOutgoing'> & SignalRow & RoomAudience & { ownArchiveId?: string; ownArchiveBy?: string },
   retractedAt: number,
   moderation?: ModerationMetadata
 ): void {
@@ -832,6 +850,7 @@ export function noteRetractedIdentity(
   const uniqueAliases = [...new Set(aliases)]
   const ownArchive = scope.kind === 'chat' && actor.ownArchiveId && actor.ownArchiveBy
     ? { id: actor.ownArchiveId, by: actor.ownArchiveBy } : undefined
+  const receivedAt = scope.kind === 'room' && actor.originId && isFirstDelivery(actor) ? receiptInstant(actor) : undefined
   const incoming: VerifiedRetraction = {
     key: '',
     kind: scope.kind,
@@ -844,6 +863,7 @@ export function noteRetractedIdentity(
     ...(ownArchive ? { ownArchive } : {}),
     ...(scope.kind === 'chat' && rowSignalAuthentication(actor, actor.from)),
     retractedAt,
+    ...(receivedAt !== undefined && { receivedAt }),
     notedAt: Date.now(),
     ...(moderation ? { moderation } : {}),
     ...(scope.kind === 'room' && { isPrivate: !!actor.isPrivate }),
@@ -855,7 +875,10 @@ export function noteRetractedIdentity(
     : uniqueAliases[0]
   const audience = incoming.isPrivate === undefined ? undefined : incoming.isPrivate ? 'private' : 'public'
   const counterpart = incoming.whisperWithOccupantId ?? incoming.whisperWith
-  const suffixes = [incoming.unauthenticated && 'unauthenticated', audience, counterpart].filter(Boolean)
+  const occurrence = scope.kind === 'room' && actor.originId && !actor.stanzaId
+    ? receivedAt !== undefined ? `received${SEP}${receivedAt}` : `retracted${SEP}${retractedAt}`
+    : undefined
+  const suffixes = [incoming.unauthenticated && 'unauthenticated', audience, counterpart, occurrence].filter(Boolean)
   incoming.key = recordKey(scope, incoming, [anchor, ...suffixes].join(SEP))
   upsertRecord(ledger, incoming, matchingRecords(ledger, incoming), true)
   rotateIfNeeded(ledger)

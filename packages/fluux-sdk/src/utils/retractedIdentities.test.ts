@@ -304,6 +304,23 @@ describe('verified retraction ledger rotation', () => {
     expect(applies({ roomJid: ROOM, from: `${ROOM}/alice`, id: 'reused', originId: 'origin-a', isPrivate: true })).toBe(false)
   })
 
+  it('preserves independent deletions of two first deliveries that reuse an origin ID through hydration', async () => {
+    const first = { roomJid: ROOM, from: `${ROOM}/alice`, id: 'shared-client', originId: 'shared-origin',
+      isPrivate: true, whisperWith: 'bob', receivedAt: BASE }
+    const later = { ...first, receivedAt: BASE + 2000 }
+    noteRetractedIdentity(roomScope, roomRetractionAliases(first), first, BASE + 1000)
+    noteRetractedIdentity(roomScope, roomRetractionAliases(later), later, BASE + 3000)
+    await settle()
+    _clearRetractedIdentitiesForTesting()
+    await ensureRetractionLedger(SCOPE)
+
+    const deletionTime = (row: typeof first) => retractedAtForIdentity(
+      roomScope, roomRetractionAliases(row), record => roomRetractionRecordApplies(row, record, SCOPE))
+    expect(deletionTime(first)).toBe(BASE + 1000)
+    expect(deletionTime(later)).toBe(BASE + 3000)
+    expect(_retractionLedgerForTesting(SCOPE).records).toHaveLength(2)
+  })
+
   it('keeps a whisper deletion apart from a record kept without an audience, through hydration and another note', async () => {
     const legacy = { roomJid: ROOM, from: `${ROOM}/bob`, id: 'client-7' }
     noteRetractedIdentity(roomScope, roomRetractionAliases(legacy), legacy, BASE)

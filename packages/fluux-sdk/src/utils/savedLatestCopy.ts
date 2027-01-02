@@ -40,7 +40,9 @@ export async function findLatestCopy(entry: SavedMessage, ownJid: string): Promi
   return candidates.find((message): message is Message | RoomMessage => {
     if (!message || isRetractionMaskOnly(message)) return false
     const probe = buildSavedMessage(message, ownJid, 0)
-    return message.isRetracted ? matchesSavedDeletion(entry, probe) : sameSavedMessage(entry, probe)
+    return message.isRetracted
+      ? matchesSavedDeletion(entry, { ...probe, retractedAt: message.retractedAt })
+      : sameSavedMessage(entry, probe)
   })
 }
 

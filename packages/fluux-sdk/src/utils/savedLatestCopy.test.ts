@@ -8,7 +8,7 @@ const cached = vi.hoisted(() => ({ room: null as unknown, chat: null as unknown 
 vi.mock('./messageCache', () => ({
   getMessageByStanzaId: async (kind: 'chat' | 'room') => kind === 'room' ? cached.room : null,
   getMessagesByForwardedId: async () => cached.chat ? [cached.chat] : [],
-  getMessageByReference: async () => null,
+  getMessageByReference: async (_kind: string, _room: string, reference: string) => reference === 'shared-origin' ? cached.room : null,
 }))
 
 const ROOM = 'team@conference.example'
@@ -26,6 +26,14 @@ const chatEntry: SavedMessage = {
 // retraction ledger no longer (or not yet) holds the record but the durable cache does.
 describe('cachedDeletions', () => {
   beforeEach(() => { _clearRetractedIdentitiesForTesting(); savedStore.getState().reset() })
+
+  it('does not propagate a cached room deletion to a later Saved entry by origin ID alone', async () => {
+    cached.room = { type: 'groupchat', roomJid: ROOM, id: 'm', stanzaId: 's-a', originId: 'shared-origin',
+      from: `${ROOM}/Alice`, nick: 'Alice', occupantId: 'occ', body: '', timestamp: new Date(5),
+      isOutgoing: false, isRetracted: true, retractedAt: new Date(9) }
+    const later = { ...roomEntry, id: 'later', stanzaId: undefined, stanzaIdBy: undefined, originId: 'shared-origin', sentAt: 11 }
+    expect(await cachedDeletions([later, { ...roomEntry, sentAt: later.sentAt }], OWN)).toEqual(new Set(['a']))
+  })
 
   it('lets a later fetched room copy be cleared from a retracted cached copy', async () => {
     cached.room = { type: 'groupchat', roomJid: ROOM, id: 'm', stanzaId: 's-a', from: `${ROOM}/Alice`, nick: 'Alice', occupantId: 'occ',

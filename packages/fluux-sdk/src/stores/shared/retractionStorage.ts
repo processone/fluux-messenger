@@ -205,7 +205,7 @@ export async function retractRoomMessageInStorage(
         if (await messageCache.updateMessageWithResult(...args) === 'failed') cacheConfirmed = false
       } else await messageCache.updateMessage(...args)
     }
-    redactSavedCopy(buildSavedMessage({ ...target.message, isRetracted: true }, connectionStore.getState().jid ?? ''))
+    redactSavedCopy({ ...buildSavedMessage(target.message, connectionStore.getState().jid ?? ''), retractedAt: targetRetractedAt })
     removeRetractedSearchCopy({ ...target.message, retractedAt: targetRetractedAt }, storageScope, { identityKeys: target.identityKeys, ids: target.ids })
   }
   return !requireRecoverable || (cacheConfirmed && await persistRetractionLedger(storageScope))

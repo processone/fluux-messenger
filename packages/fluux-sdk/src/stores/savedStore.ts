@@ -1,5 +1,5 @@
 import { createStore } from 'zustand/vanilla'
-import { matchesSavedDeletion, sameSavedMessage, savedCandidateKeys, savedItemId } from '../utils/savedMessageKeys'
+import { matchesSavedDeletion, sameSavedMessage, savedCandidateKeys, savedItemId, savedRoomMessageFollowsDeletion, type SavedDeletionTarget } from '../utils/savedMessageKeys'
 import { buildScopedStorageKey, getStorageScopeJid } from '../utils/storageScope'
 import { retractedAtForIdentity, verifiedChatArchiveAlias, type VerifiedRetraction } from '../utils/retractedIdentities'
 import { CHAT_SCOPE, tierKey } from '../utils/messageIdentity'
@@ -174,6 +174,7 @@ function originalWasRetracted(entry: SavedMessage, known?: ReadonlySet<string>):
     const own = (record: VerifiedRetraction) => {
       if (entry.stanzaId && record.stanzaId && entry.stanzaId !== record.stanzaId) return false
       if (entry.originId && record.originId && entry.originId !== record.originId) return false
+      if (savedRoomMessageFollowsDeletion(entry, record)) return false
       if (record.moderation) return true
       if (record.actorOccupantId && entry.occupantId) return record.actorOccupantId === entry.occupantId
       return record.actorJid === entry.from
@@ -205,7 +206,7 @@ export function noteSavedCopyChanged(): void {
  * stored by the durable retraction path): drop the saved text and republish.
  * An `unauthenticated` retraction leaves the copy of an encrypted message alone.
  */
-export function redactSavedCopy(probe: SavedIdentity, unauthenticated?: true): void {
+export function redactSavedCopy(probe: SavedDeletionTarget, unauthenticated?: true): void {
   noteSavedCopyChanged()
   const hit = Object.values(savedStore.getState().entries).find(entry =>
     !(entry.encrypted && unauthenticated) && matchesSavedDeletion(entry, probe))

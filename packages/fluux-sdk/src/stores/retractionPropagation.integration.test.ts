@@ -1857,10 +1857,11 @@ describe('retraction propagates to the cache and the search index', () => {
     })
 
     it.each([
-      { cached: false, archived: true },
-      { cached: true, archived: true },
-      { cached: true, archived: false },
-    ])('keeps a later first delivery with a reused origin ID (cached: $cached, archived: $archived)', async ({ cached, archived }) => {
+      { cached: false, archived: true, marked: false },
+      { cached: false, archived: true, marked: true },
+      { cached: true, archived: true, marked: false },
+      { cached: true, archived: false, marked: false },
+    ])('keeps a later first delivery with a reused origin ID (cached: $cached, archived: $archived, marked: $marked)', async ({ cached, archived, marked }) => {
       const receivedAt = 1_700_000_000_000
       const target = roomMessage({
         id: 'original', originId: 'reused-origin', stanzaId: archived ? 'original-archive' : undefined, occupantId: 'occ-alice',
@@ -1880,7 +1881,10 @@ describe('retraction propagates to the cache and the search index', () => {
       expect(await messageCache.getMessage('room', ROOM, newcomer.id)).toMatchObject({ body: newcomer.body })
 
       if (archived) {
-        const archiveCopy = { ...target, id: 'archive-copy', isDelayed: true, receivedAt: new Date(receivedAt + 3000) }
+        const archiveCopy = {
+          ...target, id: 'archive-copy', isDelayed: true, receivedAt: new Date(receivedAt + 3000),
+          ...(marked && { isRetracted: true, retractedAt: new Date(receivedAt + 4000) }),
+        }
         const [reconciled] = await messageCache.reconcileHistoryMessages('room', [archiveCopy], () => [newcomer])
         expect(reconciled).toMatchObject({ isRetracted: true, body: '' })
         await searchIndex.indexMessage(archiveCopy)

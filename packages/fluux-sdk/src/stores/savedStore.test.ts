@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach } from 'vitest'
-import { savedStore, findSavedEntry, selectSavedInConversation, clearSavedLocalData } from './savedStore'
+import { savedStore, findSavedEntry, selectSavedInConversation, clearSavedLocalData, redactSavedCopy } from './savedStore'
 import { savedItemId } from '../utils/savedMessageKeys'
 import { setStorageScopeJid } from '../utils/storageScope'
 import { noteRetractedIdentity, roomRetractionAliases, _clearRetractedIdentitiesForTesting } from '../utils/retractedIdentities'
@@ -148,6 +148,28 @@ describe('identity of saved messages', () => {
 describe('saved copies and the retraction ledger', () => {
   beforeEach(() => { localStorage.clear(); s().reset(); _clearRetractedIdentitiesForTesting() })
   const scope = { kind: 'room' as const, entityId: 'team@conference.example', accountScope: null }
+
+  const older = entry('old', { originId: 'shared-origin', sentAt: 10 })
+  const later = entry('later', { originId: older.originId, stanzaId: undefined, stanzaIdBy: undefined, sentAt: 30 })
+
+  it('keeps Saved text and queues no rewrite after a weaker ledger match', () => {
+    noteRetractedIdentity(scope, roomRetractionAliases({ ...older, roomJid: scope.entityId, id: 'm-old' }), older, 20)
+    s().reconcileFetch([later])
+    expect(s().entries.later).toEqual(later)
+    expect(s().pending).toEqual({})
+
+    const archived = { ...older, sentAt: later.sentAt }
+    s().reconcileFetch([archived])
+    expect(s().entries.old).toMatchObject({ deleted: true, text: '' })
+  })
+
+  it('does not immediately redact a Saved entry sent after an old deletion', () => {
+    s().reconcileFetch([later])
+    const deleted = { ...older, retractedAt: new Date(20) }
+    redactSavedCopy(deleted)
+    expect(s().entries.later).toEqual(later)
+    expect(s().pending).toEqual({})
+  })
 
   it('clears the text of a retracted original that is fetched, notified or hydrated after the retraction', () => {
     const note = (id: string) => noteRetractedIdentity(scope,

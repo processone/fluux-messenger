@@ -750,13 +750,15 @@ function chatScopeOf(row: { conversationId: string }, accountScope?: string | nu
 
 /** Keep an archived original from merging into a live row before the ledger is applied. */
 function withVerifiedRoomArchiveRetraction(row: StoredRoomMessage, scopeJid?: string | null): StoredRoomMessage {
-  if (!row.stanzaId || !row.originId || row.retractedAt !== undefined) return row
+  if (!row.stanzaId || !row.originId) return row
   const aliases = [tierKey(roomScope(row.roomJid), 'stanzaId', row.stanzaId)]
   let moderation = moderationMetadata(row)
   const retractedAt = retractedAtForIdentity(roomScopeOf(row, scopeJid), aliases,
     record => row.stanzaId === record.stanzaId && roomRetractionRecordApplies(row, record, scopeJid),
     record => { if (record.moderation) moderation = { ...moderation, ...record.moderation } })
-  return retractedAt === undefined ? row : scrubRetractedContent({ ...row, ...moderation, retractedAt, isRetracted: true })
+  return retractedAt === undefined ? row : scrubRetractedContent({
+    ...row, ...moderation, retractedAt: minNum(row.retractedAt, retractedAt), isRetracted: true,
+  })
 }
 
 /** The retraction scope a stored room row belongs to. */
@@ -781,6 +783,8 @@ function tombstoneCarries(row: StoredMessage | StoredRoomMessage, record: Verifi
   // Saved must still find the qualified tombstone by its archive ID after compaction.
   const archive = record.ownArchive
   if (archive && (row.stanzaId !== archive.id || row.ownArchiveId !== archive.id || row.ownArchiveBy !== archive.by)) return false
+  if (record.receivedAt !== undefined && !(record.stanzaId && record.stanzaId === row.stanzaId) &&
+    (row.retractedAt === undefined || row.retractedAt < record.receivedAt)) return false
   return !archiveIdentityConflict(row, record) && record.aliases.every(alias => row.identityKeys.includes(alias))
 }
 
