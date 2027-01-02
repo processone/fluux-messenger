@@ -1856,6 +1856,45 @@ describe('retraction propagates to the cache and the search index', () => {
       await expectNoTraceOf(SECRET)
     })
 
+    it.each([
+      { cached: false, archived: true },
+      { cached: true, archived: true },
+      { cached: true, archived: false },
+    ])('keeps a later first delivery with a reused origin ID (cached: $cached, archived: $archived)', async ({ cached, archived }) => {
+      const receivedAt = 1_700_000_000_000
+      const target = roomMessage({
+        id: 'original', originId: 'reused-origin', stanzaId: archived ? 'original-archive' : undefined, occupantId: 'occ-alice',
+        receivedAt: new Date(receivedAt),
+      })
+      const newcomer = roomMessage({
+        id: 'later', originId: target.originId, occupantId: target.occupantId,
+        receivedAt: new Date(receivedAt + 2000), timestamp: new Date(receivedAt + 2000),
+        body: 'a new zircon delivery',
+      })
+      if (cached) await messageCache.saveMessage('room', target)
+      await retractRoomMessageInStorage(ROOM, target, { retractedAt: new Date(receivedAt + 1000) })
+      await restart()
+
+      await searchIndex.indexMessage(newcomer)
+      await messageCache.saveMessage('room', newcomer)
+      expect(await messageCache.getMessage('room', ROOM, newcomer.id)).toMatchObject({ body: newcomer.body })
+
+      if (archived) {
+        const archiveCopy = { ...target, id: 'archive-copy', isDelayed: true, receivedAt: new Date(receivedAt + 3000) }
+        const [reconciled] = await messageCache.reconcileHistoryMessages('room', [archiveCopy], () => [newcomer])
+        expect(reconciled).toMatchObject({ isRetracted: true, body: '' })
+        await searchIndex.indexMessage(archiveCopy)
+        await messageCache.saveMessage('room', archiveCopy)
+      }
+      const rows = await messageCache.getMessages('room', ROOM, { limit: 10 })
+      expect(rows).toHaveLength(2)
+      expect(rows.find(row => row.id === newcomer.id)).toMatchObject({ body: newcomer.body })
+      expect(rows.find(row => row.id === newcomer.id)?.isRetracted).toBeFalsy()
+      expect(rows.find(row => row.id !== newcomer.id)).toMatchObject({ isRetracted: true, body: '' })
+      expect(await searchIndex.search('zircon')).toEqual([expect.objectContaining({ body: newcomer.body })])
+      await expectNoTraceOf(SECRET)
+    })
+
     it('keeps the retraction ledger in its own database', async () => {
       const message = chatMessage({ id: 'versions', stanzaId: 'archive-versions' })
       await retractChatMessageInStorage(CHAT, message, { retractedAt: new Date() })

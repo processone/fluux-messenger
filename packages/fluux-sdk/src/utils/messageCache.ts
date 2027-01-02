@@ -748,6 +748,17 @@ function chatScopeOf(row: { conversationId: string }, accountScope?: string | nu
   return { kind: 'chat', entityId: row.conversationId, accountScope }
 }
 
+/** Keep an archived original from merging into a live row before the ledger is applied. */
+function withVerifiedRoomArchiveRetraction(row: StoredRoomMessage, scopeJid?: string | null): StoredRoomMessage {
+  if (!row.stanzaId || !row.originId || row.retractedAt !== undefined) return row
+  const aliases = [tierKey(roomScope(row.roomJid), 'stanzaId', row.stanzaId)]
+  let moderation = moderationMetadata(row)
+  const retractedAt = retractedAtForIdentity(roomScopeOf(row, scopeJid), aliases,
+    record => row.stanzaId === record.stanzaId && roomRetractionRecordApplies(row, record, scopeJid),
+    record => { if (record.moderation) moderation = { ...moderation, ...record.moderation } })
+  return retractedAt === undefined ? row : scrubRetractedContent({ ...row, ...moderation, retractedAt, isRetracted: true })
+}
+
 /** The retraction scope a stored room row belongs to. */
 function roomScopeOf(row: { roomJid: string }, accountScope?: string | null): RetractionScope {
   return { kind: 'room', entityId: row.roomJid, accountScope }
@@ -997,6 +1008,7 @@ async function upsertStoredRoomRow(
   excludeKey?: string,
   scopeJid?: string | null
 ): Promise<StoredRoomMessage> {
+  incoming = withVerifiedRoomArchiveRetraction(incoming, scopeJid)
   const matches = await findRoomRowsByIdentity(store.index('identityKeys'), incoming, excludeKey)
   let merged = incoming
   for (const row of matches) merged = roomMergeRows(merged, row)
@@ -1637,7 +1649,8 @@ export async function resolveMessagesForIndex(
   void tx.done.catch(() => {})
   const results: ({ message: Message | RoomMessage; cached: boolean } | null)[] = []
   for (const message of messages) {
-    const incoming = message.type === 'chat' ? serializeMessage(message) : serializeRoomMessage(message)
+    const incoming = message.type === 'chat' ? serializeMessage(message)
+      : withVerifiedRoomArchiveRetraction(serializeRoomMessage(message), scopeJid)
     const matches = message.type === 'chat'
       ? await findChatRowsByIdentity(tx.objectStore(MESSAGES_STORE), incoming as StoredMessage)
       : await findRoomRowsByIdentity(tx.objectStore(ROOM_MESSAGES_STORE).index('identityKeys'), incoming as StoredRoomMessage)
@@ -1983,29 +1996,32 @@ async function roomReconcileHistoryMessages(
   retractionsOnly = false,
 ): Promise<RoomMessage[]> {
   const reconcile = retractionsOnly ? reconcileRoomRetractionRow : reconcileHistoryRow
-  let rows = messages.map(serializeRoomMessage)
+  let originalRows = messages.map(serializeRoomMessage)
+  let rows = originalRows
   if (rows.length && isIndexedDBAvailable()) {
     try {
       const db = await getDB(scopeJid)
+      originalRows = originalRows.map(row => withVerifiedRoomArchiveRetraction(row, scopeJid))
       const read = async (adaptive: boolean) => {
+        const page = originalRows.slice()
         const tx = db.transaction(ROOM_MESSAGES_STORE)
         void tx.done.catch(() => {})
-        const index = adaptive ? await roomHistoryIdentityIndex(db, tx.store, rows) : tx.store.index('identityKeys')
-        await reconcileHistoryCacheRows(rows, row => findRoomRowsByIdentity(index, row),
+        const index = adaptive ? await roomHistoryIdentityIndex(db, tx.store, page) : tx.store.index('identityKeys')
+        await reconcileHistoryCacheRows(page, row => findRoomRowsByIdentity(index, row),
           (row, cached) => roomStanzaIdsMergeable(row, cached) && !archiveIdentityConflict(backfillRoomStanzaId(row, cached), backfillRoomStanzaId(cached, row)) && roomMessageAuthor(cached, { actorJid: row.from, actorOccupantId: row.occupantId }),
           reconcile)
         await tx.done
+        return page
       }
       try {
-        await read(true)
+        rows = await read(true)
       } catch {
         // A later batch can abort after earlier batches have merged. Retry once
         // from the original page in a fresh transaction, using only exact reads.
-        rows = messages.map(serializeRoomMessage)
-        await read(false)
+        rows = await read(false)
       }
     } catch {
-      rows = messages.map(serializeRoomMessage)
+      rows = originalRows
     }
   }
   const current = resident()

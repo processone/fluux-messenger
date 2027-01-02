@@ -2,12 +2,14 @@ import type { RoomMessage } from '../core/types/room'
 import type { MessageRowRef } from '../core/types/messageRow'
 import { getBareJid } from '../core/jid'
 import { getStorageScopeJid } from './storageScope'
+import { retractionPrecedesDelivery, type DeliveryFields } from './roomDelivery'
 
 // Read pointers and notification rows reach this without a full message, so the
 // identity tiers stay optional here.
 type RoomIdentity = Pick<RoomMessage, 'roomJid' | 'id' | 'from' | 'localRowRef'>
-  & { occupantId?: string; stanzaId?: string }
-  & { timestamp?: Date | number; body?: string; originalBody?: string; isOutgoing?: boolean; isRetracted?: boolean }
+  & DeliveryFields
+  & { occupantId?: string; stanzaId?: string; originId?: string }
+  & { body?: string; originalBody?: string; isRetracted?: boolean; retractedAt?: Date | number }
 
 export type RowIdentityFields = MessageRowRef & Partial<Pick<RoomMessage, 'roomJid' | 'from' | 'localRowRef'>>
 
@@ -42,6 +44,12 @@ export function messageRowRef(message: RowIdentityFields): MessageRowRef {
 export function roomStanzaIdsMergeable(a: RoomIdentity, b: RoomIdentity): boolean {
   if (a.roomJid !== b.roomJid) return false
   if (a.occupantId && b.occupantId ? a.occupantId !== b.occupantId : a.from !== b.from) return false
+  // The ledger's time guard also applies when the deletion is carried by a row.
+  const sameArchive = !!a.stanzaId && a.stanzaId === b.stanzaId
+  if (!sameArchive && a.originId && a.originId === b.originId && (
+    a.retractedAt !== undefined && retractionPrecedesDelivery(b, a.retractedAt) ||
+    b.retractedAt !== undefined && retractionPrecedesDelivery(a, b.retractedAt)
+  )) return false
   // A reused client ID cannot attach a different received occurrence to a legacy row.
   if (!!a.stanzaId !== !!b.stanzaId && a.id === b.id && a.occupantId && a.occupantId === b.occupantId &&
     !a.isOutgoing && !b.isOutgoing && a.timestamp !== undefined && b.timestamp !== undefined &&

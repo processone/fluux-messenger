@@ -147,7 +147,7 @@ first deliveries. Stamp comparison reaches across clocks and is used only after 
 cannot decide. A copy that attaches to a row takes that row's delivery
 evidence (`adoptDeliveryEvidence`): from then on it is the message the client first received, so the
 pending-retraction replay and the verified ledger judge it by the row's receipt instant, and a record
-naming a bare client id cannot apply to a first delivery received after the retraction
+matched only by client or origin ID cannot apply to a first delivery received after the retraction
 (`retractionPrecedesDelivery`) — while the race the ledger guards, the target received before the
 retraction and its write landing after, still tombstones. A merged row keeps the earliest receipt
 instant among its first-delivery copies and stays a first delivery, whatever stamp its `timestamp`
@@ -524,8 +524,9 @@ retracted. A selected row without an archive ID is retracted where it is saved o
 the cache would merge it with, in its own audience. The ledger record of a retracted room message
 keeps its audience, a whisper's with the counterpart it names, and one kept before records had an
 audience takes no alias of either; when that message had an archive or origin ID, the record
-applies only to a row carrying one of them, so a later write to another row with the same author
-and client ID keeps its content.
+applies only to a row carrying one of them. Only an exact room archive ID can bypass the
+receipt-time check. An origin ID alone cannot make a later first delivery inherit a deletion,
+whether the deletion is still in the ledger or already saved on the original row.
 
 On the receiving side, callers select a reference-resolution policy from §3 according to the
 operation's trust requirements.

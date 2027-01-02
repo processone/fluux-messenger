@@ -167,7 +167,7 @@ export async function retractRoomMessageInStorage(
   const actor = { actorJid: message.from, actorOccupantId: message.occupantId }
   const found = (await messageCache.findMessageCopies(
     'room', roomJid,
-    message,
+    { ...message, retractedAt },
     storageScope
   )).filter((copy) => roomMessageAuthor(copy.message, actor))
   const archive = message.stanzaId && tierKey(roomScope(roomJid), 'stanzaId', message.stanzaId)
@@ -206,7 +206,7 @@ export async function retractRoomMessageInStorage(
       } else await messageCache.updateMessage(...args)
     }
     redactSavedCopy(buildSavedMessage({ ...target.message, isRetracted: true }, connectionStore.getState().jid ?? ''))
-    removeRetractedSearchCopy(target.message, storageScope, { identityKeys: target.identityKeys, ids: target.ids })
+    removeRetractedSearchCopy({ ...target.message, retractedAt: targetRetractedAt }, storageScope, { identityKeys: target.identityKeys, ids: target.ids })
   }
   return !requireRecoverable || (cacheConfirmed && await persistRetractionLedger(storageScope))
 }

@@ -51,23 +51,23 @@ export function roomRetractionAuthorized(
 /**
  * Whether a verified-ledger record (`retractedIdentities.ts`) reached through a
  * room message's aliases is about that message. A record reached through the
- * `from+id` alias alone cannot be about a first delivery received after the
- * retraction was (`retractionPrecedesDelivery`): the race the ledger guards has
- * the target received BEFORE it. A record of a message with an archive or origin
- * ID is about a row that carries one of them, in the audience it was heard in: for a whisper, with
- * the counterpart it names.
+ * `from+id` alias or an origin ID can be reused by the sender, so neither can
+ * reach a later first delivery. A record of a message with an archive or origin
+ * ID requires one of those IDs, in the same audience and, for a whisper, with
+ * the same counterpart.
  */
 export function roomRetractionRecordApplies(
   message: RoomIdentityFields & RoomAudience,
   record: MessageActor & RoomAudience & { stanzaId?: string; originId?: string; retractedAt: number; moderation?: ModerationMetadata },
   accountJid?: string | null,
 ): boolean {
-  const archiveCorroborated = !!record.stanzaId && message.stanzaId === record.stanzaId ||
-    !!record.originId && message.originId === record.originId
+  const archiveCorroborated = !!record.stanzaId && message.stanzaId === record.stanzaId
+  const originCorroborated = !!record.originId && message.originId === record.originId
+  if (!archiveCorroborated && retractionPrecedesDelivery(message, record.retractedAt)) return false
   if (record.isPrivate !== undefined && !!message.isPrivate !== record.isPrivate) return false
   if ((record.whisperWith || record.whisperWithOccupantId) && !sameRoomAudience(message, record)) return false
   return roomMessageAuthor(message, record) && !archiveIdentityConflict(message, record)
-    && (archiveCorroborated || !record.stanzaId && !record.originId && !retractionPrecedesDelivery(message, record.retractedAt))
+    && (archiveCorroborated || originCorroborated || !record.stanzaId && !record.originId)
     && (!record.moderation || !!record.stanzaId && getRoomModerationId(message, accountJid) === record.stanzaId)
 }
 

@@ -583,7 +583,7 @@ function roomCollisionIndexId(
 
 function roomDocumentIdentity(doc: DocEntry) {
   return { roomJid: doc.conversationId, from: doc.from, id: doc.messageId,
-    stanzaId: doc.stanzaId, occupantId: doc.occupantId,
+    stanzaId: doc.stanzaId, originId: doc.originId, occupantId: doc.occupantId,
     timestamp: doc.timestamp, body: doc.body,
     receivedAt: doc.receivedAt, isDelayed: doc.isDelayed, isOutgoing: doc.isOutgoing }
 }

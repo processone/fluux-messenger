@@ -69,8 +69,11 @@
 import { refusesUnauthenticatedSignal, type SignalActor, type SignalTarget } from './signalAuthentication'
 import type { RoomAudience, RoomMessage, RoomMessageTarget } from '../core/types/room'
 import { getRoomModerationId, roomStanzaIdsMergeable, type RowIdentityFields } from './roomStanzaId'
+import { finiteInstant, isFirstDelivery, receiptInstant, type DeliveryFields } from './roomDelivery'
 import type { ChatMessageTarget } from '../core/types/chat'
 import type { MessageRowRef } from '../core/types/messageRow'
+
+export { isFirstDelivery, retractionPrecedesDelivery } from './roomDelivery'
 
 export type { MessageRowRef } from '../core/types/messageRow'
 export { messageRowRef } from './roomStanzaId'
@@ -419,31 +422,6 @@ export function archiveIdentityConflict(
   )
 }
 
-/** The fields the delivery-channel clause reads. */
-export type DeliveryFields = Pick<IdentityFields, 'receivedAt' | 'timestamp' | 'isDelayed' | 'isOutgoing'>
-
-/**
- * Whether a room stanza reached the client as a FIRST delivery: the room is
- * broadcasting it now, once. Every channel that re-delivers a message the
- * client may already hold marks itself — MAM results and XEP-0045 discussion
- * history carry a XEP-0203 delay stamp, XEP-0198 §4 asks a server to stamp
- * what it re-sends, and one's own reflection is outgoing.
- */
-export function isFirstDelivery(m: DeliveryFields): boolean {
-  return m.isDelayed !== true && m.isOutgoing !== true
-}
-
-function finiteInstant(value: Date | number | undefined): number | undefined {
-  if (value === undefined) return undefined
-  const instant = +value
-  return Number.isFinite(instant) ? instant : undefined
-}
-
-/** The instant the copy reached the client, on the client's clock; unknown for older rows. */
-function receiptInstant(m: DeliveryFields): number | undefined {
-  return finiteInstant(m.receivedAt)
-}
-
 /** The copy's stamp — a server clock for a re-delivery, the receipt for a live stanza. */
 function stampInstant(m: DeliveryFields): number | undefined {
   return finiteInstant(m.timestamp)
@@ -473,21 +451,6 @@ export function firstDeliveryConflict(a: DeliveryFields, b: DeliveryFields): boo
   const right = receiptInstant(b)
   if (left === undefined || right === undefined || left === right) return false
   return isFirstDelivery(left > right ? a : b)
-}
-
-/**
- * Whether a retraction received at `retractedAt` cannot be about `message`: a
- * first delivery received AFTER it, since a room delivers a message before any
- * retraction of it. Both instants come from the client's own clock. At receipt
- * only a retraction naming the message by the room archive's id for it or for
- * one of its edits skips this question (`roomRetractionAuthorized`): its sender
- * may use a client or origin id again. A copy must be judged with the receipt
- * instant of the row it re-delivers ({@link adoptDeliveryEvidence}), not its own.
- */
-export function retractionPrecedesDelivery(message: DeliveryFields, retractedAt: number): boolean {
-  if (!isFirstDelivery(message)) return false
-  const received = receiptInstant(message)
-  return received !== undefined && received > retractedAt
 }
 
 /**
