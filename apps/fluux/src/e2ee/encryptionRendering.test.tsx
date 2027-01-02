@@ -575,7 +575,7 @@ describe('encryption state as people see it', () => {
 
   it('a listing that fails after the first read: a list error that Try again recovers, never missing rows', async () => {
     world.announced = [A]
-    // The manager's own read succeeds (call 1); the app's listing (call 2) fails and the manager drops the plugin.
+    // The manager's own read succeeds (call 1); the app's listing (call 2) fails, and the conversation's own state offers the retry.
     world.failListingFrom = 2
     await open()
     const tab = screen.getByTestId('tab')
@@ -611,9 +611,9 @@ describe('encryption state as people see it', () => {
   })
 
   it.each([
-    ['off', 'contacts.encryption.disabledByYouTitle'],
-    ['on', null],
-  ] as const)('a first read that fails with chat encryption %s: a list error that Try again recovers', async (mode, status) => {
+    ['off', 'contacts.encryption.disabledByYouTitle', 'chat.encryption.plaintextForced'],
+    ['on', null, 'contacts.encryption.listErrorTitle'],
+  ] as const)('a first read that fails with chat encryption %s: a list error that Try again recovers', async (mode, status, header) => {
     world.announced = [A]
     world.failListingFrom = 1
     const e2ee = manager.current as E2EEManager
@@ -624,10 +624,17 @@ describe('encryption state as people see it', () => {
     expect(tab.textContent).toContain('contacts.encryption.listErrorTitle')
     expect(tab.textContent).not.toContain('contacts.encryption.notAvailableTitle')
     if (status) expect(tab.textContent).toContain(status)
+    // The chat agrees with the details: the same warning with encryption on, the person's own choice with it off.
+    expect(seen().headerButtons).toEqual([header])
+    expect(within(screen.getByTestId('composer')).queryAllByRole('status', { name: 'contacts.encryption.listErrorTitle' })).toHaveLength(mode === 'on' ? 1 : 0)
     world.failListingFrom = null
     probe.mockRestore()
-    fireEvent.click(within(tab).getByRole('button', { name: 'contacts.encryption.tryAgain' }))
+    const retry = within(tab).getByRole('button', { name: 'contacts.encryption.tryAgain' })
+    retry.focus()
+    fireEvent.click(retry)
     await act(async () => { await new Promise((r) => setTimeout(r, 30)) })
+    // The pressed button is gone, but keyboard focus stays in the details.
+    expect(tab).toContainElement(document.activeElement as HTMLElement)
     expect(within(tab).getAllByTestId('identity-row')).toHaveLength(1)
     expect(tab.textContent).not.toContain('contacts.encryption.listErrorTitle')
     if (status) expect(tab.textContent).toContain(status)

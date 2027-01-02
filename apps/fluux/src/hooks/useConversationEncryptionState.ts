@@ -45,6 +45,8 @@ export type ContactKeyGroup = PeerIdentityGroup & { retry?: () => void }
  *                     `listError` marks keys that could not be read, with a way
  *                     to ask again. `groups` lists the keys known meanwhile.
  * - `listUnavailable` — sending waits for a new read; `reason` distinguishes changing registrations from unreadable keys.
+ *                     Here and in `checking`, `listError` marks keys that could not be read
+ *                     while another enabled method has not started.
  * - `rejected`      — keys exist but none can receive messages; `reasons`
  *                     carries one entry per problem so the UI can explain.
  *                     `distrusted` marks a contact whose usable keys the user
@@ -56,7 +58,7 @@ export type ContactKeyGroup = PeerIdentityGroup & { retry?: () => void }
  */
 export type ConversationEncryptionState =
   | { kind: 'disabled' }
-  | { kind: 'checking' }
+  | { kind: 'checking'; listError?: { retry: () => void } }
   | { kind: 'plaintextForced'; loading?: boolean; groups?: ContactKeyGroup[]; listError?: { retry: () => void } }
   | {
       kind: 'encrypted'
@@ -89,7 +91,7 @@ export type ConversationEncryptionState =
       pending?: number
       listError?: { retry: () => void }
     }
-  | { kind: 'listUnavailable'; reason?: EncryptionUnavailableReason; groups?: ContactKeyGroup[]; retry?: () => void }
+  | { kind: 'listUnavailable'; reason?: EncryptionUnavailableReason; groups?: ContactKeyGroup[]; retry?: () => void; listError?: { retry: () => void } }
   | { kind: 'rejected'; reasons: EncryptionProblem[]; groups?: ContactKeyGroup[]; distrusted?: true }
   | { kind: 'keyLocked'; fingerprint?: string; groups?: ContactKeyGroup[]; listError?: { retry: () => void } }
 
@@ -178,7 +180,11 @@ async function resolveState(manager: E2EEManager, peer: string, retry: () => voi
       if (security.problems.some((p) => p.code === 'listing-failed')) {
         return { kind: 'encrypted', protocolId: security.protocolId, displayName: security.displayName, trust: 'unknown', groups: [], listError: { retry } }
       }
-      if (security.problems.length === 0) return { kind: 'unsupported' }
+      if (security.problems.length === 0) {
+        // The chosen method lists no key, but another may have keys that could not be read.
+        const groups = await readGroups().catch((): ContactKeyGroup[] => [])
+        return groups.some((group) => group.listUnavailable) ? listFailed : { kind: 'unsupported' }
+      }
       // The reasons are known already; the rows are a bonus if the listing fails.
       const groups = await readGroups(security.protocolId).catch((): ContactKeyGroup[] => [])
       if (groups.some((g) => g.protocolId === security.protocolId && g.listUnavailable)) return listUnavailable(groups)
@@ -315,11 +321,15 @@ export function useConversationEncryptionState(
   const waitingPgp = noRoute && pgp && !e2eeManager.getPlugin('openpgp')
   const waitingOmemo = omemo && !omemoReady && (noRoute || (state.kind === 'encrypted' && state.protocolId === OMEMO_ID))
   if (waitingPgp || waitingOmemo) {
+    // A method that has not started hides the route, not the retry for keys another one could not read.
+    const unread = state.kind === 'unsupported' ? state.listError?.retry
+      : state.kind === 'listUnavailable' && !state.reason ? state.retry : undefined
+    const listError = unread && { listError: { retry: unread } }
     const errors = [waitingPgp && pgpError, waitingOmemo && omemoError]
-    if (!errors.some(Boolean)) return { kind: 'checking' }
+    if (!errors.some(Boolean)) return { kind: 'checking', ...listError }
     const keychain = platform().os === 'macos' && errors.some(code =>
       code === 'e2ee-keychain-refused' || code === 'e2ee-keychain-unavailable')
-    return { kind: 'listUnavailable', reason: keychain ? 'keychain' : 'registration' }
+    return { kind: 'listUnavailable', reason: keychain ? 'keychain' : 'registration', ...listError }
   }
   return state
 }

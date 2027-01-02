@@ -1384,8 +1384,8 @@ export function MessageComposer({
             <Loader2 className="size-4 animate-spin text-fluux-muted" />
           </span>
         )}
-        {enc?.kind === 'listUnavailable' && !encryptionStatusInHeader && (
-          <span role="status" aria-label={t(encryptionUnavailableCopy(enc.reason).title)} className="p-1.5 [grid-area:lock] composer-drawer-item">
+        {(enc?.kind === 'listUnavailable' || (enc?.kind === 'unsupported' && enc.listError)) && !encryptionStatusInHeader && (
+          <span role="status" aria-label={t(encryptionUnavailableCopy(enc.kind === 'listUnavailable' ? enc.reason : undefined).title)} className="p-1.5 [grid-area:lock] composer-drawer-item">
             <ShieldAlert className="size-4 text-fluux-yellow" />
           </span>
         )}

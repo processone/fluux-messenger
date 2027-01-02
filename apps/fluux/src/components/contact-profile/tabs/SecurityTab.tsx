@@ -27,14 +27,17 @@ export function SecurityTab({
   const { t } = useTranslation()
 
   return (
-    <div className="px-4 py-4 md:px-6 md:py-5">
+    <div data-security-details role="group" aria-label={t('contacts.securityDetailsTitle')} tabIndex={-1} className="no-focus-ring px-4 py-4 md:px-6 md:py-5">
       <div className="space-y-3 max-w-md mx-auto">
         {state.kind === 'checking' && (
-          <ExplanationPanel
-            icon={<Loader2 className="size-5 text-fluux-muted animate-spin flex-shrink-0" />}
-            title={t('chat.encryption.checking')}
-            tone="neutral"
-          />
+          <>
+            <ExplanationPanel
+              icon={<Loader2 className="size-5 text-fluux-muted animate-spin flex-shrink-0" />}
+              title={t('chat.encryption.checking')}
+              tone="neutral"
+            />
+            {state.listError && <ListError retry={state.listError.retry} />}
+          </>
         )}
 
         {state.kind === 'blocked' && (
@@ -53,9 +56,7 @@ export function SecurityTab({
               description={t(state.distrusted ? 'contacts.encryption.distrustedDescription' : 'contacts.encryption.rejectedDescription')}
               tone="danger"
             />
-            {state.groups?.some((group) => group.identities.length > 0) ? (
-              <IdentityGroups groups={state.groups} onDecide={onDecide} onResetSession={onResetSession} />
-            ) : state.distrusted ? null : (
+            {!state.distrusted && !state.groups?.some((group) => group.identities.length > 0) && (
               <div className="space-y-2">
                 {state.reasons.map((r, i) => (
                   <div key={i} className="rounded-lg bg-fluux-bg/40 px-3 py-2">
@@ -69,12 +70,14 @@ export function SecurityTab({
                 ))}
               </div>
             )}
+            {state.groups && <IdentityGroups groups={state.groups} onDecide={onDecide} onResetSession={onResetSession} />}
           </>
         )}
 
         {state.kind === 'listUnavailable' && (
           <>
             <ListError reason={state.reason} retry={state.retry} />
+            {state.listError && <ListError retry={state.listError.retry} />}
             {state.groups && <IdentityGroups groups={state.groups} onDecide={onDecide} onResetSession={onResetSession} />}
           </>
         )}
@@ -204,7 +207,11 @@ function ListError({ retry, reason }: { retry?: () => void; reason?: EncryptionU
       />
       {retry && <button
         type="button"
-        onClick={retry}
+        onClick={(event) => {
+          // This button goes away during the new read: keep focus in the details, where Tab reaches what replaces it.
+          event.currentTarget.closest<HTMLElement>('[data-security-details]')?.focus({ preventScroll: true })
+          retry()
+        }}
         className="w-full flex items-center justify-center gap-2 px-4 py-2.5 bg-fluux-bg hover:bg-fluux-hover text-fluux-text border border-fluux-border rounded-lg transition-colors text-sm min-h-[44px]"
       >
         {t('contacts.encryption.tryAgain')}
