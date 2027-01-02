@@ -1384,7 +1384,7 @@
             "recoveryFailed": "Zálohu se nepodařilo obnovit.",
             "storeMissing": "Místní údaje o důvěře chybí. Obnovte je a zkuste to znovu.",
             "profileBusy": "Fluux je v tomto profilu již otevřený, takže šifrování je zde vypnuté. Použijte již otevřený Fluux, nebo jej ukončete a spusťte tento znovu.",
-            "keysUnconfirmed": "Fluux nemohl ověřit, že načtené šifrovací klíče jsou stále aktuální, proto je zde šifrování vypnuté. Zkuste to znovu; pokud se to opakuje, ukončete Fluux a znovu ho otevřete.",
+            "keysUnconfirmed": "Fluux nemohl ověřit, že načtené šifrovací klíče jsou stále aktuální, proto je zde šifrování vypnuté. Zvolte „Zkusit znovu“ v Nastavení → Šifrování; pokud se to opakuje, ukončete Fluux a znovu ho otevřete.",
             "resetTrust": "Resetovat místní důvěru",
             "resetTrustWarning": "Odmítnuté klíče mohou znovu přijímat vaše zprávy. Váš soukromý klíč se nezmění.",
             "keychainRetry": {

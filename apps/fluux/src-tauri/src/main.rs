@@ -2200,10 +2200,11 @@ fn main() {
             // the disk check avoids speculatively GENERATING a new key
             // for users who never opted into E2EE.
             //
-            // This runs on Tauri's blocking pool to keep setup()
-            // non-blocking. `prewarm_if_persisted` itself is cheap (just
-            // a file-exists check); the Argon2id work it spawns runs on
-            // Tauri's blocking pool too.
+            // The unlock first takes the profile lock, so a process that
+            // prewarms owns the profile from then on; while another process
+            // holds it, nothing is unlocked. This runs on Tauri's blocking
+            // pool to keep setup() non-blocking; the Argon2id work it spawns
+            // runs on Tauri's blocking pool too.
             let prewarm_state = Arc::clone(&openpgp_state);
             let prewarm_app = app.handle().clone();
             tauri::async_runtime::spawn_blocking(move || {
@@ -2221,13 +2222,7 @@ fn main() {
                     Ok(jid) => jid,
                     Err(_) => return,
                 };
-                // Mirrors the canonical XEP-0373 §8.5 trust-anchor UID defined
-                // in TS at `packages/openpgp-plugin/src/openpgpUserId.ts` (`accountUserId`). Keep in
-                // sync — generation and verification key off this exact form.
-                let user_id = format!("xmpp:{jid}");
-                prewarm_state.prewarm_if_persisted(jid, user_id, || {
-                    e2ee_store::commands::claim_profile(&prewarm_app)
-                });
+                prewarm_state.prewarm_for_profile(&prewarm_app, jid);
             });
 
             // Handle --clear-storage CLI flag (useful for debugging connection issues)

@@ -1381,7 +1381,7 @@
             "recoveryFailed": "Dublējumu neizdevās atjaunot.",
             "storeMissing": "Trūkst vietējo uzticamības datu. Atjaunojiet tos un mēģiniet vēlreiz.",
             "profileBusy": "Fluux jau ir atvērts šajā profilā, tāpēc šifrēšana šeit ir izslēgta. Izmantojiet jau atvērto Fluux vai aizveriet to un restartējiet šo.",
-            "keysUnconfirmed": "Fluux nevarēja apstiprināt, ka ielādētās šifrēšanas atslēgas joprojām ir aktuālas, tāpēc šifrēšana šeit ir izslēgta. Mēģiniet vēlreiz; ja tas atkārtojas, aizveriet Fluux un atveriet to no jauna.",
+            "keysUnconfirmed": "Fluux nevarēja apstiprināt, ka ielādētās šifrēšanas atslēgas joprojām ir aktuālas, tāpēc šifrēšana šeit ir izslēgta. Izvēlieties “Mēģināt vēlreiz” sadaļā Iestatījumi → Šifrēšana; ja tas atkārtojas, aizveriet Fluux un atveriet to no jauna.",
             "resetTrust": "Atiestatīt vietējo uzticamību",
             "resetTrustWarning": "Noraidītās atslēgas var atkal saņemt jūsu ziņojumus. Jūsu privātā atslēga nemainīsies.",
             "keychainRetry": {

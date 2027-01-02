@@ -16,7 +16,7 @@ import { MAM } from '../../../../packages/fluux-sdk/src/core/modules/MAM'
 import type { ModuleDependencies } from '../../../../packages/fluux-sdk/src/core/modules/BaseModule'
 import { createMockRoom, createMockStores } from '../../../../packages/fluux-sdk/src/core/test-utils'
 import { OMEMO_ID, registerOmemo } from './registerOmemo'
-import { configureAccountEncryption } from './registerPlugins'
+import { configureAccountEncryption, registerE2EEPlugins } from './registerPlugins'
 import { prepareAccountEncryption } from './sealedAccountIdentity'
 
 vi.unmock('@fluux/sdk')
@@ -28,7 +28,7 @@ type Args = { account: string; namespace: string; key: string; valueB64: string;
 
 afterEach(() => {
   useEncryptionSettingsStore.getState().setOmemoRegistration(false)
-  useEncryptionSettingsStore.setState({ omemoEnabled: false })
+  useEncryptionSettingsStore.setState({ omemoEnabled: false, openpgpEnabled: false, registrationError: null })
   setStorageScopeJid(null)
   localStorage.clear()
   native.invoke.mockReset()
@@ -146,3 +146,37 @@ it.each([
     restore()
   }
 }, 30000)
+
+it('a second process with only OpenPGP on stays unregistered and writes no stanza', async () => {
+  const me = 'pgp-only@example.org'
+  const peer = 'bob@example.org'
+  native.invoke.mockImplementation(async (command: string, args: Args) => {
+    if (command === 'e2ee_store_account_key') return args.account
+    throw 'e2ee-profile-busy: Fluux is already open on this profile'
+  })
+  const restore = setPlatformForTesting({ shell: 'desktop', os: 'macos' })
+  const { ctx } = createMockPluginContext(me)
+  const manager = new E2EEManager({ storage: new InMemoryStorageBackend(), xmpp: ctx.xmpp, account: ctx.account })
+  const client = { e2ee: manager, subscribe: () => () => {}, getJid: () => `${me}/Fluux`,
+    setE2EEStorageBackend: manager.setStorage.bind(manager) } as unknown as XMPPClient
+  try {
+    setStorageScopeJid(me)
+    useEncryptionSettingsStore.getState().setOpenpgpEnabled(true)
+    configureAccountEncryption(manager)
+    await registerE2EEPlugins(client)
+    expect(useEncryptionSettingsStore.getState().registrationError?.code).toBe('e2ee-profile-busy')
+    expect(manager.getPlugin('openpgp')).toBeNull()
+
+    const sendStanza = vi.fn()
+    const deps = {
+      stores: createMockStores(), getCurrentJid: () => me, getXmpp: () => ({}), emitSDK: vi.fn(), sendStanza,
+      getE2EEManager: () => manager,
+    } as unknown as ModuleDependencies
+    await expect(new Chat(deps, new MAM(deps)).sendMessage(peer, 'fixture'))
+      .rejects.toMatchObject({ name: 'E2EEEncryptionRequiredError' })
+    expect(sendStanza).not.toHaveBeenCalled()
+  } finally {
+    await manager.shutdown?.().catch(() => {})
+    restore()
+  }
+})

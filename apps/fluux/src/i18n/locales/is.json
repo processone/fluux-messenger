@@ -1378,7 +1378,7 @@
             "recoveryFailed": "Ekki tókst að endurheimta öryggisafritið.",
             "storeMissing": "Staðbundin traustsgögn vantar. Endurheimtu þau og reyndu aftur.",
             "profileBusy": "Fluux er þegar opið á þessu sniði, svo dulritun er óvirk hér. Notaðu Fluux sem er þegar opið, eða lokaðu því og endurræstu þetta.",
-            "keysUnconfirmed": "Fluux gat ekki staðfest að dulkóðunarlyklarnir sem það hlóð séu enn gildandi, svo dulkóðun er óvirk hér. Reyndu aftur; ef þetta heldur áfram skaltu loka Fluux og opna það aftur.",
+            "keysUnconfirmed": "Fluux gat ekki staðfest að dulkóðunarlyklarnir sem það hlóð séu enn gildandi, svo dulkóðun er óvirk hér. Veldu „Reyna aftur“ í Stillingar → Dulkóðun; ef þetta heldur áfram skaltu loka Fluux og opna það aftur.",
             "resetTrust": "Núllstilla staðbundið traust",
             "resetTrustWarning": "Lyklar sem þú hafnaðir geta aftur fengið skilaboðin þín. Einkalykillinn þinn breytist ekki.",
             "keychainRetry": {

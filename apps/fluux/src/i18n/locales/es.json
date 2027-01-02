@@ -1382,7 +1382,7 @@
             "recoveryFailed": "No se ha podido restaurar la copia de seguridad.",
             "storeMissing": "Faltan los datos de confianza locales. Restáuralos y vuelve a intentarlo.",
             "profileBusy": "Fluux ya está abierto en este perfil, así que el cifrado está desactivado aquí. Usa el Fluux que ya está abierto, o ciérralo y reinicia este.",
-            "keysUnconfirmed": "Fluux no pudo confirmar que las claves de cifrado que cargó siguen vigentes, así que el cifrado está desactivado aquí. Inténtalo de nuevo; si vuelve a ocurrir, cierra Fluux y ábrelo otra vez.",
+            "keysUnconfirmed": "Fluux no pudo confirmar que las claves de cifrado que cargó siguen vigentes, así que el cifrado está desactivado aquí. Elige «Reintentar» en Ajustes → Cifrado; si vuelve a ocurrir, cierra Fluux y ábrelo otra vez.",
             "resetTrust": "Restablecer la confianza local",
             "resetTrustWarning": "Las claves rechazadas podrían volver a recibir tus mensajes. Tu clave privada no cambiará.",
             "keychainRetry": {

@@ -508,10 +508,16 @@ impl<S: Backend> Secrets<S> {
     /// is stale. Nothing cached, or only a refusal, holds no stale value.
     #[cfg(target_os = "macos")]
     pub(crate) fn verify_cached_bundle(&self) -> Result<(), String> {
-        let cache = self
-            .cache
-            .lock()
-            .map_err(|_| "macOS secrets lock poisoned".to_string())?;
+        let cache = match self.cache.try_lock() {
+            Ok(cache) => cache,
+            // A read under way may be waiting on the user's answer.
+            Err(std::sync::TryLockError::WouldBlock) => {
+                return Err("Secrets are being read; try again".into())
+            }
+            Err(std::sync::TryLockError::Poisoned(_)) => {
+                return Err("macOS secrets lock poisoned".into())
+            }
+        };
         match cache.as_ref() {
             Some(Ok(_)) => self.store.verify_bundle_revision_now().map_err(|error| error.to_string()),
             _ => Ok(()),
@@ -1151,10 +1157,14 @@ mod native {
         assert!(stale.verify_cached_bundle().unwrap_err().contains("quit and reopen"));
         writer.verify_cached_bundle().unwrap();
         open().verify_cached_bundle().unwrap();
-        // While another process writes the item, the check refuses instead of waiting.
+        // While another process writes the item, or this one reads it, the check
+        // refuses instead of waiting.
         let saving = writer.store.keychain.revision(true).unwrap();
         assert!(writer.verify_cached_bundle().unwrap_err().contains("try again"));
         drop(saving);
+        let reading = writer.cache.lock().unwrap();
+        assert!(writer.verify_cached_bundle().unwrap_err().contains("try again"));
+        drop(reading);
         writer.verify_cached_bundle().unwrap();
         std::fs::remove_dir_all(dir).unwrap();
         println!("stale bundled erase returned: {refused}; current erase removed only the bundled slot");

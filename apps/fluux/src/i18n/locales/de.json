@@ -1381,7 +1381,7 @@
             "recoveryFailed": "Das Backup konnte nicht wiederhergestellt werden.",
             "storeMissing": "Die lokalen Vertrauensdaten fehlen. Stelle sie wieder her und versuche es erneut.",
             "profileBusy": "Fluux ist in diesem Profil bereits geöffnet, daher ist die Verschlüsselung hier aus. Verwende das bereits geöffnete Fluux oder beende es und starte dieses neu.",
-            "keysUnconfirmed": "Fluux konnte nicht bestätigen, dass die geladenen Verschlüsselungsschlüssel noch aktuell sind, daher ist die Verschlüsselung hier aus. Versuche es erneut; wenn das weiter passiert, beende Fluux und öffne es erneut.",
+            "keysUnconfirmed": "Fluux konnte nicht bestätigen, dass die geladenen Verschlüsselungsschlüssel noch aktuell sind, daher ist die Verschlüsselung hier aus. Wähle „Erneut versuchen“ unter Einstellungen → Verschlüsselung; wenn das weiter passiert, beende Fluux und öffne es erneut.",
             "resetTrust": "Lokales Vertrauen zurücksetzen",
             "resetTrustWarning": "Abgelehnte Schlüssel können wieder Nachrichten erhalten. Dein privater Schlüssel bleibt unverändert.",
             "keychainRetry": {

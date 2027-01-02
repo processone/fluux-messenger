@@ -201,6 +201,7 @@ export function OpenPgpSettings() {
   const keychainBlocked = platform().shell === 'desktop' && platform().os === 'macos' &&
     (registrationError?.code === 'e2ee-keychain-refused' || registrationError?.code === 'e2ee-keychain-unavailable')
   const missingStore = platform().shell === 'desktop' && registrationError?.code === 'e2ee-store-missing'
+  const profileAccess = profileAccessMessage(registrationError?.code)
   const [resetManager, setResetManager] = useState<E2EEManager | null>(null)
   const keyRetry = useEncryptionSettingsStore((s) => s.keyRetry)
   const ownRetry = jid && keyRetry?.manager === client.e2ee && keyRetry?.account === getBareJid(jid) ? keyRetry : null
@@ -209,7 +210,7 @@ export function OpenPgpSettings() {
   const retryBusy = keychainRetryBusy || retrying
   async function retryRegistration(reset = false) {
     const manager = client.e2ee
-    if (!online || !jid || !manager || (!keychainBlocked && !missingStore) || retryBusy) return
+    if (!online || !jid || !manager || (!keychainBlocked && !missingStore && !profileAccess) || retryBusy) return
     if (reset && (!missingStore || resetManager !== manager)) return
     const account = getBareJid(jid)
     const enabled = () => useEncryptionSettingsStore.getState().openpgpEnabled
@@ -223,7 +224,7 @@ export function OpenPgpSettings() {
     useEncryptionSettingsStore.setState({ keyRetry: attempt })
     let failed: string | undefined
     try {
-      if (missingStore) {
+      if (missingStore || profileAccess) {
         const current = () => client.e2ee === manager && manager.getAccountJid() === account &&
           getStorageScopeJid() === account && enabled()
         if (!current()) return
@@ -238,7 +239,7 @@ export function OpenPgpSettings() {
       await registerE2EEPlugins(client)
       if (client.e2ee === manager && enabled() && manager.getPlugin('openpgp')) client.notifyE2EEKeyUnlocked()
     } catch (error) {
-      failed = missingStore ? 'contacts.encryption.unavailableNowTitle'
+      failed = missingStore || profileAccess ? 'contacts.encryption.unavailableNowTitle'
         : keychainFailure(error)?.code === 'e2ee-keychain-refused'
           ? 'settings.encryption.keychainRetry.refusedAgain' : 'settings.encryption.keychainRetry.failed'
     } finally {
@@ -1180,6 +1181,14 @@ export function OpenPgpSettings() {
                     </div>
                   </div>
                 )}
+                {pluginStatus === 'registration-failed' && profileAccess && (
+                  <div className="space-y-2">
+                    <p>{t(profileAccess)}</p>
+                    {retryError && <p role="alert">{t(retryError)}</p>}
+                    <button type="button" className="underline" disabled={retryBusy}
+                      onClick={() => void retryRegistration()}>{t('contacts.encryption.tryAgain')}</button>
+                  </div>
+                )}
                 {pluginStatus === 'registration-failed' && keychainBlocked && (
                   <div className="space-y-2">
                     <p>{t('settings.encryption.keychainRetry.locked')}</p>
@@ -1190,11 +1199,9 @@ export function OpenPgpSettings() {
                     </button>
                   </div>
                 )}
-                {pluginStatus === 'registration-failed' && !keychainBlocked && !missingStore &&
+                {pluginStatus === 'registration-failed' && !keychainBlocked && !missingStore && !profileAccess &&
                   (registrationError?.code === 'pep-unsupported'
                     ? t('settings.encryption.statusPepUnsupported')
-                    : profileAccessMessage(registrationError?.code)
-                    ? t(profileAccessMessage(registrationError?.code)!)
                     : t('settings.encryption.statusRegistrationFailed', {
                         code: registrationError?.code,
                       }))}

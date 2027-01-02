@@ -1382,7 +1382,7 @@
             "recoveryFailed": "No s’ha pogut restaurar la còpia de seguretat.",
             "storeMissing": "Falten les dades de confiança locals. Restaureu-les i torneu-ho a provar.",
             "profileBusy": "Fluux ja està obert en aquest perfil, així que el xifratge està desactivat aquí. Utilitzeu el Fluux que ja està obert, o tanqueu-lo i reinicieu aquest.",
-            "keysUnconfirmed": "Fluux no ha pogut confirmar que les claus de xifratge carregades encara estiguin al dia, així que el xifratge està desactivat aquí. Torna-ho a provar; si continua passant, tanca Fluux i torna'l a obrir.",
+            "keysUnconfirmed": "Fluux no ha pogut confirmar que les claus de xifratge carregades encara estiguin al dia, així que el xifratge està desactivat aquí. Tria «Torna-ho a provar» a Configuració → Xifratge; si continua passant, tanca Fluux i torna'l a obrir.",
             "resetTrust": "Restableix la confiança local",
             "resetTrustWarning": "Les claus rebutjades podrien tornar a rebre els vostres missatges. La clau privada no canviarà.",
             "keychainRetry": {

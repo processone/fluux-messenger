@@ -1,10 +1,12 @@
-//! One process at a time may use a profile's sealed store.
+//! One process at a time may use a profile's sealed store and OpenPGP key.
 //!
-//! Each process keeps its own copy of trust rows and keychain items in memory,
-//! so a second process on the same profile could write back an older trust row
-//! and undo a refusal or a verified mark made in the first. The first process to
-//! open the store holds an exclusive lock for its whole life; the OS releases it
-//! when that process exits or crashes.
+//! Each process keeps its own copy of trust rows, keychain items and the
+//! unlocked OpenPGP key in memory, so a second process on the same profile
+//! could write back an older trust row and undo a refusal or a verified mark
+//! made in the first. The first process to reach the sealed store or to unlock,
+//! replace or delete the OpenPGP key (startup prewarm included) holds an
+//! exclusive lock for its whole life; the OS releases it when that process
+//! exits or crashes.
 
 use anyhow::{bail, Context, Result};
 use std::fs::{File, TryLockError};

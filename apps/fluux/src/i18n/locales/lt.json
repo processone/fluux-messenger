@@ -1382,7 +1382,7 @@
             "recoveryFailed": "Nepavyko atkurti atsarginės kopijos.",
             "storeMissing": "Trūksta vietinių pasitikėjimo duomenų. Atkurkite juos ir bandykite dar kartą.",
             "profileBusy": "Fluux jau atidarytas šiame profilyje, todėl šifravimas čia išjungtas. Naudokite jau atidarytą Fluux arba jį uždarykite ir paleiskite šį iš naujo.",
-            "keysUnconfirmed": "Fluux nepavyko patvirtinti, kad įkelti šifravimo raktai vis dar galioja, todėl šifravimas čia išjungtas. Bandykite dar kartą; jei tai kartojasi, uždarykite Fluux ir atidarykite iš naujo.",
+            "keysUnconfirmed": "Fluux nepavyko patvirtinti, kad įkelti šifravimo raktai vis dar galioja, todėl šifravimas čia išjungtas. Pasirinkite „Bandyti dar kartą“ skiltyje Nustatymai → Šifravimas; jei tai kartojasi, uždarykite Fluux ir atidarykite iš naujo.",
             "resetTrust": "Nustatyti vietinį pasitikėjimą iš naujo",
             "resetTrustWarning": "Atmesti raktai vėl gali gauti jūsų žinutes. Jūsų privatusis raktas nepasikeis.",
             "keychainRetry": {
