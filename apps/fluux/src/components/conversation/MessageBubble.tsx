@@ -36,6 +36,7 @@ import { useWrappedCodeBlocksStore } from '@/stores/wrappedCodeBlocksStore'
 import { messageRowRef, type MessageRowRef } from '@fluux/sdk'
 import { useRequestMessageTarget } from './messageTargetContext'
 import { resolveDisplayTrust } from './messageTrust'
+import { useOmemoMessageTrust } from '@/e2ee/omemoMessageTrustView'
 import { trustVisual } from '@/e2ee/trustVisual'
 import { MessageAttachments } from '../MessageAttachments'
 import { LinkPreviewCard } from '../LinkPreviewCard'
@@ -488,7 +489,7 @@ export const MessageBubble = memo(function MessageBubble({
   // Clear a pending long-press timer if the row unmounts mid-press.
   useEffect(() => () => { if (longPressTimer.current) clearTimeout(longPressTimer.current) }, [])
 
-  // Trust color must track the user's key decisions LIVE, not freeze at decrypt
+  // OpenPGP trust color must track the user's key decisions LIVE, not freeze at decrypt
   // time. The plugin bakes `verified`/`tofu` onto the message when it's
   // decrypted; if the user verifies or refuses a key later, that baked value
   // never updates. So derive the displayed trust from the plugin's live
@@ -498,13 +499,15 @@ export const MessageBubble = memo(function MessageBubble({
   // sync/typing), and the view keeps the same object until then, so this
   // per-peer subscription is cheap.
   const keyDecisions = useKeyDecisions(message.isOutgoing ? null : getBareJid(message.from))
-  const displayTrust = resolveDisplayTrust(message.securityContext, keyDecisions, message.isOutgoing)
+  const omemoTrust = useOmemoMessageTrust(message.securityContext)
+  const omemoHeaderTrust = useOmemoMessageTrust(groupSecurityContext)
+  const displayTrust = message.securityContext?.protocolId === 'omemo:2'
+    ? omemoTrust : resolveDisplayTrust(message.securityContext, keyDecisions, message.isOutgoing)
   // A continuation row joins its group across trust changes within one protocol
-  // (shouldShowAvatar), so it shows its own trust whenever that differs from
-  // the header's. Both sides resolve through the same live key decisions: two
-  // rows with the same stored trust can still differ once one signing key is
-  // verified.
-  const headerDisplayTrust = resolveDisplayTrust(groupSecurityContext, keyDecisions, message.isOutgoing)
+  // (shouldShowAvatar), so resolve both devices before deciding whether the
+  // continuation needs its own trust cue.
+  const headerDisplayTrust = groupSecurityContext?.protocolId.startsWith('omemo:')
+    ? omemoHeaderTrust : resolveDisplayTrust(groupSecurityContext, keyDecisions, message.isOutgoing)
   const showTrustCue = !showAvatar && !isActionMessage(message.body) && !!message.securityContext
     && !!groupSecurityContext
     && (groupSecurityContext.protocolId !== message.securityContext.protocolId || headerDisplayTrust !== displayTrust)
