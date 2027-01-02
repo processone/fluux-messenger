@@ -205,7 +205,12 @@ Their client either doesn't support OpenPGP for XMPP, or they haven't enabled it
 It's just a label so the fingerprint's purpose is clear. The number below it is the actual fingerprint you compare.
 
 **Can I turn encryption off for one conversation?**
-Not currently. Encryption is enabled per account. If your contact's client supports OX, messages to them are encrypted.
+Yes, in a one-to-one chat where Fluux is ready to send encrypted messages. Use either place; they change the same setting:
+
+- **Chat header**: click the shield icon, then **Disable encryption for this conversation**.
+- **Security details**: open the contact's profile, click the encryption status (for example **Encrypted, not verified**) to open **Security details**, then choose **Disable encryption for this contact**.
+
+Messages and files you then send to this contact are not end-to-end encrypted. Fluux remembers the choice for your account on this device. To undo it, choose **Re-enable encryption** in either place.
 
 **I reinstalled Fluux and lost my key. What now?**
 If you had published a backup, restore it: open Settings → Encryption → OpenPGP and enter the backup code. If you had not, generate a new key and your old encrypted messages will no longer be readable.
