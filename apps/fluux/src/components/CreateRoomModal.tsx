@@ -4,7 +4,7 @@
  * Discovers the MUC service, lets the user configure room name,
  * address, description, visibility, and optionally invite contacts.
  */
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useId } from 'react'
 import { TextInput, TextArea } from './ui/TextInput'
 import { useTranslation } from 'react-i18next'
 import { useRoomActions } from '@fluux/sdk'
@@ -28,6 +28,7 @@ interface CreateRoomModalProps {
 
 export function CreateRoomModal({ onClose }: CreateRoomModalProps) {
   const { t } = useTranslation()
+  const formId = useId()
   const { createRoom, setActiveRoom, roomExists } = useRoomActions()
   const mucServiceJid = useAdminStore((s) => s.mucServiceJid)
   const jid = useConnectionStore((s) => s.jid)
@@ -96,11 +97,12 @@ export function CreateRoomModal({ onClose }: CreateRoomModalProps) {
       <form onSubmit={handleSubmit} className="px-4 py-4 space-y-4">
         {/* Room address */}
         <div className="space-y-1">
-          <label className="block text-sm font-medium text-fluux-text">
+          <label htmlFor={`${formId}-address`} className="block text-sm font-medium text-fluux-text">
             {t('rooms.roomAddress')}
-            <span className="text-red-400 ms-1">*</span>
+            <span aria-hidden="true" className="text-red-400 ms-1">*</span>
           </label>
           <TextInput
+            id={`${formId}-address`}
             type="text"
             value={roomLocal}
             onChange={e => setRoomLocal(e.target.value.toLowerCase().replace(/[^a-z0-9._-]/g, ''))}
@@ -116,11 +118,12 @@ export function CreateRoomModal({ onClose }: CreateRoomModalProps) {
 
         {/* Room name */}
         <div className="space-y-1">
-          <label className="block text-sm font-medium text-fluux-text">
+          <label htmlFor={`${formId}-name`} className="block text-sm font-medium text-fluux-text">
             {t('rooms.roomName')}
-            <span className="text-red-400 ms-1">*</span>
+            <span aria-hidden="true" className="text-red-400 ms-1">*</span>
           </label>
           <TextInput
+            id={`${formId}-name`}
             type="text"
             value={roomName}
             onChange={e => setRoomName(e.target.value)}
@@ -133,10 +136,11 @@ export function CreateRoomModal({ onClose }: CreateRoomModalProps) {
 
         {/* Description */}
         <div className="space-y-1">
-          <label className="block text-sm font-medium text-fluux-text">
+          <label htmlFor={`${formId}-description`} className="block text-sm font-medium text-fluux-text">
             {t('rooms.roomDescription')}
           </label>
           <TextArea
+            id={`${formId}-description`}
             value={description}
             onChange={e => setDescription(e.target.value)}
             disabled={creating}
@@ -148,11 +152,12 @@ export function CreateRoomModal({ onClose }: CreateRoomModalProps) {
 
         {/* Nickname */}
         <div className="space-y-1">
-          <label className="block text-sm font-medium text-fluux-text">
+          <label htmlFor={`${formId}-nickname`} className="block text-sm font-medium text-fluux-text">
             {t('rooms.nickname')}
-            <span className="text-red-400 ms-1">*</span>
+            <span aria-hidden="true" className="text-red-400 ms-1">*</span>
           </label>
           <TextInput
+            id={`${formId}-nickname`}
             type="text"
             value={nickname}
             onChange={e => setNickname(e.target.value)}

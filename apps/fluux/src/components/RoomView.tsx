@@ -1742,8 +1742,9 @@ const RoomMessageBubbleWrapper = memo(function RoomMessageBubbleWrapper({
             <div className="mb-3 space-y-2">
               <SpamModerationOption reason={moderateReason} onChange={setModerateReason} />
               <div className="space-y-1">
-                <label className="block text-sm font-medium text-fluux-text">{t('chat.moderateReason')}</label>
+                <label htmlFor="moderate-reason" className="block text-sm font-medium text-fluux-text">{t('chat.moderateReason')}</label>
                 <TextInput
+                  id="moderate-reason"
                   type="text"
                   value={moderateReason}
                   onChange={(e) => setModerateReason(e.target.value)}

@@ -301,6 +301,7 @@ export function BrowseRoomsModal({ onClose }: BrowseRoomsModalProps) {
           {showCustomInput ? (
             <div className="flex gap-2">
               <TextInput
+                id="muc-service"
                 type="text"
                 value={customService}
                 onChange={(e) => setCustomService(e.target.value)}

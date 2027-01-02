@@ -1,7 +1,7 @@
 /**
  * PollCreator — Modal for creating a new poll in a MUC room.
  */
-import { useState, useCallback, useRef, Suspense, lazy } from 'react'
+import { useState, useCallback, useId, useRef, Suspense, lazy } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Plus, Trash2, Loader2 } from 'lucide-react'
 import { MAX_POLL_OPTIONS, POLL_OPTION_EMOJIS, type PollSettings } from '@fluux/sdk'
@@ -18,6 +18,7 @@ interface PollCreatorProps {
 
 export function PollCreator({ onClose, onCreatePoll }: PollCreatorProps) {
   const { t } = useTranslation()
+  const formId = useId()
 
   const [title, setTitle] = useState('')
   const [description, setDescription] = useState('')
@@ -91,10 +92,11 @@ export function PollCreator({ onClose, onCreatePoll }: PollCreatorProps) {
       <div className="p-4 flex flex-col gap-4">
         {/* Title */}
         <div className="flex flex-col gap-1.5">
-          <label className="text-sm font-medium text-fluux-text">
+          <label htmlFor={`${formId}-title`} className="text-sm font-medium text-fluux-text">
             {t('poll.title', 'Title')}
           </label>
           <TextInput
+            id={`${formId}-title`}
             type="text"
             value={title}
             onChange={(e) => setTitle(e.target.value)}
@@ -107,13 +109,14 @@ export function PollCreator({ onClose, onCreatePoll }: PollCreatorProps) {
 
         {/* Description (optional) */}
         <div className="flex flex-col gap-1.5">
-          <label className="text-sm font-medium text-fluux-text">
-            {t('poll.description', 'Description')}
-            <span className="text-fluux-muted font-normal ms-1">
+          <label htmlFor={`${formId}-description`} className="text-sm font-medium text-fluux-text">
+            {t('poll.description', 'Description')}{' '}
+            <span className="text-fluux-muted font-normal">
               {t('common.optional', '(optional)')}
             </span>
           </label>
           <TextInput
+            id={`${formId}-description`}
             type="text"
             value={description}
             onChange={(e) => setDescription(e.target.value)}
@@ -124,10 +127,10 @@ export function PollCreator({ onClose, onCreatePoll }: PollCreatorProps) {
         </div>
 
         {/* Options */}
-        <div className="flex flex-col gap-1.5">
-          <label className="text-sm font-medium text-fluux-text">
+        <div role="group" aria-labelledby={`${formId}-options`} className="flex flex-col gap-1.5">
+          <span id={`${formId}-options`} className="text-sm font-medium text-fluux-text">
             {t('poll.options', 'Options')}
-          </label>
+          </span>
           {options.map((option, index) => (
             <div key={index} className="flex items-center gap-2">
               <div className="relative">
@@ -158,6 +161,7 @@ export function PollCreator({ onClose, onCreatePoll }: PollCreatorProps) {
                 type="text"
                 value={option}
                 onChange={(e) => updateOption(index, e.target.value)}
+                aria-label={t('poll.optionPlaceholder', 'Option {{number}}', { number: index + 1 })}
                 placeholder={t('poll.optionPlaceholder', 'Option {{number}}', { number: index + 1 })}
                 className="flex-1 px-3 py-2 rounded-md border border-fluux-border bg-fluux-bg text-fluux-text text-sm placeholder:text-fluux-muted"
                 maxLength={100}
@@ -215,13 +219,14 @@ export function PollCreator({ onClose, onCreatePoll }: PollCreatorProps) {
 
         {/* Deadline (optional) */}
         <div className="flex flex-col gap-1.5">
-          <label className="text-sm font-medium text-fluux-text">
-            {t('poll.deadline', 'Deadline')}
-            <span className="text-fluux-muted font-normal ms-1">
+          <label htmlFor={`${formId}-deadline`} className="text-sm font-medium text-fluux-text">
+            {t('poll.deadline', 'Deadline')}{' '}
+            <span className="text-fluux-muted font-normal">
               {t('common.optional', '(optional)')}
             </span>
           </label>
           <input
+            id={`${formId}-deadline`}
             type="datetime-local"
             value={deadline}
             onChange={(e) => setDeadline(e.target.value)}

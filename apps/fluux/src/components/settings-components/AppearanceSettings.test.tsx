@@ -105,6 +105,14 @@ describe('Appearance customization hierarchy', () => {
     expect(theme).toBeVisible()
   })
 
+  it('names the snippet editor fields by their visible labels', () => {
+    render(<AppearanceSettings />)
+    fireEvent.click(screen.getByRole('button', { name: 'settings.advancedCustomization' }))
+    fireEvent.click(screen.getByRole('button', { name: 'settings.addCustomCss' }))
+    expect(screen.getByRole('textbox', { name: 'settings.snippetName' })).toHaveValue('custom.css')
+    expect(screen.getByRole('textbox', { name: 'CSS' })).toHaveValue('')
+  })
+
   it('shows only enabled CSS in the collapsed summary and keeps toggles usable', () => {
     themeState.snippets = [
       { id: 'a', filename: 'active.css', enabled: true, css: '' },

@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useId, useState } from 'react'
 import { TextInput } from './ui/TextInput'
 import { useTranslation } from 'react-i18next'
 import { getBareJid, useRoomActions, type Room } from '@fluux/sdk'
@@ -33,6 +33,8 @@ export function InviteToRoomModal(props: InviteToRoomModalProps) {
 
 function InviteToRoomModalContent({ onClose, room }: InviteToRoomModalProps) {
   const { t } = useTranslation()
+  const contactsId = useId()
+  const reasonId = useId()
   const { inviteMultipleToRoom } = useRoomActions()
   const addToast = useToastStore((s) => s.addToast)
   const [selectedContacts, setSelectedContacts] = useState<string[]>([])
@@ -83,10 +85,11 @@ function InviteToRoomModalContent({ onClose, room }: InviteToRoomModalProps) {
 
         {/* Contact selector */}
         <div>
-          <label className="block text-sm text-fluux-muted mb-1">
+          <label htmlFor={contactsId} className="block text-sm text-fluux-muted mb-1">
             {t('rooms.selectContacts')}
           </label>
           <ContactSelector
+            inputId={contactsId}
             selectedContacts={invitees}
             onSelectionChange={setSelectedContacts}
             placeholder={t('rooms.searchContactsToInvite')}
@@ -96,10 +99,11 @@ function InviteToRoomModalContent({ onClose, room }: InviteToRoomModalProps) {
 
         {/* Optional reason */}
         <div>
-          <label className="block text-sm text-fluux-muted mb-1">
+          <label htmlFor={reasonId} className="block text-sm text-fluux-muted mb-1">
             {t('rooms.inviteReason')}
           </label>
           <TextInput
+            id={reasonId}
             type="text"
             value={reason}
             onChange={(e) => setReason(e.target.value)}
