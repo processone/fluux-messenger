@@ -159,15 +159,18 @@ describe('UnlockEncryptionDialog import from file', () => {
     return { importKeyFromFile, onClose, field }
   }
 
-  it('asks for the passphrase of the chosen file instead of trying the one typed to unlock', async () => {
+  it.each([
+    ['with spaces around it', '  the passphrase of this key '],
+    ['made only of spaces', '   '],
+  ])('asks for the passphrase of the chosen file, %s, instead of trying the one typed to unlock', async (_kind, filePassphrase) => {
     const { importKeyFromFile, onClose, field } = await chooseKeyFile()
     expect(importKeyFromFile).not.toHaveBeenCalled()
-    // Spaces around a key's own passphrase are part of it.
-    fireEvent.change(field, { target: { value: '  the passphrase of this key ' } })
+    // Every space in a key's own passphrase is part of it.
+    fireEvent.change(field, { target: { value: filePassphrase } })
     fireEvent.click(screen.getByRole('button', { name: 'settings.encryption.importFileAction' }))
 
     await waitFor(() => expect(onClose).toHaveBeenCalledWith(true))
-    expect(importKeyFromFile).toHaveBeenCalledExactlyOnceWith(file, '  the passphrase of this key ')
+    expect(importKeyFromFile).toHaveBeenCalledExactlyOnceWith(file, filePassphrase)
   })
 
   it.each([

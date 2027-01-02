@@ -53,9 +53,9 @@ interface RestorePassphraseDialogProps {
    */
   isBackupCode?: boolean
   /**
-   * 'import' = entering a FOREIGN key's passphrase (GnuPG / OpenKeychain): adds
-   * a reveal toggle, disables password-manager autofill, and trims the value
-   * unless `verbatim` is set.
+   * 'import' = entering the passphrase of a chosen key file, whether another
+   * program or Fluux itself made it: adds a reveal toggle, disables
+   * password-manager autofill, and trims the value unless `verbatim` is set.
    * It does NOT pick the field type — the masked backup-code vs free-text choice
    * is governed solely by `isBackupCode` (import sites derive it from the file's
    * Passphrase-Format header). 'restore' (default) is the server-restore flow
@@ -165,8 +165,10 @@ export function RestorePassphraseDialog({
     if (error) setError(null)
   }
 
+  const hasPassphrase = (verbatim ? passphrase : passphrase.trim()) !== ''
+
   const handleConfirm = useCallback(async () => {
-    if (!passphrase.trim()) return
+    if (!hasPassphrase) return
     setIsRestoring(true)
     setError(null)
     try {
@@ -184,7 +186,7 @@ export function RestorePassphraseDialog({
       setError(err)
       setIsRestoring(false)
     }
-  }, [onConfirm, passphrase, mode, verbatim])
+  }, [onConfirm, passphrase, hasPassphrase, mode, verbatim])
 
   return (
     <ModalOverlay
@@ -298,7 +300,7 @@ export function RestorePassphraseDialog({
           </button>
           <button
             type="submit"
-            disabled={!passphrase.trim() || isRestoring}
+            disabled={!hasPassphrase || isRestoring}
             className="flex items-center gap-1.5 px-4 py-2 text-sm text-white bg-fluux-brand hover:opacity-90 rounded-lg transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
           >
             {isRestoring && <Loader2 className="size-3.5 animate-spin" />}
