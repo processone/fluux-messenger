@@ -145,6 +145,17 @@ async function openSuggestions(page: Page): Promise<Locator> {
 }
 
 /**
+ * The press takes focus from the field, and the hold outlasts the field's 150ms blur timeout.
+ * A list that closed during it would lose the choice that was under the pointer.
+ */
+async function pressSlowly(page: Page, choice: Locator): Promise<void> {
+  await choice.hover()
+  await page.mouse.down()
+  await page.waitForTimeout(400)
+  await page.mouse.up()
+}
+
+/**
  * Every descendant of `root` that both declares a scrolling overflow and actually
  * has content to scroll, named by its class list so a failure says which box.
  */
@@ -315,6 +326,15 @@ test.describe('contact suggestion popover geometry', () => {
     expect(await heightOf(), 'the dialog height must not depend on the list having been open')
       .toBeCloseTo(closed, 0)
   })
+
+  test('picks the contact under a slow press', async ({ page }) => {
+    const panel = await openInviteDialog(page)
+    const suggestions = await openSuggestions(page)
+
+    await pressSlowly(page, suggestions.getByRole('button', { name: /Mia Thompson/ }))
+
+    await expect(panel.getByRole('button', { name: /^Remove Mia Thompson/ })).toBeVisible()
+  })
 })
 
 test.describe('contact list above other choices', () => {
@@ -328,17 +348,6 @@ test.describe('contact list above other choices', () => {
     await expect(page.getByTestId('contact-suggestions')).toBeVisible()
     await panel.evaluate((el) => Promise.all(el.getAnimations().map(animation => animation.finished)))
     return panel
-  }
-
-  /**
-   * The press takes focus from the field, which closes the list after 150ms. Held for longer,
-   * it must still choose what was under the pointer when it started.
-   */
-  async function pressSlowly(page: Page, choice: Locator): Promise<void> {
-    await choice.hover()
-    await page.mouse.down()
-    await page.waitForTimeout(400)
-    await page.mouse.up()
   }
 
   /** Close the list with Escape, then walk the choices below it with Tab. */

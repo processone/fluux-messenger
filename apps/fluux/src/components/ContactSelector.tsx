@@ -262,9 +262,10 @@ export function ContactSelector({
 
   useEffect(() => cancelPendingBlur, [])
 
-  // Closing is deferred so a click can land on the list before it goes away. An inline list
-  // also holds down the controls below it: closing it during a press would slide them from
-  // under the pointer and lose the click, so it waits for the press to end.
+  // Closing is deferred so a click can land on the list before it goes away. A press takes
+  // focus when it starts but clicks when it ends, so a press on the list keeps it open until
+  // then. An inline list also holds down the controls below it: closing it would slide them
+  // from under the pointer and lose the click, so it waits for a press anywhere.
   const closeAfterBlur = () => {
     cancelPendingBlur()
     blurTimerRef.current = setTimeout(() => {
@@ -280,9 +281,9 @@ export function ContactSelector({
   })
 
   useEffect(() => {
-    if (!inlineList) return
     const press = (event: PointerEvent) => {
-      if (event.isPrimary) heldPointerRef.current = event.pointerId
+      const holdsList = inlineList || popoverRef.current?.contains(event.target as Node)
+      if (event.isPrimary && holdsList) heldPointerRef.current = event.pointerId
     }
     const release = (event: PointerEvent) => {
       if (event.pointerId === heldPointerRef.current) endPress()
