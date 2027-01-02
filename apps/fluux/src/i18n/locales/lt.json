@@ -1316,14 +1316,14 @@
                     "legacy": "Legacy OMEMO"
                 }
             },
-            "openpgpLabel": "OpenPGP visapusis šifravimas",
+            "openpgpLabel": "OpenPGP ištisinis šifravimas",
             "openpgpDescription": "Paskelbkite viešąjį raktą savo serveryje ir šifruokite 1:1 žinutes kontaktams, kurie taip pat turi raktą.",
             "statusLabel": "Būsena",
             "statusWaitingOnline": "Laukiama prisijungimo...",
             "statusGenerating": "Jūsų raktas generuojamas...",
             "statusChecking": "Ieškoma jūsų rakto...",
             "statusReady": "Jūsų raktas paruoštas ir paskelbtas.",
-            "unlockDialogRestoreTitle": "Atkurti visapusišką šifravimą",
+            "unlockDialogRestoreTitle": "Atkurti ištisinį šifravimą",
             "unlockDialogRestoreBody": "Įveskite savo esamą slaptažodinę frazę, kad atkurtumėte raktą šiame įrenginyje iš serverio atsarginės kopijos.",
             "unlockRecoveredNote": "Raktas atkurtas iš serverio atsarginės kopijos.",
             "unlockNoRecoveryBody": "Ta slaptažodinė frazė neatrakino jūsų rakto ir serverio atsarginė kopija nerasta. Galite importuoti raktą iš failo.",

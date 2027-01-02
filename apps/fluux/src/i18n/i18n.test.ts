@@ -225,6 +225,19 @@ describe('i18n', () => {
       expect(title).toContain('ištisinį šifravimą')
       expect(title).not.toMatch(/vienpus/i)
     })
+
+    const setupAndUnlockTitles = ['unlockDialogSetupTitle', 'unlockDialogTitle']
+    const dialogTitles = [...setupAndUnlockTitles, 'unlockDialogRestoreTitle']
+    it.each([
+      ...dialogTitles.map(key => ({ code: 'ga', key, term: 'criptiú ó cheann go ceann' })),
+      ...dialogTitles.map(key => ({ code: 'bg', key, term: 'шифроването от край до край' })),
+      ...setupAndUnlockTitles.map(key => ({ code: 'pl', key, term: 'szyfrowanie end-to-end' })),
+      ...setupAndUnlockTitles.map(key => ({ code: 'ar', key, term: 'التشفير من طرف إلى طرف' })),
+      { code: 'lt', key: 'unlockDialogRestoreTitle', term: 'ištisinį šifravimą' },
+      { code: 'lt', key: 'openpgpLabel', term: 'ištisinis šifravimas' },
+    ])('uses the established end-to-end encryption term in $code $key', ({ code, key, term }) => {
+      expect(resolveKey(locales[code], `settings.encryption.${key}`)).toContain(term)
+    })
   })
 
   // A locale is only really shipped once three lists agree: the JSON file exists,
