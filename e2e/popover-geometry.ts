@@ -145,8 +145,8 @@ async function openSuggestions(page: Page): Promise<Locator> {
 }
 
 /**
- * The press takes focus from the field, which closes the list after 150ms. Held for longer,
- * it must still choose what was under the pointer when it started.
+ * The press takes focus from the field, and the hold outlasts the field's 150ms blur timeout.
+ * A list that closed during it would lose the choice that was under the pointer.
  */
 async function pressSlowly(page: Page, choice: Locator): Promise<void> {
   await choice.hover()
