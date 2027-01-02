@@ -35,6 +35,7 @@ import {
   SecretKeyBackupProbeError,
 } from '@fluux/openpgp-plugin'
 import { platform } from '@/platform'
+import { useWebKeyLocked } from '@/hooks/useWebKeyLocked'
 
 type PluginStatus =
   | 'recovery-needed'
@@ -178,6 +179,8 @@ export function OpenPgpSettings() {
   const [showImportFileDialog, setShowImportFileDialog] = useState(false)
   const [pendingImportFileArmored, setPendingImportFileArmored] = useState<string | null>(null)
   const openWebUnlockDialog = useWebUnlockDialogStore((s) => s.openWebUnlockDialog)
+  const unlockDialogOpen = useWebUnlockDialogStore((s) => s.isOpen)
+  const keyLocked = useWebKeyLocked()
   const [pendingKeyPicker, setPendingKeyPicker] = useState<{
     candidates: KeyBundle[]
     backupMessage: string
@@ -189,8 +192,10 @@ export function OpenPgpSettings() {
   // A typed registration failure means no plugin got registered at all —
   // it outranks the web "locked" state, whose unlock flow needs a
   // registered plugin to act on.
+  // The unlock dialog sets the passphrase before trying it and clears a wrong
+  // one, so until the key opens, an attempt in the dialog is still locked.
   const webLocked =
-    platform().keyNeedsSessionPassphrase && openpgpEnabled && isKeyLocked() && !registrationError
+    openpgpEnabled && !registrationError && (keyLocked || (unlockDialogOpen && !fingerprint))
   const pluginStatus: PluginStatus = !openpgpEnabled
     ? 'disabled'
     : !online
@@ -278,6 +283,12 @@ export function OpenPgpSettings() {
         setGenerationFailed(false)
         return
       }
+      // A locked key has no fingerprint until its passphrase arrives, however
+      // long that takes; the unlock runs this effect again.
+      if (keyLocked) {
+        setGenerationFailed(false)
+        return
+      }
       if (Date.now() - startedAt >= GENERATION_TIMEOUT_MS) {
         // Plugin hasn't produced a fingerprint within the generous window.
         // Almost always means registration failed (see console for the
@@ -293,7 +304,7 @@ export function OpenPgpSettings() {
     return () => {
       cancelled = true
     }
-  }, [openpgpEnabled, online, client, registrationError, jid, pluginRegisteredAt])
+  }, [openpgpEnabled, online, client, registrationError, jid, pluginRegisteredAt, keyLocked, unlockDialogOpen])
 
   // Other platforms keep their existing Settings recovery prompt. macOS
   // uses the explicit entry below instead. A local key can exist but fail to

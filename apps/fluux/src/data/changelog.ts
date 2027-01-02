@@ -27,6 +27,7 @@ export const changelog: ChangelogEntry[] = [
       type: 'fixed',
       items: [
         'In Admin, the Add User focus outline now surrounds both the name you type and the server domain beside it.',
+        'In the browser and on Android, Settings → Encryption → OpenPGP now shows that your key is ready as soon as you unlock it, without reopening the page. The unlock and setup dialogs now ask for your passphrase instead of a backup passphrase.',
         'When saved messages are full, a new save now waits for a pending removal to finish before deciding whether there is room.',
         'On Android, holding a message opens only the touch action menu; a second, smaller menu no longer appears behind it. Right-clicking with a mouse still opens the message menu.',
         'After a restart or a brief connection loss, Fluux can fill several gaps in a chat even when newer encrypted messages are already saved and waiting to be decrypted.',

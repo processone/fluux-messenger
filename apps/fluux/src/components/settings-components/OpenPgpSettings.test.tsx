@@ -13,7 +13,7 @@
 import { StrictMode } from 'react'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, waitFor, fireEvent, act } from '@testing-library/react'
 import { E2EEManager, E2EEPluginError, InMemoryStorageBackend } from '@fluux/sdk'
 import type { XMPPClient } from '@fluux/sdk/core'
@@ -23,7 +23,8 @@ import { useEncryptionSettingsStore } from '@/stores/encryptionSettingsStore'
 import { useToastStore } from '@/stores/toastStore'
 import fixtureMeta from '../../../../../packages/openpgp-plugin/src/fixtures/sequoia_meta.json'
 import migrationMeta from '../../../../../packages/openpgp-plugin/src/fixtures/migration_meta.json'
-import { withPassphraseFormatHeader } from '@fluux/openpgp-plugin'
+import { clearSessionPassphrase, setSessionPassphrase, withPassphraseFormatHeader } from '@fluux/openpgp-plugin'
+import { useWebUnlockDialogStore } from '@/stores/webUnlockDialogStore'
 
 const ALICE_FP = fixtureMeta.aliceFingerprint
 const BOB_FP = fixtureMeta.bobFingerprint
@@ -1152,6 +1153,49 @@ describe('macOS keychain retry panel', () => {
 })
 
 // FLM-411: the backup status follows the identity of the file this device confirmed.
+describe('web key unlocked from the dialog while the panel stays open', () => {
+  afterEach(() => {
+    vi.useRealTimers()
+    act(() => {
+      clearSessionPassphrase()
+      useWebUnlockDialogStore.setState({ isOpen: false })
+    })
+  })
+
+  it('stays Locked through a wrong passphrase, then reads Ready, even long after the panel opened', () => {
+    vi.useFakeTimers()
+    usePlatform('web')
+    clearSessionPassphrase()
+    mockStatus = 'online'
+    mockCheckPepSupport.mockResolvedValue(true)
+    let openKey: string | null = null
+    mockPlugin = { getOwnFingerprint: () => openKey }
+    useEncryptionSettingsStore.setState({ openpgpEnabled: true, pluginRegisteredAt: 1, registrationError: null })
+    const expectLocked = () => {
+      expect(screen.getByText('settings.encryption.statusLocked')).toBeInTheDocument()
+      expect(screen.getByText('settings.encryption.lockedBannerBody')).toBeInTheDocument()
+    }
+
+    render(<OpenPgpSettings />)
+    // Longer than the panel waits for a key that is being generated.
+    act(() => { vi.advanceTimersByTime(61_000) })
+    expectLocked()
+
+    // The plugin sets the passphrase, fails to open the key with it, and clears it.
+    fireEvent.click(screen.getByRole('button', { name: 'settings.encryption.unlockAction' }))
+    act(() => setSessionPassphrase('wrong'))
+    expectLocked()
+    act(() => clearSessionPassphrase())
+    expectLocked()
+
+    act(() => setSessionPassphrase('right'))
+    openKey = ALICE_FP
+    act(() => useWebUnlockDialogStore.getState().closeWebUnlockDialog())
+    expect(screen.getByText('settings.encryption.statusReady')).toBeInTheDocument()
+    expect(screen.queryByText('settings.encryption.lockedBannerBody')).not.toBeInTheDocument()
+  })
+})
+
 describe('backup identity states', () => {
   const FP = ALICE_FP
   const inspect = vi.fn<() => Promise<string>>()

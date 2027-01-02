@@ -205,6 +205,12 @@ export function UnlockEncryptionDialog({ client, onClose }: UnlockEncryptionDial
         ? t('settings.encryption.restoreAction')
         : t('settings.encryption.unlockAction')
 
+  // A key kept in this browser has its own passphrase, which need not be the server backup's.
+  const passphrasePlaceholder =
+    mode === 'restore'
+      ? t('settings.encryption.restorePassphrasePlaceholder')
+      : t('settings.encryption.unlockPassphrasePlaceholder')
+
   const loading = mode === null
 
   return (
@@ -250,7 +256,7 @@ export function UnlockEncryptionDialog({ client, onClose }: UnlockEncryptionDial
               setPassphrase(e.target.value)
               if (error) setError(null)
             }}
-            placeholder={t('settings.encryption.restorePassphrasePlaceholder')}
+            placeholder={passphrasePlaceholder}
             className="w-full px-3 py-2 mb-3 rounded-lg bg-fluux-bg border border-fluux-hover text-fluux-text disabled:opacity-50"
           />
 
@@ -269,7 +275,7 @@ export function UnlockEncryptionDialog({ client, onClose }: UnlockEncryptionDial
                   setConfirmPassphrase(e.target.value)
                   if (error) setError(null)
                 }}
-                placeholder={t('settings.encryption.restorePassphrasePlaceholder')}
+                placeholder={passphrasePlaceholder}
                 className="w-full px-3 py-2 mb-3 rounded-lg bg-fluux-bg border border-fluux-hover text-fluux-text disabled:opacity-50"
               />
             </>

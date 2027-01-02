@@ -1485,6 +1485,7 @@
             "unlockSkip": "Ometre, envia sense xifratge",
             "rememberPassphrase": "Desa la meva contrasenya en aquest dispositiu durant 24 hores",
             "rememberPassphraseHint": "Emmagatzemada de forma xifrada. Qualsevol persona amb accés a aquest dispositiu podria usar-la fins que expiri.",
+            "unlockPassphrasePlaceholder": "Introdueix la teva frase de pas",
             "unlockPassphraseMismatch": "Les contrasenyes no coincideixen",
             "unlockPassphraseTooShort": "La contrasenya ha de tenir almenys 8 caràcters",
             "lockedBannerBody": "La teva clau de xifratge està bloquejada. Introdueix la contrasenya per activar el xifratge per a aquesta sessió.",
