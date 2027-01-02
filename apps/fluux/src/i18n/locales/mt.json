@@ -1304,7 +1304,7 @@
             "statusLabel": "Stat",
             "statusWaitingOnline": "Qed nistennew konnessjoni...",
             "statusGenerating": "Qed niġġeneraw iċ-ċavetta tiegħek...",
-            "statusChecking": "Qed niċċekkjaw iċ-ċavetta tiegħek...",
+            "statusChecking": "Qed infittxu ċ-ċavetta tiegħek...",
             "statusReady": "Iċ-ċavetta tiegħek hija lesta u ppubblikata.",
             "unlockDialogRestoreTitle": "Irrestawra l-Encryption Minn Tarf għal Tarf",
             "unlockDialogRestoreBody": "Daħħal il-passphrase eżistenti tiegħek biex tirrestawra ċ-ċavetta tiegħek f'din l-apparat mill-backup tas-server tiegħek.",

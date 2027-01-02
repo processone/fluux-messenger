@@ -1131,7 +1131,7 @@
             "statusLabel": "상태",
             "statusWaitingOnline": "연결 대기 중...",
             "statusGenerating": "키 생성 중...",
-            "statusChecking": "키 확인 중...",
+            "statusChecking": "키 찾는 중...",
             "statusReady": "키가 준비되어 게시되었습니다.",
             "unlockDialogRestoreTitle": "종단간 암호화 복원",
             "unlockDialogRestoreBody": "서버 백업에서 이 기기에 키를 복원하려면 기존 암호문을 입력하세요.",

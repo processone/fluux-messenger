@@ -1302,7 +1302,7 @@
             "statusLabel": "Stav",
             "statusWaitingOnline": "Čeká se na připojení...",
             "statusGenerating": "Generuje se váš klíč...",
-            "statusChecking": "Kontroluje se váš klíč...",
+            "statusChecking": "Hledá se váš klíč...",
             "statusReady": "Váš klíč je připraven a zveřejněn.",
             "unlockDialogRestoreTitle": "Obnovit šifrovaní mezi koncovými zazeními",
             "unlockDialogRestoreBody": "Zadejte stávající heslo, abyste obnovili klíč na tomto zařízení ze zálohy na serveru.",

@@ -1296,7 +1296,7 @@
             "statusLabel": "Tila",
             "statusWaitingOnline": "Odotetaan yhteyttä...",
             "statusGenerating": "Luodaan avaintasi...",
-            "statusChecking": "Tarkistetaan avaintasi...",
+            "statusChecking": "Etsitään avaintasi...",
             "statusReady": "Avaimesi on valmis ja julkaistu.",
             "unlockDialogRestoreTitle": "Palauta päästä päähän -salaus",
             "unlockDialogRestoreBody": "Anna olemassa oleva salasanasi palauttaaksesi avaimesi tälle laitteelle palvelimen varmuuskopiosta.",

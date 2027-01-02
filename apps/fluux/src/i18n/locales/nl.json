@@ -1296,7 +1296,7 @@
             "statusLabel": "Status",
             "statusWaitingOnline": "Wachten op verbinding...",
             "statusGenerating": "Je sleutel wordt gegenereerd...",
-            "statusChecking": "Je sleutel wordt gecontroleerd...",
+            "statusChecking": "Je sleutel wordt gezocht...",
             "statusReady": "Je sleutel is klaar en gepubliceerd.",
             "unlockDialogRestoreTitle": "End-to-end-versleuteling herstellen",
             "unlockDialogRestoreBody": "Voer je bestaande wachtzin in om je sleutel op dit apparaat te herstellen vanuit de serverapback-up.",

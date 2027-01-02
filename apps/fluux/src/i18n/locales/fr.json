@@ -1332,7 +1332,7 @@
             "statusLabel": "État",
             "statusWaitingOnline": "En attente de connexion...",
             "statusGenerating": "Génération de votre clé...",
-            "statusChecking": "Vérification de votre clé...",
+            "statusChecking": "Recherche de votre clé...",
             "statusReady": "Votre clé est prête et publiée.",
             "unlockDialogRestoreTitle": "Restaurer le chiffrement de bout en bout",
             "unlockDialogRestoreBody": "Saisissez votre phrase de passe existante pour restaurer votre clé sur cet appareil depuis votre sauvegarde serveur.",

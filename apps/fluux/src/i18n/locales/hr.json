@@ -1298,7 +1298,7 @@
             "statusLabel": "Status",
             "statusWaitingOnline": "Čekanje na vezu...",
             "statusGenerating": "Generiranje vašeg ključa...",
-            "statusChecking": "Provjera vašeg ključa...",
+            "statusChecking": "Traženje vašeg ključa...",
             "statusReady": "Vaš ključ je spreman i objavljen.",
             "unlockDialogRestoreTitle": "Vrati end-to-end enkripciju",
             "unlockDialogRestoreBody": "Unesite postojeću lozinku kako biste obnovili ključ na ovom uređaju iz sigurnosne kopije na poslužitelju.",

@@ -1302,7 +1302,7 @@
             "statusLabel": "Stan",
             "statusWaitingOnline": "Oczekiwanie na połączenie...",
             "statusGenerating": "Generowanie Twojego klucza...",
-            "statusChecking": "Sprawdzanie Twojego klucza...",
+            "statusChecking": "Wyszukiwanie Twojego klucza...",
             "statusReady": "Twój klucz jest gotowy i opublikowany.",
             "unlockDialogRestoreTitle": "Przywróć szyfrowanie od końca do końca",
             "unlockDialogRestoreBody": "Wprowadź istniejące hasło, aby przywrócić klucz na tym urządzeniu z kopii zapasowej na serwerze.",

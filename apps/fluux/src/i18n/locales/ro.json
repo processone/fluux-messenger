@@ -1300,7 +1300,7 @@
             "statusLabel": "Stare",
             "statusWaitingOnline": "Se așteaptă conexiunea...",
             "statusGenerating": "Se generează cheia dvs...",
-            "statusChecking": "Se verifică cheia dvs...",
+            "statusChecking": "Se caută cheia dvs...",
             "statusReady": "Cheia dvs. este pregătită și publicată.",
             "unlockDialogRestoreTitle": "Restaurare criptare cap la cap",
             "unlockDialogRestoreBody": "Introdu fraza de acces existentă pentru a restaura cheia pe acest dispozitiv din copia de rezervă de pe server.",

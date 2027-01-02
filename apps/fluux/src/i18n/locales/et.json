@@ -1298,7 +1298,7 @@
             "statusLabel": "Olek",
             "statusWaitingOnline": "Oodatakse ühendust...",
             "statusGenerating": "Sinu võtme genereerimine...",
-            "statusChecking": "Sinu võtme kontrollimine...",
+            "statusChecking": "Sinu võtme otsimine...",
             "statusReady": "Sinu võti on valmis ja avaldatud.",
             "unlockDialogRestoreTitle": "Taasta lõpp-lõpp-krüptimine",
             "unlockDialogRestoreBody": "Sisesta oma olemasolev paroolifraas, et taastada võti sellel seadmel serveri varukoopiast.",

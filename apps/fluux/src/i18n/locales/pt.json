@@ -1301,7 +1301,7 @@
             "statusLabel": "Estado",
             "statusWaitingOnline": "A aguardar a ligação...",
             "statusGenerating": "A gerar a sua chave...",
-            "statusChecking": "A verificar a sua chave...",
+            "statusChecking": "A procurar a sua chave...",
             "statusReady": "A sua chave está pronta e publicada.",
             "unlockDialogRestoreTitle": "Restaurar a criptografia de ponta a ponta",
             "unlockDialogRestoreBody": "Digite sua frase secreta existente para restaurar sua chave neste dispositivo a partir do backup do servidor.",

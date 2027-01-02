@@ -1300,7 +1300,7 @@
             "statusLabel": "Статус",
             "statusWaitingOnline": "Очікування підключення...",
             "statusGenerating": "Створюємо ваш ключ...",
-            "statusChecking": "Перевіряємо ваш ключ...",
+            "statusChecking": "Шукаємо ваш ключ...",
             "statusReady": "Ваш ключ готовий і опублікований.",
             "unlockDialogRestoreTitle": "Відновити насрізне шифрування",
             "unlockDialogRestoreBody": "Введіть існуючу фразу-пароль, щоб відновити ключ на цьому пристрої з резервної копії на сервері.",

@@ -5,7 +5,7 @@ import { Toggle } from '@/components/ui/Toggle'
 import { SettingsSection } from '@/components/ui/SettingsSection'
 import { SettingsDisclosure } from '@/components/ui/SettingsDisclosure'
 import { useConnection, useXMPPContext, getBareJid, getStorageScopeJid, isE2EEPluginError } from '@fluux/sdk'
-import { useEncryptionSettingsStore } from '@/stores/encryptionSettingsStore'
+import { useEncryptionSettingsStore, type KeyRetry } from '@/stores/encryptionSettingsStore'
 import { retryKeychainAccess, keychainFailure } from '@/e2ee/keychainAccess'
 import { registerE2EEPlugins, unregisterE2EEPlugins } from '@/e2ee/registerPlugins'
 import {
@@ -134,8 +134,6 @@ export function OpenPgpSettings() {
   const [isDeleting, setIsDeleting] = useState(false)
   const [recoveryNeeded, setRecoveryNeeded] = useState(false)
   const [generationFailed, setGenerationFailed] = useState(false)
-  // A retry re-registers the key setup already on this device: until its fingerprint reads, the wait is a check, not a new key.
-  const [checkingKey, setCheckingKey] = useState(false)
   const [showBackupDialog, setShowBackupDialog] = useState(false)
   const [showRestoreDialog, setShowRestoreDialog] = useState(false)
   const [showRotateConfirm, setShowRotateConfirm] = useState(false)
@@ -205,13 +203,23 @@ export function OpenPgpSettings() {
   const missingStore = platform().shell === 'desktop' && registrationError?.code === 'e2ee-store-missing'
   const [resetManager, setResetManager] = useState<E2EEManager | null>(null)
   const [retryError, setRetryError] = useState<string | null>(null)
+  const keyRetry = useEncryptionSettingsStore((s) => s.keyRetry)
+  const retrying = !!jid && keyRetry?.manager === client.e2ee && keyRetry?.account === getBareJid(jid)
+  const retryBusy = keychainRetryBusy || retrying
   async function retryRegistration(reset = false) {
     const manager = client.e2ee
-    if (!online || !jid || !manager || (!keychainBlocked && !missingStore) || keychainRetryBusy) return
+    if (!online || !jid || !manager || (!keychainBlocked && !missingStore) || retryBusy) return
     if (reset && (!missingStore || resetManager !== manager)) return
     const account = getBareJid(jid)
     const enabled = () => useEncryptionSettingsStore.getState().openpgpEnabled
-    setKeychainRetryBusy(true)
+    let attempt: KeyRetry | null = { account, manager, registering: false }
+    // A newer attempt's mark is never this one's to change.
+    const mark = (next: KeyRetry | null) => {
+      if (useEncryptionSettingsStore.getState().keyRetry !== attempt) return
+      attempt = next
+      useEncryptionSettingsStore.setState({ keyRetry: next })
+    }
+    useEncryptionSettingsStore.setState({ keyRetry: attempt })
     setRetryError(null)
     try {
       if (missingStore) {
@@ -225,17 +233,16 @@ export function OpenPgpSettings() {
           if (!current()) return
         }
       } else if (!await retryKeychainAccess(client, account, enabled)) return
-      setCheckingKey(true)
+      mark({ account, manager, registering: true })
       await registerE2EEPlugins(client)
       if (client.e2ee === manager && enabled() && manager.getPlugin('openpgp')) client.notifyE2EEKeyUnlocked()
     } catch (error) {
-      setCheckingKey(false)
       if (missingStore && client.e2ee === manager) setRetryError('contacts.encryption.unavailableNowTitle')
       else if (client.e2ee === manager) setRetryError(keychainFailure(error)?.code === 'e2ee-keychain-refused'
         ? 'settings.encryption.keychainRetry.refusedAgain' : 'settings.encryption.keychainRetry.failed')
     } finally {
+      mark(null)
       setResetManager(null)
-      setKeychainRetryBusy(false)
     }
   }
   // A typed registration failure means no plugin got registered at all —
@@ -256,7 +263,7 @@ export function OpenPgpSettings() {
               ? 'locked'
               : generationFailed
                 ? 'generation-failed'
-                : checkingKey
+                : retrying && keyRetry?.registering
                   ? 'checking'
                   : 'generating'
 
@@ -317,7 +324,6 @@ export function OpenPgpSettings() {
       setFingerprint(null)
       setGenerationFailed(false)
       setRecoveryNeeded(false)
-      setCheckingKey(false)
       return
     }
     // Registration already failed with a typed error — the status line
@@ -341,7 +347,6 @@ export function OpenPgpSettings() {
       if (fp) {
         setFingerprint(fp)
         setGenerationFailed(false)
-        setCheckingKey(false)
         return
       }
       if (plugin?.isKeyRecoveryNeeded?.()) {
@@ -1167,9 +1172,9 @@ export function OpenPgpSettings() {
                     <p>{t('settings.encryption.storeMissing')}</p>
                     {retryError && <p role="alert">{t(retryError)}</p>}
                     <div className="flex flex-wrap gap-4">
-                      <button type="button" className="underline" disabled={keychainRetryBusy}
+                      <button type="button" className="underline" disabled={retryBusy}
                         onClick={() => void retryRegistration()}>{t('contacts.encryption.tryAgain')}</button>
-                      <button type="button" className="underline" disabled={keychainRetryBusy}
+                      <button type="button" className="underline" disabled={retryBusy}
                         onClick={() => setResetManager(client.e2ee ?? null)}>{t('settings.encryption.resetTrust')}</button>
                     </div>
                   </div>
@@ -1178,9 +1183,9 @@ export function OpenPgpSettings() {
                   <div className="space-y-2">
                     <p>{t('settings.encryption.keychainRetry.locked')}</p>
                     {retryError && <p role="alert">{t(retryError)}</p>}
-                    <button type="button" disabled={keychainRetryBusy} onClick={() => void retryRegistration()}
+                    <button type="button" disabled={retryBusy} onClick={() => void retryRegistration()}
                       className="px-3 py-2 text-sm rounded-lg bg-fluux-hover text-fluux-text hover:bg-fluux-active disabled:opacity-60">
-                      {t(keychainRetryBusy ? 'settings.encryption.keychainRetry.busy' : 'settings.encryption.keychainRetry.action')}
+                      {t(retryBusy ? 'settings.encryption.keychainRetry.busy' : 'settings.encryption.keychainRetry.action')}
                     </button>
                   </div>
                 )}
@@ -1210,7 +1215,7 @@ export function OpenPgpSettings() {
 
         {platform().shell === 'desktop' && platform().os === 'macos' && (
           <button type="button" className="px-3 py-2 text-sm rounded-lg bg-fluux-hover text-fluux-text hover:bg-fluux-active disabled:opacity-60"
-            disabled={!online || !client.e2ee?.getPlugin('openpgp') || keychainRetryBusy}
+            disabled={!online || !client.e2ee?.getPlugin('openpgp') || retryBusy}
             onClick={() => setRecoveryManager(client.e2ee ?? null)}>
             {t('settings.encryption.recoveryTitle')}
           </button>
@@ -1489,7 +1494,7 @@ export function OpenPgpSettings() {
 
       {missingStore && resetManager && resetManager === client.e2ee && online && openpgpEnabled && (
         <ConfirmDialog title={t('settings.encryption.resetTrust')} message={t('settings.encryption.resetTrustWarning')}
-          confirmLabel={t('settings.encryption.resetTrust')} busy={keychainRetryBusy}
+          confirmLabel={t('settings.encryption.resetTrust')} busy={retryBusy}
           onConfirm={() => void retryRegistration(true)} onCancel={() => setResetManager(null)} />
       )}
 

@@ -1296,7 +1296,7 @@
             "statusLabel": "Status",
             "statusWaitingOnline": "Venter på forbindelse...",
             "statusGenerating": "Genererer din nøgle...",
-            "statusChecking": "Kontrollerer din nøgle...",
+            "statusChecking": "Søger efter din nøgle...",
             "statusReady": "Din nøgle er klar og udgivet.",
             "unlockDialogRestoreTitle": "Gendan ende-til-ende-kryptering",
             "unlockDialogRestoreBody": "Angiv din eksisterende adgangssætning for at gendanne din nøgle på denne enhed fra din serverbagrundskopi.",

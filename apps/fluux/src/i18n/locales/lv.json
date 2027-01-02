@@ -1299,7 +1299,7 @@
             "statusLabel": "Statuss",
             "statusWaitingOnline": "Gaida savienojumu...",
             "statusGenerating": "Ģenerē jūsu atslēgu...",
-            "statusChecking": "Pārbauda jūsu atslēgu...",
+            "statusChecking": "Meklē jūsu atslēgu...",
             "statusReady": "Jūsu atslēga ir gatava un publicēta.",
             "unlockDialogRestoreTitle": "Atjaunot pilnīgu šifrēšanu",
             "unlockDialogRestoreBody": "Ievadiet esošo ieejas frāzi, lai šajā ierīcē atjaunotu atslēgu no servera dublējuma.",

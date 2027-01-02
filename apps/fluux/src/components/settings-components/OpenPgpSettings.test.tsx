@@ -110,6 +110,7 @@ describe('OpenPgpSettings PEP support', () => {
       openpgpEnabled: false,
       pluginRegisteredAt: 0,
       registrationError: null,
+      keyRetry: null,
     })
   })
 
@@ -251,9 +252,9 @@ describe('OpenPgpSettings PEP support', () => {
       }
     })
 
-    // Review of the trust reset: the reset keeps the key already on this device, so the wait while
-    // OpenPGP registers again is a check of that key, never the creation of a new one.
-    it('says it is checking the key, not generating one, while a trust reset registers again', async () => {
+    // Nothing tells yet whether this device holds a key, so the wait while OpenPGP registers again
+    // after a trust reset never says one is being generated, also once Settings is left and reopened.
+    it('says it is checking for the key, not generating one, while a trust reset registers again, also after reopening', async () => {
       usePlatform('desktop')
       setStorageScopeJid('me@example.com')
       let registered: () => void = () => {}
@@ -268,13 +269,17 @@ describe('OpenPgpSettings PEP support', () => {
           registrationError: { kind: 'transient', code: 'e2ee-store-missing' },
         })
         vi.mocked(invoke).mockResolvedValue(undefined)
-        render(<OpenPgpSettings />)
+        const first = render(<OpenPgpSettings />)
         const reset = 'settings.encryption.resetTrust'
         fireEvent.click(screen.getByRole('button', { name: reset }))
         fireEvent.click(screen.getAllByRole('button', { name: reset }).at(-1)!)
         expect(await screen.findByText('settings.encryption.statusChecking')).toBeVisible()
         expect(screen.queryByText('settings.encryption.statusGenerating')).toBeNull()
         expect(invoke).toHaveBeenCalledWith('openpgp_trust_reset_missing', { account: 'me@example.com', confirmed: true })
+        first.unmount()
+        render(<OpenPgpSettings />)
+        expect(screen.getByText('settings.encryption.statusChecking')).toBeVisible()
+        expect(screen.queryByText('settings.encryption.statusGenerating')).toBeNull()
         // The registered plugin is also the app's trust view; this one has nothing to report.
         const verdict = { status: 'uninitialized' }
         mockPlugin = {
@@ -288,6 +293,32 @@ describe('OpenPgpSettings PEP support', () => {
       } finally {
         setOpenPGPTrustView(null)
         lifecycleManager = undefined
+        setStorageScopeJid(null)
+      }
+    })
+
+    it('keeps a keychain retry busy after Settings is left and reopened, until macOS answers', async () => {
+      usePlatform('desktop')
+      setStorageScopeJid('me@example.com')
+      let refuse: (reason: unknown) => void = () => {}
+      try {
+        useEncryptionSettingsStore.setState({
+          openpgpEnabled: true,
+          registrationError: { kind: 'transient', code: 'e2ee-keychain-refused' },
+        })
+        vi.mocked(invoke).mockImplementationOnce(() => new Promise((_, fail) => { refuse = fail }))
+        const first = render(<OpenPgpSettings />)
+        fireEvent.click(screen.getByRole('button', { name: 'settings.encryption.keychainRetry.action' }))
+        await waitFor(() => expect(invoke).toHaveBeenCalledOnce())
+        first.unmount()
+        render(<OpenPgpSettings />)
+        const busy = screen.getByRole('button', { name: 'settings.encryption.keychainRetry.busy' })
+        expect(busy).toBeDisabled()
+        fireEvent.click(busy)
+        expect(invoke).toHaveBeenCalledOnce()
+        await act(async () => { refuse(new Error('e2ee-keychain-refused: again')) })
+        expect(screen.getByRole('button', { name: 'settings.encryption.keychainRetry.action' })).toBeEnabled()
+      } finally {
         setStorageScopeJid(null)
       }
     })
@@ -1049,7 +1080,7 @@ describe('macOS guided recovery entry', () => {
     usePlatform('desktop', 'macos')
     mockCheckPepSupport.mockResolvedValue(true)
     mockPlugin = { getOwnFingerprint: () => null, isKeyRecoveryNeeded: () => true, isKeyStorageUnavailable: () => true }
-    useEncryptionSettingsStore.setState({ openpgpEnabled: true, pluginRegisteredAt: 0, registrationError: null })
+    useEncryptionSettingsStore.setState({ openpgpEnabled: true, pluginRegisteredAt: 0, registrationError: null, keyRetry: null })
   })
   it('routes an unlock failure discovered while enabling encryption through guided recovery too', async () => {
     useEncryptionSettingsStore.setState({ openpgpEnabled: false })
@@ -1130,7 +1161,7 @@ describe('macOS keychain retry panel', () => {
         unlockedFingerprint !== null ? 'none' : promptOpen ? 'unconfirmed' : nativeUnlocked ? 'ready' : refusalHeld ? 'offered' : 'none'),
       retryKeychainAccess,
     }
-    useEncryptionSettingsStore.setState({ openpgpEnabled: true, pluginRegisteredAt: 0, registrationError: null })
+    useEncryptionSettingsStore.setState({ openpgpEnabled: true, pluginRegisteredAt: 0, registrationError: null, keyRetry: null })
   })
   const panelTitle = 'settings.encryption.keychainRetry.title'
   const retryButton = () => screen.getByRole('button', { name: 'settings.encryption.keychainRetry.action' })

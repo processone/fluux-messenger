@@ -1131,7 +1131,7 @@
             "statusLabel": "Status",
             "statusWaitingOnline": "Waiting for connection...",
             "statusGenerating": "Generating your key...",
-            "statusChecking": "Checking your key...",
+            "statusChecking": "Checking for your key...",
             "statusReady": "Your key is ready and published.",
             "unlockDialogRestoreTitle": "Restore End-to-End Encryption",
             "unlockDialogRestoreBody": "Enter your existing passphrase to restore your key on this device from your server backup.",
