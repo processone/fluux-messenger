@@ -905,6 +905,18 @@
                     "introduced": "introduceret",
                     "untrusted": "uverificeret",
                     "rejected": "AFVIST: ugyldig signatur"
+                },
+                "note": {
+                    "notDecrypted": "Kunne ikke dekryptere",
+                    "malformed": "Kunne ikke dekryptere (beskadiget besked)",
+                    "notAddressed": "Kunne ikke dekryptere (ikke adresseret til denne enhed)",
+                    "sessionRepair": "Kunne ikke dekryptere (sessionen skal repareres)",
+                    "signatureFailed": "Verificering af signaturen mislykkedes",
+                    "signatureFailedForKey": "Verificering af signaturen med afsenderens nøgle mislykkedes",
+                    "senderKeyMissing": "Afsenderens nøgle er ikke gemt — signaturen er ikke kontrolleret",
+                    "signerNotAccepted": "Signaturen er verificeret, men underskriverens nøgle er ikke blandt de godkendte",
+                    "recheckFailed": "Ny verificering mislykkedes",
+                    "signatureMissing": "Beskeden indeholder ingen signatur"
                 }
             },
             "couldNotDecryptKeyUnavailable": "Krypteret med en nøgle, som denne enhed ikke har",

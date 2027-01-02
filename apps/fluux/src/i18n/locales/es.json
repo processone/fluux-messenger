@@ -909,6 +909,18 @@
                     "introduced": "presentado",
                     "untrusted": "sin verificar",
                     "rejected": "RECHAZADO: firma no válida"
+                },
+                "note": {
+                    "notDecrypted": "No se pudo descifrar",
+                    "malformed": "No se pudo descifrar (mensaje mal formado)",
+                    "notAddressed": "No se pudo descifrar (no dirigido a este dispositivo)",
+                    "sessionRepair": "No se pudo descifrar (hay que reparar la sesión)",
+                    "signatureFailed": "La firma no superó la verificación",
+                    "signatureFailedForKey": "La firma no superó la verificación con la clave del remitente",
+                    "senderKeyMissing": "Clave del remitente no guardada — firma no comprobada",
+                    "signerNotAccepted": "Firma verificada, pero la clave del firmante no está entre las admitidas",
+                    "recheckFailed": "Falló la nueva verificación",
+                    "signatureMissing": "El mensaje no contiene ninguna firma"
                 }
             },
             "couldNotDecryptKeyUnavailable": "Cifrado con una clave que este dispositivo no tiene",

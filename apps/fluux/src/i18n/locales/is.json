@@ -905,6 +905,18 @@
                     "introduced": "kynnt",
                     "untrusted": "óstaðfest",
                     "rejected": "HAFNAÐ: ógild undirskrift"
+                },
+                "note": {
+                    "notDecrypted": "Afkóðun mistókst",
+                    "malformed": "Afkóðun mistókst (gölluð skilaboð)",
+                    "notAddressed": "Afkóðun mistókst (ekki ætluð þessu tæki)",
+                    "sessionRepair": "Afkóðun mistókst (gera þarf við lotuna)",
+                    "signatureFailed": "Staðfesting undirskriftar mistókst",
+                    "signatureFailedForKey": "Staðfesting undirskriftar með lykli sendanda mistókst",
+                    "senderKeyMissing": "Lykill sendanda er ekki vistaður — undirskriftin var ekki athuguð",
+                    "signerNotAccepted": "Undirskriftin er staðfest en lykill undirritanda er ekki meðal samþykktra lykla",
+                    "recheckFailed": "Endurstaðfesting mistókst",
+                    "signatureMissing": "Skilaboðin innihalda enga undirskrift"
                 }
             },
             "couldNotDecryptKeyUnavailable": "Dulkóðað með lykli sem þetta tæki hefur ekki",

@@ -908,6 +908,18 @@
                     "introduced": "iepazīstināts",
                     "untrusted": "nepārbaudīts",
                     "rejected": "NORAIDĪTS: nederīgs paraksts"
+                },
+                "note": {
+                    "notDecrypted": "Neizdevās atšifrēt",
+                    "malformed": "Neizdevās atšifrēt (bojāts ziņojums)",
+                    "notAddressed": "Neizdevās atšifrēt (nav adresēts šai ierīcei)",
+                    "sessionRepair": "Neizdevās atšifrēt (sesija ir jālabo)",
+                    "signatureFailed": "Paraksta pārbaude neizdevās",
+                    "signatureFailedForKey": "Paraksta pārbaude ar sūtītāja atslēgu neizdevās",
+                    "senderKeyMissing": "Sūtītāja atslēga nav saglabāta — paraksts nav pārbaudīts",
+                    "signerNotAccepted": "Paraksts ir apstiprināts, bet parakstītāja atslēga nav starp pieņemtajām",
+                    "recheckFailed": "Atkārtota pārbaude neizdevās",
+                    "signatureMissing": "Ziņojumā nav paraksta"
                 }
             },
             "couldNotDecryptKeyUnavailable": "Šifrēts ar atslēgu, kuras šai ierīcei nav",

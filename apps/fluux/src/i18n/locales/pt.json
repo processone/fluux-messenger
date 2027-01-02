@@ -910,6 +910,18 @@
                     "introduced": "apresentado",
                     "untrusted": "não verificado",
                     "rejected": "REJEITADO: assinatura inválida"
+                },
+                "note": {
+                    "notDecrypted": "Não foi possível decifrar",
+                    "malformed": "Não foi possível decifrar (mensagem malformada)",
+                    "notAddressed": "Não foi possível decifrar (não endereçada a este dispositivo)",
+                    "sessionRepair": "Não foi possível decifrar (é preciso reparar a sessão)",
+                    "signatureFailed": "A verificação da assinatura falhou",
+                    "signatureFailedForKey": "A verificação da assinatura com a chave do remetente falhou",
+                    "senderKeyMissing": "Chave do remetente não guardada — assinatura não verificada",
+                    "signerNotAccepted": "Assinatura verificada, mas a chave do signatário não está entre as aceites",
+                    "recheckFailed": "A nova verificação falhou",
+                    "signatureMissing": "A mensagem não contém nenhuma assinatura"
                 }
             },
             "couldNotDecryptKeyUnavailable": "Cifrado com uma chave que este dispositivo não tem",

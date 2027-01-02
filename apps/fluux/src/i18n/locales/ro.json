@@ -909,6 +909,18 @@
                     "introduced": "prezentat",
                     "untrusted": "neverificat",
                     "rejected": "RESPINS: semnătură nevalidă"
+                },
+                "note": {
+                    "notDecrypted": "Nu s-a putut decripta",
+                    "malformed": "Nu s-a putut decripta (mesaj deteriorat)",
+                    "notAddressed": "Nu s-a putut decripta (neadresat acestui dispozitiv)",
+                    "sessionRepair": "Nu s-a putut decripta (sesiunea trebuie reparată)",
+                    "signatureFailed": "Verificarea semnăturii a eșuat",
+                    "signatureFailedForKey": "Verificarea semnăturii cu cheia expeditorului a eșuat",
+                    "senderKeyMissing": "Cheia expeditorului nu este salvată — semnătura nu a fost verificată",
+                    "signerNotAccepted": "Semnătură verificată, dar cheia semnatarului nu se află printre cele acceptate",
+                    "recheckFailed": "Reverificarea a eșuat",
+                    "signatureMissing": "Mesajul nu conține nicio semnătură"
                 }
             },
             "couldNotDecryptKeyUnavailable": "Criptat cu o cheie pe care acest dispozitiv nu o are",

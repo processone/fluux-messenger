@@ -905,6 +905,18 @@
                     "introduced": "geïntroduceerd",
                     "untrusted": "niet geverifieerd",
                     "rejected": "GEWEIGERD: ongeldige handtekening"
+                },
+                "note": {
+                    "notDecrypted": "Ontsleutelen mislukt",
+                    "malformed": "Ontsleutelen mislukt (beschadigd bericht)",
+                    "notAddressed": "Ontsleutelen mislukt (niet aan dit apparaat gericht)",
+                    "sessionRepair": "Ontsleutelen mislukt (sessie moet worden hersteld)",
+                    "signatureFailed": "Verificatie van de handtekening mislukt",
+                    "signatureFailedForKey": "Verificatie van de handtekening met de sleutel van de afzender mislukt",
+                    "senderKeyMissing": "Sleutel van de afzender niet opgeslagen — handtekening niet gecontroleerd",
+                    "signerNotAccepted": "Handtekening geverifieerd, maar de sleutel van de ondertekenaar hoort niet bij de toegestane sleutels",
+                    "recheckFailed": "Nieuwe verificatie mislukt",
+                    "signatureMissing": "Het bericht bevat geen handtekening"
                 }
             },
             "couldNotDecryptKeyUnavailable": "Versleuteld met een sleutel die dit apparaat niet heeft",
@@ -1516,7 +1528,7 @@
             "unlockSetupAction": "Instellen",
             "unlockSkip": "Overslaan, verzenden zonder versleuteling",
             "rememberPassphrase": "Mijn wachtwoordzin 24 uur op dit apparaat bewaren",
-            "rememberPassphraseHint": "Versleuteld opgeslagen. Iedereen met toegang tot dit apparaat kan het gebruiken tot het verloopt.",
+            "rememberPassphraseHint": "Versleuteld opgeslagen. Iedereen met toegang tot dit apparaat kan de wachtwoordzin gebruiken tot deze verloopt.",
             "unlockPassphrasePlaceholder": "Voer je wachtwoordzin in",
             "unlockConfirmPassphraseLabel": "Wachtwoordzin (bevestigen)",
             "unlockPassphraseMismatch": "Wachtwoordzinnen komen niet overeen",

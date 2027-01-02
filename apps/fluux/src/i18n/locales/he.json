@@ -908,6 +908,18 @@
                     "introduced": "הוצג",
                     "untrusted": "לא מאומת",
                     "rejected": "נדחה: חתימה לא תקינה"
+                },
+                "note": {
+                    "notDecrypted": "הפענוח נכשל",
+                    "malformed": "הפענוח נכשל (הודעה פגומה)",
+                    "notAddressed": "הפענוח נכשל (לא מיועדת למכשיר זה)",
+                    "sessionRepair": "הפענוח נכשל (יש לתקן את ההפעלה)",
+                    "signatureFailed": "אימות החתימה נכשל",
+                    "signatureFailedForKey": "אימות החתימה מול מפתח השולח נכשל",
+                    "senderKeyMissing": "מפתח השולח לא שמור — החתימה לא נבדקה",
+                    "signerNotAccepted": "החתימה אומתה, אך מפתח החותם אינו בין המפתחות המקובלים",
+                    "recheckFailed": "האימות החוזר נכשל",
+                    "signatureMissing": "ההודעה אינה מכילה חתימה"
                 }
             },
             "couldNotDecryptKeyUnavailable": "מוצפן במפתח שאין במכשיר הזה",

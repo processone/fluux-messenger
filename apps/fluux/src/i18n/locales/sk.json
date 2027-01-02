@@ -910,6 +910,18 @@
                     "introduced": "predstavený",
                     "untrusted": "neoverené",
                     "rejected": "ZAMIETNUTÉ: neplatný podpis"
+                },
+                "note": {
+                    "notDecrypted": "Nepodarilo sa dešifrovať",
+                    "malformed": "Nepodarilo sa dešifrovať (poškodená správa)",
+                    "notAddressed": "Nepodarilo sa dešifrovať (nie je určená pre toto zariadenie)",
+                    "sessionRepair": "Nepodarilo sa dešifrovať (reláciu treba opraviť)",
+                    "signatureFailed": "Overenie podpisu zlyhalo",
+                    "signatureFailedForKey": "Overenie podpisu kľúčom odosielateľa zlyhalo",
+                    "senderKeyMissing": "Kľúč odosielateľa nie je uložený — podpis nebol skontrolovaný",
+                    "signerNotAccepted": "Podpis bol overený, ale kľúč podpisujúceho nepatrí medzi prijímané",
+                    "recheckFailed": "Opätovné overenie zlyhalo",
+                    "signatureMissing": "Správa neobsahuje podpis"
                 }
             },
             "couldNotDecryptKeyUnavailable": "Zašifrované kľúčom, ktorý toto zariadenie nemá",

@@ -911,6 +911,18 @@
                     "introduced": "představen",
                     "untrusted": "neověřeno",
                     "rejected": "ODMÍTNUTO: neplatný podpis"
+                },
+                "note": {
+                    "notDecrypted": "Nepodařilo se dešifrovat",
+                    "malformed": "Nepodařilo se dešifrovat (poškozená zpráva)",
+                    "notAddressed": "Nepodařilo se dešifrovat (není určena pro toto zařízení)",
+                    "sessionRepair": "Nepodařilo se dešifrovat (relaci je třeba opravit)",
+                    "signatureFailed": "Ověření podpisu selhalo",
+                    "signatureFailedForKey": "Ověření podpisu klíčem odesílatele selhalo",
+                    "senderKeyMissing": "Klíč odesílatele není uložen — podpis nebyl zkontrolován",
+                    "signerNotAccepted": "Podpis byl ověřen, ale klíč podepisujícího nepatří mezi přijímané",
+                    "recheckFailed": "Opětovné ověření selhalo",
+                    "signatureMissing": "Zpráva neobsahuje podpis"
                 }
             },
             "couldNotDecryptKeyUnavailable": "Zašifrováno klíčem, který toto zařízení nemá",

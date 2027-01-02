@@ -905,6 +905,18 @@
                     "introduced": "esitelty",
                     "untrusted": "vahvistamaton",
                     "rejected": "HYLÄTTY: virheellinen allekirjoitus"
+                },
+                "note": {
+                    "notDecrypted": "Salauksen purku epäonnistui",
+                    "malformed": "Salauksen purku epäonnistui (virheellinen viesti)",
+                    "notAddressed": "Salauksen purku epäonnistui (ei osoitettu tälle laitteelle)",
+                    "sessionRepair": "Salauksen purku epäonnistui (istunto on korjattava)",
+                    "signatureFailed": "Allekirjoituksen vahvistus epäonnistui",
+                    "signatureFailedForKey": "Allekirjoituksen vahvistus lähettäjän avaimella epäonnistui",
+                    "senderKeyMissing": "Lähettäjän avainta ei ole tallennettu — allekirjoitusta ei tarkistettu",
+                    "signerNotAccepted": "Allekirjoitus vahvistettu, mutta allekirjoittajan avain ei ole hyväksyttyjen joukossa",
+                    "recheckFailed": "Uudelleenvahvistus epäonnistui",
+                    "signatureMissing": "Viestissä ei ole allekirjoitusta"
                 }
             },
             "couldNotDecryptKeyUnavailable": "Salattu avaimella, jota tällä laitteella ei ole",

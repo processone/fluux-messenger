@@ -1205,11 +1205,30 @@ function TrustBadge({ securityContext, displayTrust }: {
 }
 
 /**
+ * Translation keys of the notes the SDK and the encryption plugins write. Messages are saved with
+ * the English text, so these must keep matching it.
+ */
+const SECURITY_NOTE_KEYS = new Map([
+  ['Could not decrypt', 'notDecrypted'],
+  ['Could not decrypt (malformed)', 'malformed'],
+  ['Could not decrypt (not-addressed)', 'notAddressed'],
+  ['Could not decrypt (session needs repair)', 'sessionRepair'],
+  ['Signature did not verify', 'signatureFailed'],
+  ['Signature did not verify against sender key', 'signatureFailedForKey'],
+  ['signcrypt signature did not verify against available sender key', 'signatureFailedForKey'],
+  ['Sender key not cached — signature not checked', 'senderKeyMissing'],
+  ['Signature verified but signer is not in the eligible key set', 'signerNotAccepted'],
+  ['Re-verification failed', 'recheckFailed'],
+  ['signcrypt message contains no signature', 'signatureMissing'],
+])
+
+/**
  * Build the tooltip shown on hover of the per-message lock indicator.
  * Base line is protocol + trust; plugin-supplied `notes` are appended on
  * subsequent lines so the user can tell apart e.g. "signature did not
  * verify" (alarming) from "sender key not cached — signature not
- * checked" (benign, resolves after the peer is probed).
+ * checked" (benign, resolves after the peer is probed). A note without a
+ * translation, such as a raw error message, is shown as it is.
  */
 export function formatSecurityTooltip(
   t: (key: string, opts?: Record<string, unknown>) => string,
@@ -1224,7 +1243,12 @@ export function formatSecurityTooltip(
   const trust = t(`chat.encryption.tooltip.trust.${ctx.trust}`)
   const head = `${header} · ${protocol} · ${trust}`
   if (!ctx.notes || ctx.notes.length === 0) return head
-  return [head, ...ctx.notes].join('\n')
+  const notes = ctx.notes.map((note) => {
+    // A thrown error's message starts with the name of its plugin.
+    const key = SECURITY_NOTE_KEYS.get(note.replace(/^\w+: /, ''))
+    return key ? t(`chat.encryption.tooltip.note.${key}`) : note
+  })
+  return [head, ...notes].join('\n')
 }
 
 /**

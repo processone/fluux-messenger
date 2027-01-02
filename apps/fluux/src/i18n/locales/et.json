@@ -907,6 +907,18 @@
                     "introduced": "tutvustatud",
                     "untrusted": "kontrollimata",
                     "rejected": "TAGASI LÜKATUD: kehtetu allkiri"
+                },
+                "note": {
+                    "notDecrypted": "Dekrüpteerimine ebaõnnestus",
+                    "malformed": "Dekrüpteerimine ebaõnnestus (vigane sõnum)",
+                    "notAddressed": "Dekrüpteerimine ebaõnnestus (pole adresseeritud sellele seadmele)",
+                    "sessionRepair": "Dekrüpteerimine ebaõnnestus (seanss vajab parandamist)",
+                    "signatureFailed": "Allkirja kontroll ebaõnnestus",
+                    "signatureFailedForKey": "Allkirja kontroll saatja võtmega ebaõnnestus",
+                    "senderKeyMissing": "Saatja võti pole salvestatud — allkirja ei kontrollitud",
+                    "signerNotAccepted": "Allkiri on kinnitatud, kuid allkirjastaja võti pole lubatud võtmete seas",
+                    "recheckFailed": "Uus kontroll ebaõnnestus",
+                    "signatureMissing": "Sõnumis pole allkirja"
                 }
             },
             "couldNotDecryptKeyUnavailable": "Krüpteeritud võtmega, mida sellel seadmel pole",

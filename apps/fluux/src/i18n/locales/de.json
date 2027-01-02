@@ -908,6 +908,18 @@
                     "introduced": "eingeführt",
                     "untrusted": "nicht verifiziert",
                     "rejected": "ABGELEHNT: ungültige Signatur"
+                },
+                "note": {
+                    "notDecrypted": "Entschlüsselung fehlgeschlagen",
+                    "malformed": "Entschlüsselung fehlgeschlagen (fehlerhafte Nachricht)",
+                    "notAddressed": "Entschlüsselung fehlgeschlagen (nicht an dieses Gerät gerichtet)",
+                    "sessionRepair": "Entschlüsselung fehlgeschlagen (Sitzung muss repariert werden)",
+                    "signatureFailed": "Signaturprüfung fehlgeschlagen",
+                    "signatureFailedForKey": "Signaturprüfung mit dem Absenderschlüssel fehlgeschlagen",
+                    "senderKeyMissing": "Absenderschlüssel nicht gespeichert — Signatur nicht geprüft",
+                    "signerNotAccepted": "Signatur bestätigt, aber der signierende Schlüssel gehört nicht zu den zulässigen",
+                    "recheckFailed": "Erneute Prüfung fehlgeschlagen",
+                    "signatureMissing": "Die Nachricht enthält keine Signatur"
                 }
             },
             "couldNotDecryptKeyUnavailable": "Mit einem Schlüssel verschlüsselt, den dieses Gerät nicht hat",

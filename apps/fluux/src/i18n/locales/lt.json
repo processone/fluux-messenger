@@ -909,6 +909,18 @@
                     "introduced": "pristatytas",
                     "untrusted": "nepatikrinta",
                     "rejected": "ATMESTA: neteisingas parašas"
+                },
+                "note": {
+                    "notDecrypted": "Nepavyko iššifruoti",
+                    "malformed": "Nepavyko iššifruoti (sugadinta žinutė)",
+                    "notAddressed": "Nepavyko iššifruoti (neskirta šiam įrenginiui)",
+                    "sessionRepair": "Nepavyko iššifruoti (reikia pataisyti seansą)",
+                    "signatureFailed": "Parašo patikrinti nepavyko",
+                    "signatureFailedForKey": "Parašo patikrinti siuntėjo raktu nepavyko",
+                    "senderKeyMissing": "Siuntėjo raktas neįrašytas — parašas netikrintas",
+                    "signerNotAccepted": "Parašas patvirtintas, bet pasirašiusiojo rakto nėra tarp priimtinų",
+                    "recheckFailed": "Pakartotinis patikrinimas nepavyko",
+                    "signatureMissing": "Žinutėje nėra parašo"
                 }
             },
             "couldNotDecryptKeyUnavailable": "Užšifruota raktu, kurio šis įrenginys neturi",
@@ -1520,7 +1532,7 @@
             "unlockSetupAction": "Nustatyti",
             "unlockSkip": "Praleisti, siųsti be šifravimo",
             "rememberPassphrase": "Išsaugoti slaptažodinę frazę šiame įrenginyje 24 valandas",
-            "rememberPassphraseHint": "Saugoma užšifruota. Kiekvienas, turintis prieigą prie šio įrenginio, galės juo naudotis iki galiojimo pabaigos.",
+            "rememberPassphraseHint": "Saugoma užšifruota. Kiekvienas, turintis prieigą prie šio įrenginio, galės naudotis šia fraze iki jos galiojimo pabaigos.",
             "unlockPassphrasePlaceholder": "Įveskite slaptažodinę frazę",
             "unlockConfirmPassphraseLabel": "Slaptažodinė frazė (patvirtinimas)",
             "unlockPassphraseMismatch": "Slaptažodinės frazės nesutampa",

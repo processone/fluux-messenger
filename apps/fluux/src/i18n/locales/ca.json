@@ -909,6 +909,18 @@
                     "introduced": "presentat",
                     "untrusted": "no verificat",
                     "rejected": "REBUTJAT: signatura no vàlida"
+                },
+                "note": {
+                    "notDecrypted": "No s'ha pogut desxifrar",
+                    "malformed": "No s'ha pogut desxifrar (missatge mal format)",
+                    "notAddressed": "No s'ha pogut desxifrar (no adreçat a aquest dispositiu)",
+                    "sessionRepair": "No s'ha pogut desxifrar (cal reparar la sessió)",
+                    "signatureFailed": "La signatura no ha superat la verificació",
+                    "signatureFailedForKey": "La signatura no ha superat la verificació amb la clau del remitent",
+                    "senderKeyMissing": "Clau del remitent no desada — signatura no comprovada",
+                    "signerNotAccepted": "Signatura verificada, però la clau del signant no és entre les acceptades",
+                    "recheckFailed": "Ha fallat la nova verificació",
+                    "signatureMissing": "El missatge no conté cap signatura"
                 }
             },
             "couldNotDecryptKeyUnavailable": "Xifrat amb una clau que aquest dispositiu no té",

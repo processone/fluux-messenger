@@ -905,6 +905,18 @@
                     "introduced": "已介绍",
                     "untrusted": "未验证",
                     "rejected": "已拒绝：签名无效"
+                },
+                "note": {
+                    "notDecrypted": "无法解密",
+                    "malformed": "无法解密（消息格式错误）",
+                    "notAddressed": "无法解密（不是发送给此设备的）",
+                    "sessionRepair": "无法解密（会话需要修复）",
+                    "signatureFailed": "签名验证失败",
+                    "signatureFailedForKey": "使用发送者密钥验证签名失败",
+                    "senderKeyMissing": "未保存发送者密钥 — 未检查签名",
+                    "signerNotAccepted": "签名已验证，但签名者的密钥不在可接受的密钥之列",
+                    "recheckFailed": "重新验证失败",
+                    "signatureMissing": "消息不包含签名"
                 }
             },
             "couldNotDecryptKeyUnavailable": "使用本设备没有的密钥加密",

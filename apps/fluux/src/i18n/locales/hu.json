@@ -905,6 +905,18 @@
                     "introduced": "bemutatott",
                     "untrusted": "nem hitelesítve",
                     "rejected": "ELUTASÍTVA: érvénytelen aláírás"
+                },
+                "note": {
+                    "notDecrypted": "Nem sikerült visszafejteni",
+                    "malformed": "Nem sikerült visszafejteni (hibás üzenet)",
+                    "notAddressed": "Nem sikerült visszafejteni (nem ennek az eszköznek szól)",
+                    "sessionRepair": "Nem sikerült visszafejteni (a munkamenet javításra szorul)",
+                    "signatureFailed": "Az aláírás ellenőrzése sikertelen",
+                    "signatureFailedForKey": "Az aláírás ellenőrzése a feladó kulcsával sikertelen",
+                    "senderKeyMissing": "A feladó kulcsa nincs tárolva — az aláírás nincs ellenőrizve",
+                    "signerNotAccepted": "Az aláírás érvényes, de az aláíró kulcsa nincs az elfogadottak között",
+                    "recheckFailed": "Az újbóli ellenőrzés sikertelen",
+                    "signatureMissing": "Az üzenet nem tartalmaz aláírást"
                 }
             },
             "couldNotDecryptKeyUnavailable": "Olyan kulccsal titkosítva, amellyel ez az eszköz nem rendelkezik",

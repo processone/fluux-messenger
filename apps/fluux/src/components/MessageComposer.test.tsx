@@ -1806,11 +1806,12 @@ describe('MessageComposer', () => {
           <MessageComposer
             placeholder="Type a message"
             onSend={vi.fn().mockResolvedValue(true)}
-            replyingTo={{ id: '1', from: 'zoe@x.com', senderName: 'Zoë & <Ana>', body: 'hi' }}
+            replyingTo={{ id: '1', from: 'zoe@x.com', senderName: '@Zoë & <Ana>!', body: 'hi' }}
             onCancelReply={vi.fn()}
           />
         )
-        expect(screen.getByText('Réponse à Zoë & <Ana>')).toBeInTheDocument()
+        // U+2068 and U+2069 isolate the name, so a right-to-left line cannot move its punctuation.
+        expect(screen.getByText('Réponse à \u2068@Zoë & <Ana>!\u2069')).toBeInTheDocument()
       } finally {
         await i18n.changeLanguage('en')
       }

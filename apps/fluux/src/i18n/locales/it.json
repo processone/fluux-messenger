@@ -910,6 +910,18 @@
                     "introduced": "presentato",
                     "untrusted": "non verificato",
                     "rejected": "RIFIUTATO: firma non valida"
+                },
+                "note": {
+                    "notDecrypted": "Impossibile decifrare",
+                    "malformed": "Impossibile decifrare (messaggio malformato)",
+                    "notAddressed": "Impossibile decifrare (non indirizzato a questo dispositivo)",
+                    "sessionRepair": "Impossibile decifrare (la sessione va riparata)",
+                    "signatureFailed": "La verifica della firma non è riuscita",
+                    "signatureFailedForKey": "La verifica della firma con la chiave del mittente non è riuscita",
+                    "senderKeyMissing": "Chiave del mittente non salvata — firma non controllata",
+                    "signerNotAccepted": "Firma verificata, ma la chiave del firmatario non è tra quelle accettate",
+                    "recheckFailed": "La nuova verifica non è riuscita",
+                    "signatureMissing": "Il messaggio non contiene alcuna firma"
                 }
             },
             "couldNotDecryptKeyUnavailable": "Cifrato con una chiave che questo dispositivo non ha",

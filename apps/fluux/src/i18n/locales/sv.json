@@ -905,6 +905,18 @@
                     "introduced": "introducerad",
                     "untrusted": "overifierat",
                     "rejected": "AVVISAD: ogiltig signatur"
+                },
+                "note": {
+                    "notDecrypted": "Kunde inte dekryptera",
+                    "malformed": "Kunde inte dekryptera (skadat meddelande)",
+                    "notAddressed": "Kunde inte dekryptera (inte adresserat till den här enheten)",
+                    "sessionRepair": "Kunde inte dekryptera (sessionen behöver repareras)",
+                    "signatureFailed": "Verifieringen av signaturen misslyckades",
+                    "signatureFailedForKey": "Verifieringen av signaturen med avsändarens nyckel misslyckades",
+                    "senderKeyMissing": "Avsändarens nyckel är inte sparad — signaturen har inte kontrollerats",
+                    "signerNotAccepted": "Signaturen är verifierad, men undertecknarens nyckel är inte bland de godkända",
+                    "recheckFailed": "Den nya verifieringen misslyckades",
+                    "signatureMissing": "Meddelandet innehåller ingen signatur"
                 }
             },
             "couldNotDecryptKeyUnavailable": "Krypterat med en nyckel som den här enheten inte har",
@@ -1516,7 +1528,7 @@
             "unlockSetupAction": "Konfigurera",
             "unlockSkip": "Hoppa över, skicka utan kryptering",
             "rememberPassphrase": "Spara min lösenfras på den här enheten i 24 timmar",
-            "rememberPassphraseHint": "Lagras krypterat. Alla med tillgång till den här enheten kan använda det tills det löper ut.",
+            "rememberPassphraseHint": "Lagras krypterat. Alla med tillgång till den här enheten kan använda lösenfrasen tills den löper ut.",
             "unlockPassphrasePlaceholder": "Ange din lösenfras",
             "unlockConfirmPassphraseLabel": "Lösenfras (bekräfta)",
             "unlockPassphraseMismatch": "Lösenfraser matchar inte",

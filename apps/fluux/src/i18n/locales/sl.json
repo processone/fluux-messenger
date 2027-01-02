@@ -911,6 +911,18 @@
                     "introduced": "predstavljen",
                     "untrusted": "nepreverjeno",
                     "rejected": "ZAVRNJENO: neveljaven podpis"
+                },
+                "note": {
+                    "notDecrypted": "Dešifriranje ni uspelo",
+                    "malformed": "Dešifriranje ni uspelo (poškodovano sporočilo)",
+                    "notAddressed": "Dešifriranje ni uspelo (ni namenjeno tej napravi)",
+                    "sessionRepair": "Dešifriranje ni uspelo (sejo je treba popraviti)",
+                    "signatureFailed": "Preverjanje podpisa ni uspelo",
+                    "signatureFailedForKey": "Preverjanje podpisa s ključem pošiljatelja ni uspelo",
+                    "senderKeyMissing": "Ključ pošiljatelja ni shranjen — podpis ni bil preverjen",
+                    "signerNotAccepted": "Podpis je potrjen, vendar ključ podpisnika ni med sprejetimi",
+                    "recheckFailed": "Ponovno preverjanje ni uspelo",
+                    "signatureMissing": "Sporočilo ne vsebuje podpisa"
                 }
             },
             "couldNotDecryptKeyUnavailable": "Šifrirano s ključem, ki ga ta naprava nima",

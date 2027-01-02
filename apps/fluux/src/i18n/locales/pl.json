@@ -911,6 +911,18 @@
                     "introduced": "przedstawiony",
                     "untrusted": "niezweryfikowane",
                     "rejected": "ODRZUCONO: nieprawidłowy podpis"
+                },
+                "note": {
+                    "notDecrypted": "Nie udało się odszyfrować",
+                    "malformed": "Nie udało się odszyfrować (uszkodzona wiadomość)",
+                    "notAddressed": "Nie udało się odszyfrować (nieprzeznaczona dla tego urządzenia)",
+                    "sessionRepair": "Nie udało się odszyfrować (sesja wymaga naprawy)",
+                    "signatureFailed": "Weryfikacja podpisu nie powiodła się",
+                    "signatureFailedForKey": "Weryfikacja podpisu kluczem nadawcy nie powiodła się",
+                    "senderKeyMissing": "Klucz nadawcy nie jest zapisany — podpis nie został sprawdzony",
+                    "signerNotAccepted": "Podpis zweryfikowany, ale klucz podpisującego nie należy do akceptowanych",
+                    "recheckFailed": "Ponowna weryfikacja nie powiodła się",
+                    "signatureMissing": "Wiadomość nie zawiera podpisu"
                 }
             },
             "couldNotDecryptKeyUnavailable": "Zaszyfrowano kluczem, którego to urządzenie nie posiada",

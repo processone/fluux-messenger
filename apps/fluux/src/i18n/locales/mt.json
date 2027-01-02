@@ -913,6 +913,18 @@
                     "introduced": "introdott",
                     "untrusted": "mhux verifikat",
                     "rejected": "MIĊĦUD: firma invalida"
+                },
+                "note": {
+                    "notDecrypted": "Id-deċifrar falla",
+                    "malformed": "Id-deċifrar falla (messaġġ malformat)",
+                    "notAddressed": "Id-deċifrar falla (mhux indirizzat lil dan it-tagħmir)",
+                    "sessionRepair": "Id-deċifrar falla (is-sessjoni teħtieġ tiswija)",
+                    "signatureFailed": "Il-verifika tal-firma falliet",
+                    "signatureFailedForKey": "Il-verifika tal-firma biċ-ċavetta tal-mittent falliet",
+                    "senderKeyMissing": "Iċ-ċavetta tal-mittent mhix maħżuna — il-firma ma ġietx iċċekkjata",
+                    "signerNotAccepted": "Il-firma ġiet ivverifikata, iżda ċ-ċavetta tal-firmatarju mhix fost dawk aċċettati",
+                    "recheckFailed": "Il-verifika mill-ġdid falliet",
+                    "signatureMissing": "Il-messaġġ ma fih l-ebda firma"
                 }
             },
             "couldNotDecryptKeyUnavailable": "Ikkriptat b'ċavetta li dan l-apparat ma għandux",
@@ -1524,7 +1536,7 @@
             "unlockSetupAction": "Issettja",
             "unlockSkip": "Aqbeż, ibgħat mingħajr kriptaġġ",
             "rememberPassphrase": "Żomm il-frażi sigrieta tiegħi fuq dan it-tagħmir għal 24 siegħa",
-            "rememberPassphraseHint": "Maħżun b'mod kriptat. Kull min ikollu aċċess għal dan it-tagħmir jista' jużah sakemm jiskadi.",
+            "rememberPassphraseHint": "Maħżuna b'mod kriptat. Kull min ikollu aċċess għal dan it-tagħmir jista' juża l-frażi sigrieta sakemm tiskadi.",
             "unlockPassphrasePlaceholder": "Daħħal il-frażi sigrieta tiegħek",
             "unlockConfirmPassphraseLabel": "Frażi sigrieta (konferma)",
             "unlockPassphraseMismatch": "Il-frażijiet sigrieti ma jaqblux",

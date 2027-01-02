@@ -1170,7 +1170,8 @@ export function MessageComposer({
           <Reply className="rtl-mirror size-4 flex-shrink-0 mt-0.5" style={{ color: replyColor }} />
           <div className="flex-1 min-w-0">
             <p className="text-xs font-medium" style={{ color: replyColor }}>
-              {t('chat.replyingTo', { name: replyingTo.senderName })}
+              {/* Isolate the name so its punctuation stays in place in right-to-left text. */}
+              {t('chat.replyingTo', { name: `\u2068${replyingTo.senderName}\u2069` })}
             </p>
             {replyQuoteHidden ? (
               <p className="text-xs text-fluux-muted italic truncate flex items-center gap-1">

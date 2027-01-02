@@ -905,6 +905,18 @@
                     "introduced": "소개됨",
                     "untrusted": "미확인",
                     "rejected": "거부됨: 잘못된 서명"
+                },
+                "note": {
+                    "notDecrypted": "복호화할 수 없음",
+                    "malformed": "복호화할 수 없음 (잘못된 형식의 메시지)",
+                    "notAddressed": "복호화할 수 없음 (이 기기로 보낸 메시지가 아님)",
+                    "sessionRepair": "복호화할 수 없음 (세션 복구 필요)",
+                    "signatureFailed": "서명 검증 실패",
+                    "signatureFailedForKey": "발신자의 키로 서명 검증 실패",
+                    "senderKeyMissing": "발신자의 키가 저장되지 않음 — 서명을 확인하지 않음",
+                    "signerNotAccepted": "서명은 검증되었지만 서명자의 키가 허용된 키에 포함되지 않음",
+                    "recheckFailed": "재검증 실패",
+                    "signatureMissing": "메시지에 서명이 없음"
                 }
             },
             "couldNotDecryptKeyUnavailable": "이 기기에 없는 키로 암호화됨",

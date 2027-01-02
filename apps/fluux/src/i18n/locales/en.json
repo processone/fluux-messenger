@@ -905,6 +905,18 @@
                     "introduced": "introduced",
                     "untrusted": "unverified",
                     "rejected": "REJECTED: invalid signature"
+                },
+                "note": {
+                    "notDecrypted": "Could not decrypt",
+                    "malformed": "Could not decrypt (malformed)",
+                    "notAddressed": "Could not decrypt (not-addressed)",
+                    "sessionRepair": "Could not decrypt (session needs repair)",
+                    "signatureFailed": "Signature did not verify",
+                    "signatureFailedForKey": "Signature did not verify against sender key",
+                    "senderKeyMissing": "Sender key not cached — signature not checked",
+                    "signerNotAccepted": "Signature verified but signer is not in the eligible key set",
+                    "recheckFailed": "Re-verification failed",
+                    "signatureMissing": "Message contains no signature"
                 }
             },
             "couldNotDecryptKeyUnavailable": "Encrypted to a key this device doesn't have",

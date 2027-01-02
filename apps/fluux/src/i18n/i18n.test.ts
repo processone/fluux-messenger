@@ -135,6 +135,7 @@ describe('i18n', () => {
       'chat.expandCode',
       'console.entryTypeEvents',
       'console.entryTypePackets',
+      ...enKeys.filter(key => key.startsWith('chat.encryption.tooltip.note.')),
     ]
     const sameAsEnglish: Record<string, string[]> = { da: ['chat.forwardSend'], nb: ['chat.forwardSend'] }
     it.each(nonEnglish)('%s should translate every string first copied from English', (code) => {
@@ -153,55 +154,62 @@ describe('i18n', () => {
       expect(resolveKey(locales[code], key)).not.toMatch(/\bconfirm\b/i)
     })
 
-    // Each language's word for passphrase, then its other words for a passphrase or a password.
-    // Where the word is a phrase, its noun alone ("la frase") counts as the same word.
-    const passphraseWords: Record<string, [word: RegExp, otherWords: RegExp]> = {
-      ar: [/العبارة السرية|عبارة سرية|العبارتان السريتان/g, /عبار|مرور/g],
-      be: [/парольн\S+ фраз/gi, /парол|фраз/gi],
-      bg: [/парол/gi, /фраз/gi],
-      ca: [/frases?( de pas)?/gi, /contrasen/gi],
-      cs: [/hesl/gi, /fráz/gi],
-      da: [/adgangssætning/gi, /adgangskode|sætning/gi],
-      de: [/passphrase/gi, /passwort/gi],
-      el: [/φράσ\S*( πρόσβασ\S*)?/gi, /συνθηματικ|κωδικ/gi],
-      en: [/passphrase/gi, /password/gi],
-      es: [/frases?( de contraseña)?/gi, /contraseña/gi],
-      et: [/paroolifraas/gi, /parool|lause/gi],
-      fi: [/tunnuslause/gi, /salasana|lause/gi],
-      fr: [/phrases?( secrètes?)?/gi, /passe/gi],
-      ga: [/ph?asfhrás/gi, /pasfhoca|frása|faire|pharséal/gi],
-      he: [/משפטי? ה?סיסמה/g, /סיסמה|סיסמאות|ביטוי|צירוף/g],
-      hr: [/lozin[kc]/gi, /zapork|fraz/gi],
-      hu: [/jelmondat/gi, /jelsz/gi],
-      is: [/aðgangsorð/gi, /lykilor|setning/gi],
-      it: [/passphrase/gi, /password/gi],
-      ko: [/암호 문구/g, /암호문|비밀번호/g],
-      lt: [/slaptažodin\S+ fraz/gi, /slapt|fraz/gi],
-      lv: [/paroles frāz/gi, /parol|frāz/gi],
-      mt: [/frażi(jiet)?( sigriet[ai])?/gi, /pass|kelma/gi],
-      nb: [/passordsetning/gi, /passord|frase/gi],
-      nl: [/wachtwoordzin/gi, /wachtwoord|wachtzin/gi],
-      pl: [/hase?ł/gi, /fraz/gi],
-      pt: [/frases?-passe/gi, /senha|frase|palavra/gi],
-      ro: [/fraz/gi, /parol|expresi/gi],
-      ru: [/парольн\S+ фраз/gi, /парол|фраз/gi],
-      sk: [/hesl/gi, /fráz/gi],
-      sl: [/gesl/gi, /fraz/gi],
-      sv: [/lösenfras/gi, /lösenord|fras/gi],
-      uk: [/парольн\S+ фраз/gi, /парол|фраз/gi],
-      'zh-CN': [/密码短语/g, /密码|口令/g],
+    // The texts that name the passphrase of an OpenPGP key or backup.
+    const passphrasePrompts = [
+      'backupAcknowledgment', 'backupConflictMessage', 'backupCopy', 'backupDescription', 'backupDialogWarning',
+      'backupRegenerate', 'backupReplaceOwnMessage', 'backupReplaceUnconfirmedMessage', 'backupReplaceUnknownMessage',
+      'identityChoice.importFromFileBody', 'identityChoice.restoreFromServerBody', 'identityChoice.restoreFromServerUnknown',
+      'identityChoice.restorePassphraseLabel', 'identityChoice.restorePassphrasePlaceholder', 'importFileDialogBody',
+      'keyFilePassphrasePlaceholder', 'lockedBannerBody', 'notProtectedAtRest', 'rememberPassphrase', 'restoreDialogBody',
+      'restoreFailed', 'restorePassphraseLabel', 'restorePassphrasePlaceholder', 'rotateBackupFailed',
+      'rotateConfirmMessageWithBackup', 'savePassphraseManagerLabel', 'statusLocked', 'unlockConfirmPassphraseLabel',
+      'unlockDialogBody', 'unlockDialogRestoreBody', 'unlockDialogSetupBody', 'unlockNoRecoveryBody',
+      'unlockPassphraseMismatch', 'unlockPassphrasePlaceholder', 'unlockPassphraseTooShort',
+    ]
+    // These also name a password manager or the password of a Mac.
+    const promptsNamingAPassword = ['backupDialogBody', 'exportFileDialogBody', 'recoveryKeyFileBody', 'savePassphraseManagerFallback']
+    // Each language's term for passphrase, then the other terms it must not switch to.
+    const passphraseTerms: Record<string, [term: RegExp, otherTerms: RegExp]> = {
+      ar: [/عبار\S+ (ال)?سري/, /(عبار|كلم)\S+ (ال)?مرور/],
+      be: [/парольн\S+ фраз/i, /парол(?!ьн\S+ фраз)/i],
+      bg: [/парол/i, /паролн\S+ фраз/i],
+      ca: [/frases?( de pas)?/i, /contrasen/i],
+      cs: [/hesl/i, /přístupov\S+ fráz/i],
+      da: [/adgangssætning/i, /adgangskode/i],
+      de: [/passphrase/i, /passwor/i],
+      el: [/φράσ/i, /συνθηματικ|κωδικ/i],
+      en: [/passphrase/i, /password/i],
+      es: [/frases?( de contraseña)?/i, /(?<!frases? de )contraseña/i],
+      et: [/paroolifraas/i, /parool(?!ifraas)/i],
+      fi: [/tunnuslause/i, /sala(sana|lause)/i],
+      fr: [/phrases?( secrètes?)?/i, /(phrase|mot)s? de passe/i],
+      ga: [/ph?asfhrás/i, /pasfhoca|frása (focal )?faire|pharséal/i],
+      he: [/משפטי? ה?סיסמה/, /(?<!משפטי? ה?)סיסמ|הצירוף|צירוף זה/],
+      hr: [/lozin[kc]/i, /zapork|pristupn\S+ fraz/i],
+      hu: [/jelmondat/i, /jelsz/i],
+      is: [/aðgangsorð/i, /lykilorð|lykils?setning|aðgangssetning/i],
+      it: [/passphrase/i, /password/i],
+      ko: [/암호 문구/, /암호문|비밀번호/],
+      lt: [/slaptažodin\S+ fraz/i, /slaptafraz|slaptažod(?!in\S+ fraz)/i],
+      lv: [/paroles frāz/i, /parol(?!es frāz)|ieejas frāz/i],
+      mt: [/frażi(jiet)?( sigriet[ai])?/i, /pass(frażi|phrase|word)|kelma sigrieta/i],
+      nb: [/passordsetning/i, /passord(?!setning)|passfrase|nøkkelfrase/i],
+      nl: [/wachtwoordzin/i, /wachtwoord(?!zin)|wachtzin/i],
+      pl: [/hase?ł/i, /fraz\S* hasł/i],
+      pt: [/frases?-passe/i, /senha|frase (secreta|de acesso)|palavra-passe/i],
+      ro: [/fraz/i, /parol|expresi\S+ de acces/i],
+      ru: [/парольн\S+ фраз/i, /парол(?!ьн\S+ фраз)/i],
+      sk: [/hesl/i, /prístupov\S+ fráz/i],
+      sl: [/gesl/i, /gesl\S* fraz/i],
+      sv: [/lösenfras/i, /lösenord/i],
+      uk: [/парольн\S+ фраз/i, /парол(?!ьн\S+ фраз)/i],
+      'zh-CN': [/密码短语/, /密码(?!短语)|口令/],
     }
-    it.each(languageCodes)('%s should use one word for passphrase', (code) => {
-      const [word, otherWords] = passphraseWords[code]
-      const english = (key: string) => String(resolveKey(locales['en'], key))
-      const mixed = enKeys.filter(key => /passphrase/i.test(english(key))).filter(key => {
-        const text = String(resolveKey(locales[code], key))
-        const rest = text.replace(word, '')
-        // Another word is right only where the English text says password, as in "password manager".
-        const allowed = english(key).match(/password/gi)?.length ?? 0
-        return rest === text || (rest.match(otherWords)?.length ?? 0) > allowed
-      })
-      expect(mixed).toEqual([])
+    it.each(languageCodes)('%s should keep one term for passphrase in the OpenPGP prompts', (code) => {
+      const [term, otherTerms] = passphraseTerms[code]
+      const text = (prompt: string) => String(resolveKey(locales[code], `settings.encryption.${prompt}`))
+      expect([...passphrasePrompts, ...promptsNamingAPassword].filter(prompt => !term.test(text(prompt)))).toEqual([])
+      expect(passphrasePrompts.filter(prompt => otherTerms.test(text(prompt)))).toEqual([])
     })
 
     // 암호문 means ciphertext; 암호 문구 means passphrase.

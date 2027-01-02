@@ -911,6 +911,18 @@
                     "introduced": "tugtha isteach",
                     "untrusted": "gan fíorú",
                     "rejected": "DIÚLTAITHE: síniú neamhbhailí"
+                },
+                "note": {
+                    "notDecrypted": "Theip ar an díchriptiú",
+                    "malformed": "Theip ar an díchriptiú (teachtaireacht mhíchumtha)",
+                    "notAddressed": "Theip ar an díchriptiú (gan a bheith dírithe ar an ngléas seo)",
+                    "sessionRepair": "Theip ar an díchriptiú (ní mór an seisiún a dheisiú)",
+                    "signatureFailed": "Theip ar fhíorú an tsínithe",
+                    "signatureFailedForKey": "Theip ar fhíorú an tsínithe le heochair an tseoltóra",
+                    "senderKeyMissing": "Níl eochair an tseoltóra sábháilte — níor seiceáladh an síniú",
+                    "signerNotAccepted": "Fíoraíodh an síniú, ach níl eochair an tsínitheora i measc na n-eochracha a nglactar leo",
+                    "recheckFailed": "Theip ar an athfhíorú",
+                    "signatureMissing": "Níl síniú sa teachtaireacht"
                 }
             },
             "couldNotDecryptKeyUnavailable": "Criptithe le heochair nach bhfuil ag an ngléas seo",

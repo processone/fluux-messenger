@@ -908,6 +908,18 @@
                     "introduced": "présenté",
                     "untrusted": "non vérifié",
                     "rejected": "REJETÉ: signature invalide"
+                },
+                "note": {
+                    "notDecrypted": "Déchiffrement impossible",
+                    "malformed": "Déchiffrement impossible (message mal formé)",
+                    "notAddressed": "Déchiffrement impossible (non adressé à cet appareil)",
+                    "sessionRepair": "Déchiffrement impossible (la session doit être réparée)",
+                    "signatureFailed": "La vérification de la signature a échoué",
+                    "signatureFailedForKey": "La vérification de la signature avec la clé de l'expéditeur a échoué",
+                    "senderKeyMissing": "Clé de l'expéditeur non enregistrée — signature non vérifiée",
+                    "signerNotAccepted": "Signature vérifiée, mais la clé du signataire ne fait pas partie des clés acceptées",
+                    "recheckFailed": "La nouvelle vérification a échoué",
+                    "signatureMissing": "Le message ne contient aucune signature"
                 }
             },
             "couldNotDecryptKeyUnavailable": "Chiffré avec une clé que cet appareil ne possède pas",
