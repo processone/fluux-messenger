@@ -28,6 +28,7 @@ export const changelog: ChangelogEntry[] = [
     }, {
       type: 'fixed',
       items: [
+        'A contact’s security details show their keys and trust controls even when encryption is off for their chat, so you can decide on devices needed by a private room.',
         'The contact list that opens in Imported shares no longer hides your rooms, and in New message it no longer hides Add Contact and Manage contacts. The list now takes its own space in the dialog.',
         'In Admin, the Add User focus outline now surrounds both the name you type and the server domain beside it.',
         'In the browser and on Android, Settings → Encryption → OpenPGP now shows that your key is ready as soon as you unlock it, without reopening the page. The unlock and setup dialogs now ask for your passphrase instead of a backup passphrase.',

@@ -113,6 +113,9 @@ export function SecurityTab({
               description={t('contacts.encryption.disabledByYouDescription')}
               tone="neutral"
             />
+            {state.loading && <ExplanationPanel icon={<Loader2 className="size-5 text-fluux-muted animate-spin flex-shrink-0" />} title={t('chat.encryption.checking')} tone="neutral" />}
+            {state.listError && <ListError retry={state.listError.retry} />}
+            {state.groups && <IdentityGroups groups={state.groups} plaintext onDecide={onDecide} onResetSession={onResetSession} />}
             <button
               type="button"
               onClick={onEnableEncryption}
@@ -214,19 +217,21 @@ function ListError({ retry, reason }: { retry?: () => void; reason?: EncryptionU
 function IdentityGroups({
   groups,
   locked = false,
+  plaintext = false,
   onDecide,
   onResetSession,
 }: {
   groups: PeerIdentityGroup[]
   /** The own key is locked: sending needs an unlock first. */
   locked?: boolean
+  plaintext?: boolean
   onDecide: SecurityTabProps['onDecide']
   onResetSession: SecurityTabProps['onResetSession']
 }) {
   return (
     <>
       {groups.map((group) => (
-        <IdentityGroup key={group.protocolId} group={group} showInUse={groups.length > 1} locked={locked} onDecide={onDecide} onResetSession={onResetSession} />
+        <IdentityGroup key={group.protocolId} group={group} showInUse={groups.length > 1} locked={locked} plaintext={plaintext} onDecide={onDecide} onResetSession={onResetSession} />
       ))}
     </>
   )
@@ -237,12 +242,13 @@ interface IdentityGroupProps {
   /** Mark the method in use; only useful when the contact has more than one method. */
   showInUse: boolean
   locked: boolean
+  plaintext: boolean
   onDecide: SecurityTabProps['onDecide']
   onResetSession: SecurityTabProps['onResetSession']
 }
 
 /** One encryption method's keys for the contact, one row per key. */
-function IdentityGroup({ group, showInUse, locked, onDecide, onResetSession }: IdentityGroupProps) {
+function IdentityGroup({ group, showInUse, locked, plaintext, onDecide, onResetSession }: IdentityGroupProps) {
   const { t } = useTranslation()
   return (
     <section aria-label={group.displayName} className="space-y-2">
@@ -255,7 +261,7 @@ function IdentityGroup({ group, showInUse, locked, onDecide, onResetSession }: I
         )}
       </h3>
       {group.identities.map((identity) => (
-        <IdentityRow key={identity.id} protocolId={group.protocolId} identity={identity} inUse={group.inUse} locked={locked} onDecide={onDecide} onResetSession={onResetSession} />
+        <IdentityRow key={identity.id} protocolId={group.protocolId} identity={identity} inUse={group.inUse} locked={locked} plaintext={plaintext} onDecide={onDecide} onResetSession={onResetSession} />
       ))}
     </section>
   )
@@ -266,6 +272,7 @@ function IdentityRow({
   identity,
   inUse,
   locked,
+  plaintext,
   onDecide,
   onResetSession,
 }: {
@@ -275,6 +282,7 @@ function IdentityRow({
   inUse: boolean
   /** The own key is locked, so no message is sent until it is unlocked. */
   locked: boolean
+  plaintext: boolean
   onDecide: SecurityTabProps['onDecide']
   onResetSession: SecurityTabProps['onResetSession']
 }) {
@@ -303,7 +311,7 @@ function IdentityRow({
           {formatFingerprint(identity.fingerprint)}
         </code>
       )}
-      <div className="text-xs text-fluux-muted">
+      {(inactive || identity.usedForEncryption || !plaintext || identity.notUsedReason) && <div className="text-xs text-fluux-muted">
         {inactive ? t('settings.encryption.omemoDevices.inactive') : identity.usedForEncryption
           ? t(
               !inUse
@@ -312,10 +320,12 @@ function IdentityRow({
                   ? 'contacts.encryption.receivesWhenUnlocked'
                   : 'contacts.encryption.receivesMessages',
             )
-          : `${t('contacts.encryption.receivesNoMessages')}${
-              identity.notUsedReason ? `: ${t(`contacts.encryption.notUsedReason.${identity.decisionReason ?? identity.notUsedReason}`)}` : ''
-            }`}
-      </div>
+          : plaintext
+            ? t(`contacts.encryption.notUsedReason.${identity.decisionReason ?? identity.notUsedReason}`)
+            : `${t('contacts.encryption.receivesNoMessages')}${
+                identity.notUsedReason ? `: ${t(`contacts.encryption.notUsedReason.${identity.decisionReason ?? identity.notUsedReason}`)}` : ''
+              }`}
+      </div>}
       {identity.problem && (
         <div className="text-xs">
           <div className="text-fluux-error">
