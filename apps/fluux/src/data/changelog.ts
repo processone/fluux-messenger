@@ -34,7 +34,7 @@ export const changelog: ChangelogEntry[] = [
         'In Invite to Room, Create Quick Chat, Forward, Manage Membership and Manage Hats, pressing a contact slowly now picks them. The list no longer closes while you hold the mouse button.',
         'In Admin, the Add User focus outline now surrounds both the name you type and the server domain beside it.',
         'In the browser and on Android, Settings → Encryption → OpenPGP now shows that your key is ready as soon as you unlock it, without reopening the page. The unlock and setup dialogs now ask for your passphrase instead of a backup passphrase.',
-        'When you unlock, set up or restore your OpenPGP key, screen readers now announce the label of each passphrase field, and clicking a label moves to its field.',
+        'Screen readers now announce the label of each field when you unlock, set up or restore your OpenPGP key, create a poll, a room or a quick chat, invite people to a room, manage hats, remove someone’s message in a room, browse a custom room service or edit a CSS snippet. In these forms, clicking a text field’s own label now moves to that field.',
         'In Korean, the OpenPGP dialogs and settings now use the word for passphrase instead of the word for ciphertext. The encryption setup dialog now labels its second passphrase field in your language instead of showing the English word “confirm”.',
         'In Lithuanian, the dialog that sets up or unlocks OpenPGP is now titled end-to-end encryption instead of one-way encryption.',
         'In the browser and on Android, once Fluux is connected, the OpenPGP row in Settings → Encryption no longer reads On before your existing key opens, such as while a passphrase kept for 24 hours is being tried.',

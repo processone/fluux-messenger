@@ -113,10 +113,11 @@ export function CreateQuickChatModal({ onClose }: CreateQuickChatModalProps) {
 
         {/* Contact selector */}
         <div>
-          <label className="block text-xs font-semibold text-fluux-muted uppercase mb-2">
+          <label htmlFor="quick-chat-contacts" className="block text-xs font-semibold text-fluux-muted uppercase mb-2">
             {t('rooms.inviteContacts')} <span className="normal-case font-normal">({t('common.optional')})</span>
           </label>
           <ContactSelector
+            inputId="quick-chat-contacts"
             selectedContacts={selectedContacts}
             onSelectionChange={setSelectedContacts}
             disabled={creating}
