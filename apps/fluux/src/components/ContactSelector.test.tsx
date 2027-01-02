@@ -836,6 +836,26 @@ describe('ContactSelector', () => {
         })
       })
 
+      it('picks the contact under a long press on a floating list', () => {
+        vi.useFakeTimers()
+        try {
+          openInModal()
+          const contact = within(suggestions()!).getByRole('button', { name: /Bob Jones/ })
+          const held = { pointerId: 1, isPrimary: true }
+
+          fireEvent.pointerDown(contact, held)
+          act(() => contact.focus())
+          act(() => vi.advanceTimersByTime(1000))
+          expect(suggestions()).toBeInTheDocument()
+          fireEvent.pointerUp(contact, held)
+          fireEvent.click(contact)
+
+          expect(mockOnSelectionChange).toHaveBeenCalledExactlyOnceWith(['bob@example.com'])
+        } finally {
+          vi.useRealTimers()
+        }
+      })
+
       it('Escape closes only the list, and the next Escape closes the window', async () => {
         const input = openInModal()
         expect(suggestions()).toBeInTheDocument()
