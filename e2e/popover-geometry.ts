@@ -320,12 +320,51 @@ test.describe('contact suggestion popover geometry', () => {
 test.describe('contact list above other choices', () => {
   test.use({ viewport: { width: 360, height: 740 } })
 
-  for (const { dialog, url, open, choices, outcome } of [
+  /** Open a dialog whose list shows by itself, and wait for both to be in place. */
+  async function openOnList(page: Page, url: string, open: (page: Page) => Promise<void>): Promise<Locator> {
+    await bootDemo(page, url)
+    await open(page)
+    const panel = panelOf(page)
+    await expect(page.getByTestId('contact-suggestions')).toBeVisible()
+    await panel.evaluate((el) => Promise.all(el.getAnimations().map(animation => animation.finished)))
+    return panel
+  }
+
+  /**
+   * The press takes focus from the field, which closes the list after 150ms. Held for longer,
+   * it must still choose what was under the pointer when it started.
+   */
+  async function pressSlowly(page: Page, choice: Locator): Promise<void> {
+    await choice.hover()
+    await page.mouse.down()
+    await page.waitForTimeout(400)
+    await page.mouse.up()
+  }
+
+  /** Close the list with Escape, then walk the choices below it with Tab. */
+  async function tabThrough(page: Page, panel: Locator, choices: readonly string[]): Promise<void> {
+    const dialog = await panel.elementHandle()
+    await page.keyboard.press('Escape')
+    await expect(page.getByTestId('contact-suggestions')).toHaveCount(0)
+    // An Escape that reached Imported shares would discard the import and show the next one
+    // in a dialog that looks the same, so check the very dialog that was open.
+    expect(
+      await dialog!.evaluate(el => el.isConnected && !el.classList.contains('modal-panel-out')),
+      'Escape must close the list and leave the dialog open',
+    ).toBe(true)
+    for (const name of choices) {
+      await page.keyboard.press('Tab')
+      await expect(panel.getByRole('button', { name, exact: true })).toBeFocused()
+    }
+  }
+
+  const SHARE = { url: `${DEMO_URL}&share=1`, open: async () => {}, choices: ['Team Chat', 'Design Review', 'Cancel'] }
+
+  for (const { dialog, url, open, choices, pick, outcome } of [
     {
       dialog: 'Imported shares',
-      url: `${DEMO_URL}&share=1`,
-      open: async () => {},
-      choices: ['Cancel', 'Team Chat', 'Design Review'],
+      ...SHARE,
+      pick: 'Design Review',
       outcome: (page: Page) => page.getByPlaceholder('Message Design Review'),
     },
     {
@@ -333,15 +372,12 @@ test.describe('contact list above other choices', () => {
       url: DEMO_URL,
       open: (page: Page) => page.getByRole('button', { name: 'New message', exact: true }).first().click(),
       choices: ['Add Contact', 'Manage contacts'],
+      pick: 'Manage contacts',
       outcome: (page: Page) => page.getByRole('heading', { name: 'Contacts', exact: true }),
     },
   ]) {
     test(`${dialog} keeps its other choices in reach`, async ({ page }) => {
-      await bootDemo(page, url)
-      await open(page)
-      const panel = panelOf(page)
-      await expect(page.getByTestId('contact-suggestions')).toBeVisible()
-      await panel.evaluate((el) => Promise.all(el.getAnimations().map(animation => animation.finished)))
+      const panel = await openOnList(page, url, open)
 
       const covered: string[] = []
       for (const name of choices) {
@@ -354,15 +390,34 @@ test.describe('contact list above other choices', () => {
       }
       expect(covered, 'the open list must not cover the other choices').toEqual([])
 
-      // The press takes focus from the field, which closes the list after 150ms. Held for
-      // longer, it must still choose what was under the pointer when it started.
-      await panel.getByRole('button', { name: choices.at(-1), exact: true }).hover()
-      await page.mouse.down()
-      await page.waitForTimeout(400)
-      await page.mouse.up()
+      await pressSlowly(page, panel.getByRole('button', { name: pick, exact: true }))
+      await expect(outcome(page)).toBeVisible()
+    })
+
+    test(`${dialog} offers its other choices to the keyboard`, async ({ page }) => {
+      const panel = await openOnList(page, url, open)
+      await tabThrough(page, panel, choices.slice(0, choices.indexOf(pick) + 1))
+      await page.keyboard.press('Enter')
       await expect(outcome(page)).toBeVisible()
     })
   }
+
+  test('Imported shares discards an import from Cancel, by pointer and by keyboard', async ({ page }) => {
+    const panel = await openOnList(page, SHARE.url, SHARE.open)
+    const first = panel.getByText('https://fluux.io', { exact: true })
+    const second = panel.getByText('notes.txt', { exact: true })
+    await expect(first).toBeVisible()
+
+    await pressSlowly(page, panel.getByRole('button', { name: 'Cancel', exact: true }))
+    await expect(second).toBeVisible()
+    await expect(first).toHaveCount(0)
+
+    // The next import opens with its own list showing.
+    await expect(page.getByTestId('contact-suggestions')).toBeVisible()
+    await tabThrough(page, panel, SHARE.choices)
+    await page.keyboard.press('Enter')
+    await expect(panel).toHaveCount(0)
+  })
 })
 
 // The visible bar must touch the hovered row even when group spacing collapses.

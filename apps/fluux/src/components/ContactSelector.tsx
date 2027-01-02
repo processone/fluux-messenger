@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect, useLayoutEffect, type ReactElement } from 'react'
+import { useState, useRef, useEffect, useEffectEvent, useLayoutEffect, type ReactElement } from 'react'
 import { createPortal, flushSync } from 'react-dom'
 import { TextInput } from './ui/TextInput'
 import { SuggestionLimitHint } from './ui/SuggestionLimitHint'
@@ -119,7 +119,8 @@ export function ContactSelector({
   const popoverRef = useRef<HTMLDivElement>(null)
   const hintRef = useRef<HTMLDivElement>(null)
   const blurTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
-  const pointerHeldRef = useRef(false)
+  const heldPointerRef = useRef<number | null>(null)
+  const closeAfterPressRef = useRef(false)
   const chipRowRef = useRef<HTMLDivElement>(null)
   // The Enter that removed a contact may still be down when focus reaches the next control.
   const removalKeyHeldRef = useRef(false)
@@ -253,6 +254,7 @@ export function ContactSelector({
   }
 
   const cancelPendingBlur = () => {
+    closeAfterPressRef.current = false
     if (blurTimerRef.current === null) return
     clearTimeout(blurTimerRef.current)
     blurTimerRef.current = null
@@ -262,28 +264,43 @@ export function ContactSelector({
 
   // Closing is deferred so a click can land on the list before it goes away. An inline list
   // also holds down the controls below it: closing it during a press would slide them from
-  // under the pointer and lose the click, so it waits for the release.
+  // under the pointer and lose the click, so it waits for the press to end.
   const closeAfterBlur = () => {
     cancelPendingBlur()
     blurTimerRef.current = setTimeout(() => {
       blurTimerRef.current = null
-      if (pointerHeldRef.current) closeAfterBlur()
-      else setIsFocused(false)
+      if (heldPointerRef.current === null) setIsFocused(false)
+      else closeAfterPressRef.current = true
     }, 150)
   }
 
+  const endPress = useEffectEvent(() => {
+    heldPointerRef.current = null
+    if (closeAfterPressRef.current) closeAfterBlur()
+  })
+
   useEffect(() => {
     if (!inlineList) return
-    const press = () => { pointerHeldRef.current = true }
-    const release = () => { pointerHeldRef.current = false }
+    const press = (event: PointerEvent) => {
+      if (event.isPrimary) heldPointerRef.current = event.pointerId
+    }
+    const release = (event: PointerEvent) => {
+      if (event.pointerId === heldPointerRef.current) endPress()
+    }
+    // A context menu or a window switch can keep the release from ever arriving.
+    const abandon = () => endPress()
     window.addEventListener('pointerdown', press, true)
     window.addEventListener('pointerup', release, true)
     window.addEventListener('pointercancel', release, true)
+    window.addEventListener('contextmenu', abandon, true)
+    window.addEventListener('blur', abandon)
     return () => {
-      release()
+      heldPointerRef.current = null
       window.removeEventListener('pointerdown', press, true)
       window.removeEventListener('pointerup', release, true)
       window.removeEventListener('pointercancel', release, true)
+      window.removeEventListener('contextmenu', abandon, true)
+      window.removeEventListener('blur', abandon)
     }
   }, [inlineList])
 
