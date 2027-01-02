@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect, useLayoutEffect } from 'react'
+import { useState, useRef, useEffect, useLayoutEffect, type ReactElement } from 'react'
 import { createPortal, flushSync } from 'react-dom'
 import { TextInput } from './ui/TextInput'
 import { SuggestionLimitHint } from './ui/SuggestionLimitHint'
@@ -54,6 +54,11 @@ export interface ContactSelectorProps {
   allowTypedJid?: boolean
   /** Id for the search input, so a visible label can name it. */
   inputId?: string
+  /**
+   * Show the list in place, pushing down what follows, instead of floating over it. For a
+   * dialog whose other choices sit below the picker and must stay in view.
+   */
+  inlineList?: boolean
 }
 
 /** Unified contact entry for the dropdown */
@@ -94,6 +99,7 @@ export function ContactSelector({
   onPick,
   allowTypedJid = true,
   inputId,
+  inlineList = false,
 }: ContactSelectorProps) {
   const { t } = useTranslation()
   const { contacts } = useRoster()
@@ -113,6 +119,7 @@ export function ContactSelector({
   const popoverRef = useRef<HTMLDivElement>(null)
   const hintRef = useRef<HTMLDivElement>(null)
   const blurTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const pointerHeldRef = useRef(false)
   const chipRowRef = useRef<HTMLDivElement>(null)
   // The Enter that removed a contact may still be down when focus reaches the next control.
   const removalKeyHeldRef = useRef(false)
@@ -253,6 +260,33 @@ export function ContactSelector({
 
   useEffect(() => cancelPendingBlur, [])
 
+  // Closing is deferred so a click can land on the list before it goes away. An inline list
+  // also holds down the controls below it: closing it during a press would slide them from
+  // under the pointer and lose the click, so it waits for the release.
+  const closeAfterBlur = () => {
+    cancelPendingBlur()
+    blurTimerRef.current = setTimeout(() => {
+      blurTimerRef.current = null
+      if (pointerHeldRef.current) closeAfterBlur()
+      else setIsFocused(false)
+    }, 150)
+  }
+
+  useEffect(() => {
+    if (!inlineList) return
+    const press = () => { pointerHeldRef.current = true }
+    const release = () => { pointerHeldRef.current = false }
+    window.addEventListener('pointerdown', press, true)
+    window.addEventListener('pointerup', release, true)
+    window.addEventListener('pointercancel', release, true)
+    return () => {
+      release()
+      window.removeEventListener('pointerdown', press, true)
+      window.removeEventListener('pointerup', release, true)
+      window.removeEventListener('pointercancel', release, true)
+    }
+  }, [inlineList])
+
   // Whether the search text is a JID the user can add outright.
   const searchIsValidJid = isValidJid(search)
   const canAddAsJid = allowTypedJid && searchIsValidJid && !typedUnavailableNote &&
@@ -284,7 +318,7 @@ export function ContactSelector({
   // what makes the flip-up decision honest: it flips when the popover truly does
   // not fit below the input, and is pinned inside the viewport as a last resort.
   useLayoutEffect(() => {
-    if (!isPopoverOpen) return
+    if (!isPopoverOpen || inlineList) return
 
     let restoreHeight = () => {}
     const place = (): string | null => {
@@ -361,7 +395,7 @@ export function ContactSelector({
       window.removeEventListener('animationstart', trackAnchor, true)
       window.removeEventListener('transitionrun', trackAnchor, true)
     }
-  }, [isPopoverOpen, filteredContacts.length, search, canAddAsJid, selectedContacts.length])
+  }, [isPopoverOpen, inlineList, filteredContacts.length, search, canAddAsJid, selectedContacts.length])
 
   // Keep the highlighted row visible: the list scrolls, and keyboard users move through it
   // from the input, so nothing else brings a row past its visible height into view.
@@ -375,7 +409,9 @@ export function ContactSelector({
     const visibleBottom = listRect.bottom - (hintRef.current?.offsetHeight ?? 0)
     if (rowRect.top < listRect.top) list.scrollTop -= listRect.top - rowRect.top
     else if (rowRect.bottom > visibleBottom) list.scrollTop += rowRect.bottom - visibleBottom
-  }, [isPopoverOpen, highlightedIndex])
+    // An inline list can itself be partly scrolled out of a short dialog.
+    if (inlineList) row.scrollIntoView({ block: 'nearest' })
+  }, [isPopoverOpen, inlineList, highlightedIndex])
 
   const selectContact = (jid: string) => {
     // The row already says why; stay on it with the list open.
@@ -522,6 +558,11 @@ export function ContactSelector({
   const defaultPlaceholder = t('contacts.searchContacts')
   const defaultAddMorePlaceholder = t('contacts.addMoreContacts')
 
+  // The input moves through the list and picks from it. Inline rows would otherwise sit
+  // between the input and the next control, and vanish with the list when Tab reached one.
+  const rowTabIndex = inlineList ? -1 : 0
+  const placeList = (list: ReactElement) => inlineList ? list : createPortal(list, document.body)
+
   return (
     <div
       onKeyDownCapture={handleRemovalKeyRepeat}
@@ -574,17 +615,10 @@ export function ContactSelector({
           onKeyDownCapture={handleKeyDownCapture}
           onKeyDown={handleKeyDown}
           onFocus={() => { cancelPendingBlur(); setIsFocused(true) }}
-          // Closing is deferred so a click can land on the popover before it goes
-          // away — but the pending close MUST be cancelled when focus comes back,
-          // or a blur immediately followed by a refocus closes the list 150ms
-          // later while the field still holds focus.
-          onBlur={() => {
-            cancelPendingBlur()
-            blurTimerRef.current = setTimeout(() => {
-              blurTimerRef.current = null
-              setIsFocused(false)
-            }, 150)
-          }}
+          // The pending close MUST be cancelled when focus comes back (onFocus), or a
+          // blur immediately followed by a refocus closes the list 150ms later while
+          // the field still holds focus.
+          onBlur={closeAfterBlur}
           placeholder={selectedContacts.length > 0
             ? (addMorePlaceholder ?? defaultAddMorePlaceholder)
             : (placeholder || defaultPlaceholder)}
@@ -594,15 +628,17 @@ export function ContactSelector({
                      placeholder:text-fluux-muted disabled:opacity-50"
         />
 
-        {isPopoverOpen && createPortal(
+        {isPopoverOpen && placeList(
           <div
             ref={popoverRef}
             data-testid="contact-suggestions"
-            // `fixed`, and outside the modal tree, so no ancestor scroll container
-            // can clip it. Hidden until the layout effect has measured it, which
-            // happens before the first paint.
-            className="fixed max-h-40 overflow-y-auto fluux-popover rounded z-[60]"
-            style={{
+            // Floating, it is `fixed` and outside the modal tree, so no ancestor scroll
+            // container can clip it. Hidden until the layout effect has measured it,
+            // which happens before the first paint.
+            className={`max-h-40 overflow-y-auto rounded ${inlineList
+              ? 'mt-1 bg-fluux-bg border border-fluux-border'
+              : 'fixed fluux-popover z-[60]'}`}
+            style={inlineList ? undefined : {
               left: 0,
               top: 0,
               visibility: 'hidden',
@@ -622,7 +658,7 @@ export function ContactSelector({
                     <div
                       key={contact.jid}
                       role="button"
-                      tabIndex={0}
+                      tabIndex={rowTabIndex}
                       aria-disabled={contact.unavailableNote ? true : undefined}
                       data-highlighted={index === highlightedIndex ? '' : undefined}
                       onClick={() => selectContact(contact.jid)}
@@ -661,7 +697,7 @@ export function ContactSelector({
             {filteredContacts.length === 0 && canAddAsJid && (
               <div
                 role="button"
-                tabIndex={0}
+                tabIndex={rowTabIndex}
                 onClick={() => selectContact(searchJidNormalized)}
                 onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); selectContact(searchJidNormalized) } }}
                 className="focus-ring-inset flex items-center gap-2 px-3 py-2 cursor-pointer bg-fluux-brand/20 text-fluux-text"
@@ -680,7 +716,6 @@ export function ContactSelector({
               </div>
             )}
           </div>,
-          document.body,
         )}
       </div>
     </div>

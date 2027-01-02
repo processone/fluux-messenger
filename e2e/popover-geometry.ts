@@ -11,6 +11,10 @@
  * satisfy every invariant above while standing mostly empty whenever the list is
  * closed. Do not drop them as redundant.
  *
+ * Imported shares and New message are the exception: they offer other choices below the
+ * picker and open with the list showing, so there the list takes its own room in the dialog
+ * instead of floating over those choices.
+ *
  * Run:
  *   npm run test:popover
  *   npx playwright test --config=e2e/playwright.e2e.config.ts --project=popover-webkit
@@ -92,8 +96,8 @@ test.describe('touch message actions', () => {
   }
 })
 
-/** Accessible name of the sidebar button that opens the dialog under test. */
-const NEW_MESSAGE = 'New message'
+/** Heading of the dialog under test, whose contact list floats. */
+const INVITE = 'Invite to Room'
 
 /** Sub-pixel slack: engines round fractional box metrics differently. */
 const EPSILON = 1
@@ -109,15 +113,22 @@ const TRIGGER_GAP_PX = 4
 /** The dialog's glass panel, and the scrolling body inside it. */
 const panelOf = (page: Page): Locator => page.locator('[data-modal="true"] .fluux-glass')
 
-/** Open the "New message" dialog and return its panel, with the list explicitly closed. */
-async function openNewMessageDialog(
+async function clickInvite(page: Page): Promise<void> {
+  await page.locator('[data-nav="rooms"]').click()
+  await page.getByText('Team Chat', { exact: true }).first().click()
+  await page.getByRole('button', { name: 'Room actions', exact: true }).click()
+  await page.getByRole('menuitem', { name: 'Invite Member', exact: true }).click()
+}
+
+/** Open the "Invite to Room" dialog and return its panel, with the list explicitly closed. */
+async function openInviteDialog(
   page: Page,
 ): Promise<Locator> {
   await bootDemo(page, DEMO_URL)
-  await page.getByRole('button', { name: NEW_MESSAGE, exact: true }).first().click()
+  await clickInvite(page)
   const panel = panelOf(page)
   await expect(panel).toBeVisible()
-  await page.getByRole('heading', { name: NEW_MESSAGE }).click({ force: true })
+  await page.getByRole('heading', { name: INVITE }).click({ force: true })
   await expect(page.getByTestId('contact-suggestions')).toHaveCount(0)
   await panel.evaluate((el) => Promise.all(el.getAnimations().map(animation => animation.finished)))
   return panel
@@ -157,7 +168,7 @@ test.describe('contact suggestion popover geometry', () => {
    * second scroll area.
    */
   test('opens the contact list without nesting a second scroll area', async ({ page }) => {
-    const panel = await openNewMessageDialog(page)
+    const panel = await openInviteDialog(page)
     await openSuggestions(page)
 
     expect(
@@ -171,7 +182,7 @@ test.describe('contact suggestion popover geometry', () => {
    * reports its full rect, while `elementFromPoint` reports what is painted.
    */
   test('paints the whole contact list, clipped by nothing', async ({ page }) => {
-    await openNewMessageDialog(page)
+    await openInviteDialog(page)
     const suggestions = await openSuggestions(page)
 
     const painted = await suggestions.evaluate((el) => {
@@ -213,10 +224,10 @@ test.describe('contact suggestion popover geometry', () => {
     await page.addStyleTag({
       content: '.modal-panel-in { animation-duration: 3600s !important; }',
     })
-    await page.getByRole('button', { name: NEW_MESSAGE, exact: true }).first().click()
+    await clickInvite(page)
     const panel = panelOf(page)
     await expect(panel).toBeVisible()
-    await page.getByRole('heading', { name: NEW_MESSAGE }).click({ force: true })
+    await page.getByRole('heading', { name: INVITE }).click({ force: true })
     await expect(page.getByTestId('contact-suggestions')).toHaveCount(0)
     await openSuggestions(page)
 
@@ -265,7 +276,7 @@ test.describe('contact suggestion popover geometry', () => {
    * body padding would reserve layout space for a popover that is not rendered.
    */
   test('reserves no empty space while the list is closed', async ({ page }) => {
-    const panel = await openNewMessageDialog(page)
+    const panel = await openInviteDialog(page)
 
     const slack = await panel.evaluate((el) => {
       const body = [...el.children].find((child) => {
@@ -291,19 +302,67 @@ test.describe('contact suggestion popover geometry', () => {
    * the first invariant cannot be met by a dialog that grows and stays grown.
    */
   test('returns to its closed height after the list is dismissed', async ({ page }) => {
-    const panel = await openNewMessageDialog(page)
+    const panel = await openInviteDialog(page)
     const heightOf = async () => (await panel.boundingBox())!.height
 
     const closed = await heightOf()
     await openSuggestions(page)
     // Click off the field rather than pressing Escape: Escape reaches the dialog's
     // own handler and would close the whole thing, not just the list.
-    await page.getByRole('heading', { name: NEW_MESSAGE }).click()
+    await page.getByRole('heading', { name: INVITE }).click()
     await expect(page.getByTestId('contact-suggestions')).toHaveCount(0)
 
     expect(await heightOf(), 'the dialog height must not depend on the list having been open')
       .toBeCloseTo(closed, 0)
   })
+})
+
+test.describe('contact list above other choices', () => {
+  test.use({ viewport: { width: 360, height: 740 } })
+
+  for (const { dialog, url, open, choices, outcome } of [
+    {
+      dialog: 'Imported shares',
+      url: `${DEMO_URL}&share=1`,
+      open: async () => {},
+      choices: ['Cancel', 'Team Chat', 'Design Review'],
+      outcome: (page: Page) => page.getByPlaceholder('Message Design Review'),
+    },
+    {
+      dialog: 'New message',
+      url: DEMO_URL,
+      open: (page: Page) => page.getByRole('button', { name: 'New message', exact: true }).first().click(),
+      choices: ['Add Contact', 'Manage contacts'],
+      outcome: (page: Page) => page.getByRole('heading', { name: 'Contacts', exact: true }),
+    },
+  ]) {
+    test(`${dialog} keeps its other choices in reach`, async ({ page }) => {
+      await bootDemo(page, url)
+      await open(page)
+      const panel = panelOf(page)
+      await expect(page.getByTestId('contact-suggestions')).toBeVisible()
+      await panel.evaluate((el) => Promise.all(el.getAnimations().map(animation => animation.finished)))
+
+      const covered: string[] = []
+      for (const name of choices) {
+        const inReach = await panel.getByRole('button', { name, exact: true }).evaluate((el) => {
+          const box = el.getBoundingClientRect()
+          return [box.top + 2, box.bottom - 2].every(y =>
+            el.contains(document.elementFromPoint(box.left + box.width / 2, y)))
+        })
+        if (!inReach) covered.push(name)
+      }
+      expect(covered, 'the open list must not cover the other choices').toEqual([])
+
+      // The press takes focus from the field, which closes the list after 150ms. Held for
+      // longer, it must still choose what was under the pointer when it started.
+      await panel.getByRole('button', { name: choices.at(-1), exact: true }).hover()
+      await page.mouse.down()
+      await page.waitForTimeout(400)
+      await page.mouse.up()
+      await expect(outcome(page)).toBeVisible()
+    })
+  }
 })
 
 // The visible bar must touch the hovered row even when group spacing collapses.

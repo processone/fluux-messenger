@@ -771,6 +771,23 @@ describe('ContactSelector', () => {
         expect(screen.getByRole('button', { name: 'Cancel' })).toHaveFocus()
       })
 
+      it('lets Tab pass an inline list that offers a typed address', () => {
+        Element.prototype.scrollIntoView = vi.fn()
+        render(
+          <ModalShell title="Share" onClose={mockOnClose}>
+            <ContactSelector inlineList selectedContacts={[]} onSelectionChange={mockOnSelectionChange} />
+            <button type="button">Team room</button>
+          </ModalShell>
+        )
+        const input = screen.getByPlaceholderText('Search contacts...')
+        fireEvent.change(input, { target: { value: 'someone@example.org' } })
+        expect(screen.getByText('contacts.pressEnterToAdd')).toBeInTheDocument()
+
+        fireEvent.keyDown(input, { key: 'Tab' })
+
+        expect(screen.getByRole('button', { name: 'Team room' })).toHaveFocus()
+      })
+
       it('Escape closes only the list, and the next Escape closes the window', async () => {
         const input = openInModal()
         expect(suggestions()).toBeInTheDocument()
