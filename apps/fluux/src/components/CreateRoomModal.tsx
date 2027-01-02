@@ -99,7 +99,7 @@ export function CreateRoomModal({ onClose }: CreateRoomModalProps) {
         <div className="space-y-1">
           <label htmlFor={`${formId}-address`} className="block text-sm font-medium text-fluux-text">
             {t('rooms.roomAddress')}
-            <span className="text-red-400 ms-1">*</span>
+            <span aria-hidden="true" className="text-red-400 ms-1">*</span>
           </label>
           <TextInput
             id={`${formId}-address`}
@@ -120,7 +120,7 @@ export function CreateRoomModal({ onClose }: CreateRoomModalProps) {
         <div className="space-y-1">
           <label htmlFor={`${formId}-name`} className="block text-sm font-medium text-fluux-text">
             {t('rooms.roomName')}
-            <span className="text-red-400 ms-1">*</span>
+            <span aria-hidden="true" className="text-red-400 ms-1">*</span>
           </label>
           <TextInput
             id={`${formId}-name`}
@@ -154,7 +154,7 @@ export function CreateRoomModal({ onClose }: CreateRoomModalProps) {
         <div className="space-y-1">
           <label htmlFor={`${formId}-nickname`} className="block text-sm font-medium text-fluux-text">
             {t('rooms.nickname')}
-            <span className="text-red-400 ms-1">*</span>
+            <span aria-hidden="true" className="text-red-400 ms-1">*</span>
           </label>
           <TextInput
             id={`${formId}-nickname`}

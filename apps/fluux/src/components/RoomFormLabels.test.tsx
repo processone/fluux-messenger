@@ -87,6 +87,13 @@ describe('room form labels', () => {
       .toEqual(['poll.optionPlaceholder 1', 'poll.optionPlaceholder 2'])
   })
 
+  it('marks the required Create Room fields without reading the asterisk in their names', () => {
+    render(<CreateRoomModal onClose={noop} />)
+    for (const name of ['rooms.roomAddress', 'rooms.roomName', 'rooms.nickname']) {
+      expect(screen.getByRole('textbox', { name })).toBeRequired()
+    }
+  })
+
   it('names the hat color slider by its visible label', () => {
     render(<RoomHatsModal room={room} onClose={noop} />)
     expect(screen.getByLabelText('rooms.hatHue')).toHaveAttribute('type', 'range')
