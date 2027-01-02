@@ -107,7 +107,7 @@ export function useReferencedMessage(params: ReferencedMessageParams): Message |
     void getMessageByReference('room', roomJid, id, from, localCandidates).then(message => {
       if (!cancelled && scope.isCurrent()) {
         const resolved = message
-          ? applyPendingRetractions([message], roomStore.getState().pendingRetractions.get(roomJid) ?? EMPTY_RETRACTIONS, roomRetractionAuthorized).messages[0]
+          ? applyPendingRetractions([message], roomStore.getState().pendingRetractions.get(roomJid) ?? EMPTY_RETRACTIONS, roomRetractionAuthorized, true).messages[0]
           : undefined
         setCached({ lookup, scope, message: resolved })
       }
@@ -125,7 +125,7 @@ export function useReferencedMessage(params: ReferencedMessageParams): Message |
       roomRetractionAuthorized(baseMatch, record) && resolveMessageReference([baseMatch], record.targetId, 'archive-first'))
     : EMPTY_RETRACTIONS))
   const knownMatch = useMemo(() => baseMatch
-    ? applyPendingRetractions([baseMatch], pending, roomRetractionAuthorized).messages[0]
+    ? applyPendingRetractions([baseMatch], pending, roomRetractionAuthorized, true).messages[0]
     : baseMatch, [baseMatch, pending])
   useEffect(() => {
     if (currentCache && knownMatch?.isRetracted && knownMatch !== currentCache.message) {

@@ -56,6 +56,7 @@ export type {
   OmemoRoomDevices,
   OmemoRoomBlockReason,
   RoomMessage,
+  RoomMessageTarget,
   RoomSystemEvent,
   RoomEntity,
   RoomMetadata,

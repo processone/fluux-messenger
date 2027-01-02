@@ -14,7 +14,7 @@ import { flushSync } from 'react-dom'
 import { shallow } from 'zustand/shallow'
 import { useTranslation } from 'react-i18next'
 import { detectRenderLoop } from '@/utils/renderLoopDetector'
-import { findMentionRanges, getRoomModerationId, archiveReference, useRoomActive, usePolls, useRoomModeration, useRoomManagement, useRoomEntity, useContactIdentities, getBareJid, getResource, generateConsistentColorHexSync, createMessageLookup, useReferencedMessage, useRoomMessageSnapshots, resolveRoomMessageSnapshot, isMessageFromIgnoredUser, isReplyToIgnoredUser, filterIgnoredReactions, canKick, canBan, getAvailableAffiliations, getAvailableRoles, getMyReactions, WhisperCounterpartGoneError, getStorageScopeJid, editableForward, isEncryptedSource, type ChatMessageTarget, type RoomMessage, type QuotedMessage, type Room, type RoomOccupant, type MentionReference, type ChatStateNotification, type ContactIdentity, type FileAttachment, type RoomAffiliation, type RoomRole, type PollData } from '@fluux/sdk'
+import { findMentionRanges, getRoomModerationId, archiveReference, useRoomActive, usePolls, useRoomModeration, useRoomManagement, useRoomEntity, useContactIdentities, getBareJid, getResource, generateConsistentColorHexSync, createMessageLookup, useReferencedMessage, useRoomMessageSnapshots, resolveRoomMessageSnapshot, isMessageFromIgnoredUser, isReplyToIgnoredUser, filterIgnoredReactions, canKick, canBan, getAvailableAffiliations, getAvailableRoles, getMyReactions, WhisperCounterpartGoneError, AmbiguousMessageTargetError, getStorageScopeJid, editableForward, isEncryptedSource, type ChatMessageTarget, type RoomMessage, type RoomMessageTarget, type QuotedMessage, type Room, type RoomOccupant, type MentionReference, type ChatStateNotification, type ContactIdentity, type FileAttachment, type RoomAffiliation, type RoomRole, type PollData } from '@fluux/sdk'
 import { useConnectionStore, useIgnoreStore, useRoomStore } from '@fluux/sdk/react'
 import { ignoreStore, roomSelectors, roomStore, type IgnoredUser } from '@fluux/sdk/stores'
 import { useMentionAutocomplete, useMessageHoverState, useConversationDraft, useTimeFormat, useContextMenu, useWhisperCounterpartPresent, useRoomOccupantCountBelow, occupantsCoverRoom } from '@/hooks'
@@ -122,6 +122,18 @@ function getRoomReplyNick(to: string | undefined): string | undefined {
 }
 
 const noPeerMarkerSubscription = () => () => {}
+
+const refusedTargetNotices: Record<AmbiguousMessageTargetError['reason'], string> = {
+  indistinguishable: 'rooms.ambiguousMessageTarget',
+  unchecked: 'rooms.messageTargetUnchecked',
+  unarchived: 'rooms.messageTargetUnarchived',
+}
+
+/** The notice for a room action the SDK refused to send, or undefined for any other error. */
+function refusedTargetNotice(error: unknown, t: (key: string) => string): { text: string; wrap: true } | undefined {
+  if (!(error instanceof AmbiguousMessageTargetError)) return undefined
+  return { text: t(refusedTargetNotices[error.reason]), wrap: true }
+}
 
 interface RoomViewProps {
   onRegisterDraftResume?: RegisterDraftResume
@@ -901,8 +913,8 @@ const RoomTimeline = memo(function RoomTimeline({
   unreadCount?: number
   contactsByJid: Map<string, ContactIdentity>
   ownAvatar?: string | null
-  sendReaction: (roomJid: string, messageId: string, emojis: string[]) => Promise<void>
-  votePoll: (roomJid: string, messageId: string, optionEmoji: string, currentMyReactions: string[], poll: PollData, isClosed?: boolean) => Promise<void>
+  sendReaction: (roomJid: string, target: RoomMessageTarget, emojis: string[]) => Promise<void>
+  votePoll: (roomJid: string, target: RoomMessageTarget, optionEmoji: string, currentMyReactions: string[], poll: PollData, isClosed?: boolean) => Promise<void>
   closePoll: (roomJid: string, messageId: string) => Promise<string | null>
   onReply: (message: RoomMessage) => void
   onEdit: (message: RoomMessage) => void
@@ -911,7 +923,7 @@ const RoomTimeline = memo(function RoomTimeline({
   publicReplyDisabled?: boolean
   activeReactionPickerMessageId: string | null
   onReactionPickerChange: (messageId: string, isOpen: boolean) => void
-  retractMessage: (roomJid: string, messageId: string) => Promise<void>
+  retractMessage: (roomJid: string, target: RoomMessageTarget) => Promise<void>
   moderateMessage: (roomJid: string, stanzaId: string, reason?: string) => Promise<void>
   onModerateSender?: (message: RoomMessage, reason?: string) => void
   selectedMessageId: string | null
@@ -1286,8 +1298,8 @@ interface RoomMessageBubbleWrapperProps {
   contactsByJid: Map<string, ContactIdentity>
   mentionColors?: ReadonlyMap<string, string>
   ownAvatar?: string | null
-  sendReaction: (roomJid: string, messageId: string, emojis: string[]) => Promise<void>
-  votePoll: (roomJid: string, messageId: string, optionEmoji: string, currentMyReactions: string[], poll: PollData, isClosed?: boolean) => Promise<void>
+  sendReaction: (roomJid: string, target: RoomMessageTarget, emojis: string[]) => Promise<void>
+  votePoll: (roomJid: string, target: RoomMessageTarget, optionEmoji: string, currentMyReactions: string[], poll: PollData, isClosed?: boolean) => Promise<void>
   closePoll: (roomJid: string, messageId: string) => Promise<string | null>
   onReply: (message: RoomMessage) => void
   onEdit: (message: RoomMessage) => void
@@ -1296,7 +1308,7 @@ interface RoomMessageBubbleWrapperProps {
   hideToolbar?: boolean
   // Receives the row's own id so the parent can pass a STABLE handler (id bound here).
   onReactionPickerChange?: (messageId: string, isOpen: boolean) => void
-  retractMessage: (roomJid: string, messageId: string) => Promise<void>
+  retractMessage: (roomJid: string, target: RoomMessageTarget) => Promise<void>
   moderateMessage: (roomJid: string, stanzaId: string, reason?: string) => Promise<void>
   onModerateSender?: (message: RoomMessage, reason?: string) => void
   isSelected?: boolean
@@ -1485,6 +1497,12 @@ const RoomMessageBubbleWrapper = memo(function RoomMessageBubbleWrapper({
   // Get my current reactions to this message (room — uses nick)
   const myReactions = getMyReactions(message.reactions, myNick, undefined, true)
 
+  const showAmbiguousTarget = (e: unknown) => {
+    const notice = refusedTargetNotice(e, t)
+    if (!notice) throw e
+    addToast('info', notice)
+  }
+
   // Handle reaction toggle — poll-option emojis are routed through vote enforcement
   const handleReaction = (emoji: string) => {
     if (!myNick) return
@@ -1493,7 +1511,7 @@ const RoomMessageBubbleWrapper = memo(function RoomMessageBubbleWrapper({
     if (message.poll) {
       const pollEmojis = message.poll.options.map(o => o.emoji)
       if (pollEmojis.includes(emoji)) {
-        void votePoll(roomJid, archiveReference(message), emoji, myReactions, message.poll)
+        votePoll(roomJid, message, emoji, myReactions, message.poll).catch(showAmbiguousTarget)
         return
       }
     }
@@ -1503,18 +1521,18 @@ const RoomMessageBubbleWrapper = memo(function RoomMessageBubbleWrapper({
       ? myReactions.filter(e => e !== emoji)
       : [...myReactions, emoji]
 
-    sendReaction(roomJid, archiveReference(message), newReactions).then(() => iosHaptic('selection')).catch((e) => {
+    sendReaction(roomJid, message, newReactions).then(() => iosHaptic('selection')).catch((e) => {
       if (e instanceof WhisperCounterpartGoneError) {
         addToast('info', t('rooms.whisperCounterpartGone', { nick: e.nick }))
         return
       }
-      throw e
+      showAmbiguousTarget(e)
     })
   }
 
   // Handle poll vote — uses SDK vote() which enforces single/multi-vote rules
   const handlePollVote = message.poll ? (emoji: string) => {
-    void votePoll(roomJid, archiveReference(message), emoji, myReactions, message.poll!, !!message.pollClosedAt)
+    votePoll(roomJid, message, emoji, myReactions, message.poll!, !!message.pollClosedAt).catch(showAmbiguousTarget)
   } : undefined
 
   // Build reply context using shared helper (replyTarget resolved above)
@@ -1708,7 +1726,7 @@ const RoomMessageBubbleWrapper = memo(function RoomMessageBubbleWrapper({
           variant="danger"
           onConfirm={() => {
             setShowDeleteConfirm(false)
-            void retractMessage(roomJid, archiveReference(message))
+            retractMessage(roomJid, message).catch(showAmbiguousTarget)
           }}
           onCancel={() => setShowDeleteConfirm(false)}
         />
@@ -1810,7 +1828,7 @@ interface RoomMessageInputProps {
   textareaRef?: React.RefObject<ComposerInputElement | null>
   sendMessage: (roomJid: string, body: string, options?: { requireOmemoRoom?: boolean; replyTo?: { message: QuotedMessage }; references?: MentionReference[]; attachment?: FileAttachment }) => Promise<string>
   sendCorrection: (roomJid: string, target: ChatMessageTarget, newBody: string, attachment?: FileAttachment) => Promise<void>
-  retractMessage: (roomJid: string, messageId: string) => Promise<void>
+  retractMessage: (roomJid: string, target: RoomMessageTarget) => Promise<void>
   sendChatState: (roomJid: string, state: ChatStateNotification, onWritten?: () => void) => Promise<void>
   sendWhisperChatState: (roomJid: string, nick: string, state: ChatStateNotification) => Promise<void>
   sendEasterEgg: (roomJid: string, animation: string) => Promise<void>
@@ -2157,10 +2175,15 @@ const RoomMessageInputContent = memo(function RoomMessageInputContent({
   const handleRetract = async (messageId: string): Promise<void> => {
     if (protectedRoom) return
     try {
-      await retractMessage(roomJid, editingMessage ? archiveReference(editingMessage) : messageId)
+      await retractMessage(roomJid, editingMessage ?? messageId)
     } catch (e) {
       if (e instanceof WhisperCounterpartGoneError) {
         addToast('info', t('rooms.whisperCounterpartGone', { nick: e.nick }))
+        return
+      }
+      const notice = refusedTargetNotice(e, t)
+      if (notice) {
+        addToast('info', notice)
         return
       }
       throw e

@@ -18,7 +18,7 @@ import { beginCacheMigration, resetCacheMigration } from '../stores/cacheMigrati
 // `GetMessagesOptions` from this file, so going through it would make the two
 // mutually recursive.
 import type { Message } from '../core/types/chat'
-import type { RoomMessage } from '../core/types/room'
+import type { RoomMessage, RoomMessageTarget, SavedRoomReference } from '../core/types/room'
 import { MAM_CACHE_LOAD_LIMIT } from './mamCatchUpUtils'
 import { mergeJoinHistoryOrder } from './roomJoinHistoryOrder'
 import { isNoLocalStore, isCleartextEditOfEncrypted, refusesCleartextEdit, captureContentSource, resolveCorrectionUpdates, compareCorrectionRevisions, canReplaceCorrection, sameCorrection, mergeCorrectionMetadata, correctionContent, type CorrectionUpdates, type MessageImplState } from '../core/types/message-internal'
@@ -52,6 +52,7 @@ import {
   occupantConflict,
   referenceProbes,
   resolveMessageReference,
+  selectedRoomRows,
   correctionReferences,
   type CorrectionReferences,
   roomMessageAuthor,
@@ -931,16 +932,26 @@ function roomRowBelongsToMessage(row: StoredRoomMessage, message: RoomMessage): 
   return row.identityKeys.some((key) => messageKeys.has(key))
 }
 
+/** The saved rows of a room that `reference` names at one identity tier, aliases included. */
+async function readRoomReferenceTier(
+  store: RoomIdentityStore,
+  roomJid: string,
+  tier: IdentityTier,
+  reference: string
+): Promise<StoredRoomMessage[]> {
+  const matches = tier === 'stanzaId' || tier === 'originId' || tier === 'correctionStanzaId'
+    ? await store.index('identityKeys').getAll(tierKey(roomScope(roomJid), tier, reference))
+    : await store.index('ids').getAll(reference)
+  return matches.filter((row) => row.roomJid === roomJid)
+}
+
 async function findRoomRowsByReference(
   store: RoomIdentityStore,
   roomJid: string,
   reference: string
 ): Promise<{ tier: IdentityTier; authoritative: boolean; candidates: StoredRoomMessage[] } | undefined> {
   for (const probe of referenceProbes<StoredRoomMessage>(reference, 'archive-first')) {
-    const matches = probe.tier === 'stanzaId' || probe.tier === 'originId' || probe.tier === 'correctionStanzaId'
-      ? await store.index('identityKeys').getAll(tierKey(roomScope(roomJid), probe.tier, reference))
-      : await store.index('ids').getAll(reference)
-    const candidates = matches.filter((row) => row.roomJid === roomJid)
+    const candidates = await readRoomReferenceTier(store, roomJid, probe.tier, reference)
     if (candidates.length > 0) {
       return { tier: probe.tier, authoritative: probe.authoritative, candidates }
     }
@@ -951,6 +962,24 @@ async function findRoomRowsByReference(
 async function findRoomReactionTarget(store: RoomIdentityStore, roomJid: string, reference: string) {
   const resolution = await findRoomRowsByReference(store, roomJid, reference)
   return resolution && canMergeOccupantSet(resolution.candidates) ? resolution.candidates[0] : undefined
+}
+
+/**
+ * The one saved row a selected room message is ({@link selectedRoomRows}), or undefined. A selection
+ * carrying an archive ID also reads the rows that carry or absorbed it, whatever their client ID.
+ */
+async function findSelectedRoomRow(
+  store: RoomIdentityStore,
+  roomJid: string,
+  selection: Exclude<RoomMessageTarget, string>
+): Promise<StoredRoomMessage | undefined> {
+  const [byId, archived] = await Promise.all([
+    readRoomReferenceTier(store, roomJid, 'fallback', selection.id),
+    selection.stanzaId ? readRoomReferenceTier(store, roomJid, 'stanzaId', selection.stanzaId) : [],
+  ])
+  const rows = new Map(archived.map(row => [row.cacheKey, row]))
+  for (const index of selectedRoomRows(byId, selection)) rows.set(byId[index].cacheKey, byId[index])
+  return rows.size === 1 ? [...rows.values()][0] : undefined
 }
 
 /**
@@ -4096,6 +4125,50 @@ export async function getRoomMessagesBySenderId(roomJid: string, id: string): Pr
   }
 }
 
+/**
+ * Every saved row of a room a reference could land on, with each identity tier its indexes matched
+ * it at (client ID, archive ID, origin ID, a correction's archive ID), aliases included. Empty without
+ * a cache; null when the read failed, so a caller cannot take a failed read for an empty one.
+ */
+export async function getRoomReferenceCandidates(
+  roomJid: string, reference: string, scopeJid?: string | null,
+): Promise<SavedRoomReference[] | null> {
+  if (!isIndexedDBAvailable()) return []
+  const storageScope = captureStorageScope()
+  try {
+    const db = await getDB(scopeJid === undefined ? storageScope.jid : scopeJid)
+    const store = db.transaction(ROOM_MESSAGES_STORE, 'readonly').store
+    const tiers = ['stanzaId', 'correctionStanzaId', 'originId', 'fallback'] as const
+    const reads = await Promise.all(tiers.map(tier => readRoomReferenceTier(store, roomJid, tier, reference)))
+    if (scopeJid === undefined) storageScope.assertCurrent()
+    const rows = new Map<string, { row: StoredRoomMessage; tiers: SavedRoomReference['tiers'] }>()
+    reads.forEach((matches, index) => {
+      for (const row of matches) {
+        const entry = rows.get(row.cacheKey) ?? { row, tiers: [] }
+        entry.tiers.push(tiers[index])
+        rows.set(row.cacheKey, entry)
+      }
+    })
+    return Array.from(rows.values(), ({ row, tiers }) => ({ row: deserializeRoomMessage(row), tiers }))
+  } catch {
+    return null
+  }
+}
+
+/** The one saved row a selected room message is; null when there is none, several, or the read failed. */
+export async function getSelectedRoomRow(roomJid: string, selection: Exclude<RoomMessageTarget, string>): Promise<RoomMessage | null> {
+  if (!isIndexedDBAvailable()) return null
+  const storageScope = captureStorageScope()
+  try {
+    const db = await getDB(storageScope.jid)
+    const row = await findSelectedRoomRow(db.transaction(ROOM_MESSAGES_STORE, 'readonly').store, roomJid, selection)
+    storageScope.assertCurrent()
+    return row ? deserializeRoomMessage(row) : null
+  } catch {
+    return null
+  }
+}
+
 /** Resolve a complete local row ref, including confirmation and validated aliases; never decode handles here. */
 export async function getRoomMessageByRowRef(
   roomJid: string,
@@ -4406,13 +4479,14 @@ async function roomGetReactionTarget(roomJid: string, reference: string): Promis
  * Update reactions for a room message in IndexedDB.
  * Used as a fallback when the message is not currently loaded in memory.
  * Resolves the target strictly within `roomJid` — a reaction may reference either
- * a room-scoped stanza-id or a client id, and BOTH repeat across rooms.
+ * a room-scoped stanza-id or a client id, and BOTH repeat across rooms. A selected
+ * message updates only the one row it is ({@link selectedRoomRows}).
  *
  * @returns true if the message was found and updated, false otherwise.
  */
 async function roomUpdateMessageReactions(
   roomJid: string,
-  messageId: string,
+  target: RoomMessageTarget,
   reactorNick: string,
   emojis: string[],
 ): Promise<boolean> {
@@ -4430,7 +4504,9 @@ async function roomUpdateMessageReactions(
     // by room JID, so getFromIndex('ids', …) could return a DIFFERENT room's
     // message when a client id collides; take every id match and keep the one in
     // this room. (Mirrors roomGetMessageByStanzaId's room-scoping.)
-    const existing = await findRoomReactionTarget(store, roomJid, messageId)
+    const existing = typeof target === 'string'
+      ? await findRoomReactionTarget(store, roomJid, target)
+      : await findSelectedRoomRow(store, roomJid, target)
     if (!existing) {
       await tx.done
       return false

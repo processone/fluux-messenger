@@ -9,7 +9,7 @@
  * @module Core
  */
 
-import { getMessageByReference, getArchiveSignal, rememberArchiveSignal, rememberArchiveSignalForRecovery } from '../utils/messageCache'
+import { getMessageByReference, getRoomReferenceCandidates, getArchiveSignal, rememberArchiveSignal, rememberArchiveSignalForRecovery } from '../utils/messageCache'
 import type { MessageImplState } from './types/message-internal'
 import type { ArchiveSignal } from '../utils/archiveSignal'
 import { captureStorageScope } from '../utils/storageScope'
@@ -170,6 +170,7 @@ export function createDefaultStoreBindings(): StoreBindings {
       getRoomPendingStanzaId: (roomJid: string) => roomStore.getState().roomMeta.get(roomJid)?.pendingRemoteDisplayedStanzaId,
       getAllRoomMessages: () =>
         Array.from(roomStore.getState().messages, ([jid, messages]) => ({ jid, messages })),
+      getReferenceCandidates: (roomJid: string, reference: string) => getRoomReferenceCandidates(roomJid, reference),
     },
     admin: {
       ...bindStoreMethods(adminStore, adminBindingMethodKeys),

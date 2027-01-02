@@ -1,7 +1,7 @@
 import type { RoomMessage } from '../../core/types/room'
 import type { SDKEvents } from '../../core/types/sdk-events'
 import { roomStanzaIdsMergeable } from '../../utils/roomStanzaId'
-import { resolveCorrectionUpdates, type StoredMessage, type StoredRoomMessage } from '../../core/types/message-internal'
+import { getCorrectionStanzaIds, resolveCorrectionUpdates, type StoredMessage, type StoredRoomMessage } from '../../core/types/message-internal'
 import { archiveIdentityConflict, chatArchiveConflict, CHAT_SCOPE, chatMessageAuthor, identityKeys, mergedChatRetractionMask, roomMessageAuthor, roomScope, sameLogicalMessage } from '../../utils/messageIdentity'
 import { reconcileHistoryMessages, roomCorrectionRefreshUnnecessary } from '../../utils/messageCache'
 import { getStorageScopeJid } from '../../utils/storageScope'
@@ -116,6 +116,11 @@ export async function refreshCachedCorrections<T extends Row>(
   return isCurrent() ? reconcileCachedCorrections(cached, refreshed as T[], scope) : []
 }
 
+/** Whether `reference` is the room archive's ID for the message or for one of its edits, which no other message carries. */
+export function namesRoomArchiveId(message: RoomMessage, reference: string): boolean {
+  return message.stanzaId === reference || getCorrectionStanzaIds(message)?.includes(reference) === true
+}
+
 /** Project onto a detached quote only after the reader resolves the canonical target. */
 export function applyRoomMessagePreviewUpdate(
   message: RoomMessage,
@@ -125,6 +130,7 @@ export function applyRoomMessagePreviewUpdate(
 ): RoomMessage {
   if (message.isRetracted || event.roomJid !== message.roomJid) return message
   if (!matchesCorrectionTarget(message, canonicalTarget)) return message
+  if (!('updates' in event) && !!event.isPrivate !== !!message.isPrivate) return message
   const actor = 'updates' in event ? event.correctionActor
     : { actorJid: event.actorJid, actorOccupantId: event.actorOccupantId }
   if (actor && !roomMessageAuthor(message, actor)) return message

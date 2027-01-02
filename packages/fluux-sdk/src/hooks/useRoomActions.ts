@@ -8,6 +8,7 @@ import type {
   ChatStateNotification,
   FileAttachment,
   RoomFeatures,
+  RoomMessageTarget,
   SendMessageOptions,
   ReplyTarget, QuotedMessage,
 } from '../core/types'
@@ -152,8 +153,8 @@ export function useRoomActions() {
   )
 
   const sendReaction = useCallback(
-    async (roomJid: string, messageId: string, emojis: string[]) => {
-      await client.messages.sendReaction(roomJid, messageId, emojis)
+    async (roomJid: string, target: RoomMessageTarget, emojis: string[]) => {
+      await client.messages.sendReaction(roomJid, target, emojis)
     },
     [client]
   )
@@ -166,8 +167,8 @@ export function useRoomActions() {
   )
 
   const retractMessage = useCallback(
-    async (roomJid: string, messageId: string) => {
-      await client.messages.sendRetraction(roomJid, messageId)
+    async (roomJid: string, target: RoomMessageTarget) => {
+      await client.messages.sendRetraction(roomJid, target)
     },
     [client]
   )

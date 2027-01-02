@@ -164,6 +164,38 @@ export class WhisperCounterpartGoneError extends Error {
 }
 
 /**
+ * Thrown by a room reaction or retraction whose target cannot be told apart from another message
+ * the client holds with the same client ID. The reference sent to the room would name both, so a
+ * receiving client could apply the action to the other one; nothing is sent. Passing the selected
+ * {@link RoomMessage} avoids this once the room has given that message its archive ID. A retraction
+ * of a message sent to the whole room is refused until then.
+ *
+ * `reason` is `'indistinguishable'` when another message answers to the same reference,
+ * `'unchecked'` when the client could not finish checking: its saved messages could not be read,
+ * or the account, the message or its reference changed while they were read, and `'unarchived'`
+ * when a retraction of a message sent to the whole room cannot name it by the archive ID the room
+ * gave it, the only reference receiving clients apply such a retraction at.
+ */
+export class AmbiguousMessageTargetError extends Error {
+  readonly roomJid: string
+  readonly messageId: string
+  readonly reason: 'indistinguishable' | 'unchecked' | 'unarchived'
+
+  constructor(roomJid: string, messageId: string, reason: 'indistinguishable' | 'unchecked' | 'unarchived' = 'indistinguishable') {
+    super(reason === 'unchecked'
+      ? `Message "${messageId}" could not be checked against the other messages in ${roomJid}`
+      : reason === 'unarchived'
+        ? `Message "${messageId}" has no archive ID from ${roomJid}, so a retraction cannot name it`
+        : `Message "${messageId}" cannot be told apart from another message in ${roomJid}`)
+    this.name = 'AmbiguousMessageTargetError'
+    this.roomJid = roomJid
+    this.messageId = messageId
+    this.reason = reason
+    Object.setPrototypeOf(this, AmbiguousMessageTargetError.prototype)
+  }
+}
+
+/**
  * Thrown when a request given an explicit time budget receives no reply within
  * it.
  *

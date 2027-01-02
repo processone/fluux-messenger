@@ -7,7 +7,8 @@
  * retraction's XEP-0428 fallback body fall through and surface as a normal
  * message. Instead the retraction is recorded here and replayed the moment
  * the target becomes resident (live arrival or a cache/MAM load), so the tombstone
- * lands late rather than never.
+ * lands late rather than never. In a room the replay applies a record only at the
+ * target's archive ID; see {@link applyPendingRetractions}.
  *
  * @module
  */
@@ -24,6 +25,8 @@ export interface PendingRetraction extends MessageActor {
   moderation?: ModerationMetadata
   /** The `<retract id="…">` reference — any id tier of the target. */
   targetId: string
+  /** The retraction came as a whisper: only the author's whispers can be its target. */
+  isPrivate?: true
   /** Epoch ms the retraction was received; becomes the target's `retractedAt`. */
   retractedAt: number
 }
@@ -37,6 +40,8 @@ export const PENDING_RETRACTION_CAP = 50
 /** Minimum message shape the replay needs: the id tiers plus the tombstone fields. */
 export interface RetractableMessage {
   id: string
+  /** A room whisper: only a whisper retraction can reach it, and it cannot shadow a room one. */
+  isPrivate?: boolean
   stanzaId?: string
   originId?: string
   correctionStanzaIds?: string[]
@@ -59,9 +64,15 @@ export interface PendingRetractionResult<T> {
   remaining: PendingRetraction[]
 }
 
+/** Whether two records are one retraction: same target, actor, authentication and audience. */
+function sameRetraction(a: PendingRetraction, b: PendingRetraction): boolean {
+  return a.targetId === b.targetId && a.actorJid === b.actorJid && a.actorOccupantId === b.actorOccupantId &&
+    a.unauthenticated === b.unauthenticated && !!a.isPrivate === !!b.isPrivate
+}
+
 /**
- * Add a record, newest last. Idempotent per target, actor and authentication (an
- * unauthenticated record must not stand in for an authenticated one), and capped so
+ * Add a record, newest last. Idempotent per target, actor, authentication (an
+ * unauthenticated record must not stand in for an authenticated one) and audience, and capped so
  * retractions targeting messages we never load cannot grow the list without
  * bound.
  */
@@ -69,13 +80,7 @@ export function addPendingRetraction(
   list: PendingRetraction[],
   entry: PendingRetraction
 ): PendingRetraction[] {
-  const duplicateIndex = list.findIndex(
-    (record) =>
-      record.targetId === entry.targetId &&
-      record.actorJid === entry.actorJid &&
-      record.actorOccupantId === entry.actorOccupantId &&
-      record.unauthenticated === entry.unauthenticated
-  )
+  const duplicateIndex = list.findIndex((record) => sameRetraction(record, entry))
   if (duplicateIndex !== -1) {
     if (list[duplicateIndex].retractedAt <= entry.retractedAt && !entry.moderation) return list
     const next = [...list]
@@ -90,12 +95,7 @@ export function removePendingRetraction(
   list: PendingRetraction[],
   entry: PendingRetraction
 ): PendingRetraction[] {
-  const remaining = list.filter((record) =>
-    record.targetId !== entry.targetId ||
-    record.actorJid !== entry.actorJid ||
-    record.actorOccupantId !== entry.actorOccupantId ||
-    record.unauthenticated !== entry.unauthenticated
-  )
+  const remaining = list.filter((record) => !sameRetraction(record, entry))
   return remaining.length === list.length ? list : remaining
 }
 
@@ -104,17 +104,23 @@ export function removePendingRetraction(
  *
  * A record resolves only when an author-matching target is present. A lower-tier
  * identity collision can surface an unrelated message first, so an unauthorized
- * candidate remains pending for a later authoritative match.
+ * candidate remains pending for a later authoritative match. `room` reads room
+ * rows, where a replay applies a record only at an archive ID, the message's or its
+ * correction's, which no other message carries: below it, a message the slice does
+ * not hold may answer too, so the record is left as it is.
  *
  * The ladder is not a parameter: a caller that could supply its own resolver could
- * supply a weaker one. Chat and room slices resolve identically here — the room
- * scoping that separates them lives in the durable keys, and a resident slice is
- * already one conversation's.
+ * supply a weaker one. Chat and room slices read the same ladder here, and a room
+ * slice then takes only an archive-ID match — the room scoping that separates them
+ * lives in the durable keys, and a resident slice is already one conversation's. A whisper retraction resolves among the slice's
+ * whispers and a room one among its other messages, so neither audience's
+ * stronger match can settle the other's record.
  */
 export function applyPendingRetractions<T extends RetractableMessage & IdentityProbeFields>(
   messages: T[],
   pending: readonly PendingRetraction[],
-  isAuthor: (message: T, record: PendingRetraction) => boolean
+  isAuthor: (message: T, record: PendingRetraction) => boolean,
+  room = false,
 ): PendingRetractionResult<T> {
   if (pending.length === 0) return { messages, applied: [], resolved: [], remaining: [] }
 
@@ -125,22 +131,25 @@ export function applyPendingRetractions<T extends RetractableMessage & IdentityP
 
   const byReference = new Map<string, PendingRetraction[]>()
   for (const record of pending) {
-    const records = byReference.get(record.targetId)
+    const key = JSON.stringify([record.targetId, !!record.isPrivate])
+    const records = byReference.get(key)
     if (records) records.push(record)
-    else byReference.set(record.targetId, [record])
+    else byReference.set(key, [record])
   }
 
-  for (const [reference, records] of byReference) {
+  for (const records of byReference.values()) {
+    const { targetId: reference, isPrivate } = records[0]
     const source: T[] = patched ?? messages
-    const resolution = resolveMessageReference(source, reference, 'archive-first')
-    if (!resolution) {
+    const heard = source.flatMap((message, index) => !!message.isPrivate === !!isPrivate ? [index] : [])
+    const resolution = resolveMessageReference(heard.map(index => source[index]), reference, 'archive-first')
+    if (!resolution || room && resolution.tier !== 'stanzaId' && resolution.tier !== 'correctionStanzaId') {
       remaining.push(...records)
       continue
     }
 
     const consumed = new Set<PendingRetraction>()
     for (const candidate of resolution.candidates) {
-      const index = candidate.index
+      const index = heard[candidate.index]
       const target = (patched ?? messages)[index]
       const authorized = records.filter((record) => isAuthor(target, record))
       if (authorized.length === 0) continue

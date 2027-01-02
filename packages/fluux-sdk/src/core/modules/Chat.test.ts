@@ -10,7 +10,7 @@ import { XMPPClient, getInternalSurfaceForTesting, bindStoresForTesting } from '
 import { E2EEEncryptionRequiredError } from '../e2ee'
 import { createStoreBindings, type StoreRefs } from '../../bindings/storeBindings'
 import { makeReadPointer } from '../../stores/shared/readPointer'
-import type { Message } from '../types'
+import type { Message, RoomMessage } from '../types'
 import { chatStore } from '../../stores/chatStore'
 import {
   createMockXmppClient,
@@ -3220,8 +3220,13 @@ describe('XMPPClient Message', () => {
 
     it('should send retraction stanza with full JID for groupchat', async () => {
       await connectClient()
+      vi.mocked(mockStores.room.getMessage).mockReturnValue({
+        type: 'groupchat', id: 'client-msg-456', stanzaId: 'original-msg-456', originId: undefined, occupantId: undefined,
+        roomJid: 'room@conference.example.com', from: 'room@conference.example.com/user', nick: 'user',
+        body: 'Original room message', timestamp: new Date(), isOutgoing: true,
+      })
 
-      await xmppClient.messages.sendRetraction('room@conference.example.com', 'original-msg-456')
+      await xmppClient.messages.sendRetraction('room@conference.example.com', 'client-msg-456')
 
       expect(mockXmppClientInstance.send).toHaveBeenCalled()
       const sentStanza = mockXmppClientInstance.send.mock.calls[0][0]
@@ -3269,23 +3274,26 @@ describe('XMPPClient Message', () => {
       await connectClient()
 
       // Mock that the original room message exists
-      vi.mocked(mockStores.room.getMessage).mockReturnValue({
-        type: 'groupchat',
+      const original = {
+        type: 'groupchat' as const,
         id: 'original-room-msg-456',
-        stanzaId: undefined, originId: undefined, occupantId: undefined,
+        stanzaId: 'archive-room-msg-456', originId: undefined, occupantId: undefined,
         roomJid: 'room@conference.example.com',
         from: 'room@conference.example.com/user',
         nick: 'user',
         body: 'Original room message',
         timestamp: new Date(),
         isOutgoing: true,
-      })
+      }
+      vi.mocked(mockStores.room.getMessage).mockReturnValue(original)
 
       await xmppClient.messages.sendRetraction('room@conference.example.com', 'original-room-msg-456')
 
+      // The update names the row the reference was resolved to, so the store cannot pick another.
       expect(emitSDKSpy).toHaveBeenCalledWith('room:message-updated', {
         roomJid: 'room@conference.example.com',
         messageId: 'original-room-msg-456',
+        selection: original,
         updates: expect.objectContaining({
           isRetracted: true,
           retractedAt: expect.any(Date),
@@ -3307,17 +3315,17 @@ describe('XMPPClient Message', () => {
       expect(emitSDKSpy).not.toHaveBeenCalledWith('chat:message-updated', expect.anything())
     })
 
-    it('should not update room store if original message not found', async () => {
+    it('should neither send nor update the room store if original message not found', async () => {
       await connectClient()
 
       // Mock that the message doesn't exist
       vi.mocked(mockStores.room.getMessage).mockReturnValue(undefined)
 
-      await xmppClient.messages.sendRetraction('room@conference.example.com', 'non-existent-msg')
+      // Only the archive ID of a known message can name it for the whole room.
+      await expect(xmppClient.messages.sendRetraction('room@conference.example.com', 'non-existent-msg'))
+        .rejects.toMatchObject({ reason: 'unarchived' })
 
-      // Should still send the stanza
-      expect(mockXmppClientInstance.send).toHaveBeenCalled()
-      // But should not emit message-updated event
+      expect(mockXmppClientInstance.send).not.toHaveBeenCalled()
       expect(emitSDKSpy).not.toHaveBeenCalledWith('room:message-updated', expect.anything())
     })
 
@@ -4043,8 +4051,8 @@ describe('XMPPClient Message', () => {
     it('should retract a MUC message referenced by stanza-id', async () => {
       await connectClient()
 
-      // Mock that the original message exists in the room store
-      vi.mocked(mockStores.room.getMessage).mockReturnValue({
+      // The original message is resident in the room store
+      const original: RoomMessage = {
         type: 'groupchat',
         id: 'client-msg-id',
         originId: undefined, occupantId: undefined,
@@ -4055,7 +4063,8 @@ describe('XMPPClient Message', () => {
         body: 'Message to retract',
         timestamp: new Date(),
         isOutgoing: false,
-      })
+      }
+      vi.mocked(mockStores.room.getAllRoomMessages).mockReturnValue([{ jid: original.roomJid, messages: [original] }])
 
       // Simulate incoming retraction from the same user, referencing stanza-id
       const retractionStanza = createMockElement('message', {
@@ -4076,6 +4085,7 @@ describe('XMPPClient Message', () => {
       expect(emitSDKSpy).toHaveBeenCalledWith('room:message-updated', {
         roomJid: 'room@conference.example.com',
         messageId: 'server-stanza-id-999',
+        selection: original,
         updates: {
           isRetracted: true,
           retractedAt: expect.any(Date),
@@ -4086,7 +4096,7 @@ describe('XMPPClient Message', () => {
     it('should not retract if sender does not match original message', async () => {
       await connectClient()
 
-      vi.mocked(mockStores.room.getMessage).mockReturnValue({
+      vi.mocked(mockStores.room.getAllRoomMessages).mockReturnValue([{ jid: 'room@conference.example.com', messages: [{
         type: 'groupchat',
         id: 'client-msg-id',
         originId: undefined, occupantId: undefined,
@@ -4097,7 +4107,7 @@ describe('XMPPClient Message', () => {
         body: 'Original message',
         timestamp: new Date(),
         isOutgoing: false,
-      })
+      }] }])
 
       // Different user tries to retract alice's message
       const retractionStanza = createMockElement('message', {
@@ -4114,6 +4124,8 @@ describe('XMPPClient Message', () => {
       mockXmppClientInstance._emit('stanza', retractionStanza)
 
       expect(emitSDKSpy).not.toHaveBeenCalledWith('room:message-updated', expect.anything())
+      // The archive ID names Alice's message, so nothing waits for another target.
+      expect(emitSDKSpy).not.toHaveBeenCalledWith('room:retraction-pending', expect.anything())
     })
 
     // The retraction body is only the XEP-0428 fallback notice for clients that

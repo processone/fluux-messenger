@@ -536,7 +536,7 @@ describe('createStoreBindings', () => {
         isLive: true,
       })
       expect(mockStores.room.updateReactions).toHaveBeenCalledWith(
-        'room@conference.example.com', 'msg1', 'Alice', ['heart']
+        'room@conference.example.com', 'msg1', 'Alice', ['heart'], undefined
       )
     })
 

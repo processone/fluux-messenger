@@ -97,7 +97,7 @@ describe('RoomMessageInput memoization', () => {
     expect(composerRenders.count).toBe(afterMount) // memo bailout
   })
 
-  it('passes the edited row for corrections and archive references for edit retractions', async () => {
+  it('passes the edited row for corrections and edit retractions', async () => {
     const sendCorrection = vi.fn().mockResolvedValue(undefined)
     const retractMessage = vi.fn().mockResolvedValue(undefined)
     const editingMessage = {
@@ -125,9 +125,9 @@ describe('RoomMessageInput memoization', () => {
       await capturedComposer.props?.onSendCorrection?.('client-id', 'Updated')
       await capturedComposer.props?.onRetractMessage?.('client-id')
     })
-    // The SDK derives the sender reference from the row and finds it when it left the resident window.
+    // The SDK derives each reference from the row and finds it when it left the resident window.
     expect(sendCorrection).toHaveBeenCalledWith(STABLE.roomJid, editingMessage, 'Updated', undefined)
-    expect(retractMessage).toHaveBeenCalledWith(STABLE.roomJid, 'archive-id')
+    expect(retractMessage).toHaveBeenCalledWith(STABLE.roomJid, editingMessage)
   })
 })
 

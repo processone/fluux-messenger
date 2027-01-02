@@ -67,7 +67,7 @@
  */
 
 import { refusesUnauthenticatedSignal, type SignalActor, type SignalTarget } from './signalAuthentication'
-import type { RoomMessage } from '../core/types/room'
+import type { RoomAudience, RoomMessage, RoomMessageTarget } from '../core/types/room'
 import { getRoomModerationId, roomStanzaIdsMergeable, type RowIdentityFields } from './roomStanzaId'
 import type { ChatMessageTarget } from '../core/types/chat'
 import type { MessageRowRef } from '../core/types/messageRow'
@@ -478,10 +478,11 @@ export function firstDeliveryConflict(a: DeliveryFields, b: DeliveryFields): boo
 /**
  * Whether a retraction received at `retractedAt` cannot be about `message`: a
  * first delivery received AFTER it, since a room delivers a message before any
- * retraction of it. Both instants come from the client's own clock. A retraction
- * naming a message by archive id or origin id is exact and never reaches this
- * question, and a copy must be judged with the receipt instant of the row it
- * re-delivers ({@link adoptDeliveryEvidence}), not its own.
+ * retraction of it. Both instants come from the client's own clock. At receipt
+ * only a retraction naming the message by the room archive's id for it or for
+ * one of its edits skips this question (`roomRetractionAuthorized`): its sender
+ * may use a client or origin id again. A copy must be judged with the receipt
+ * instant of the row it re-delivers ({@link adoptDeliveryEvidence}), not its own.
  */
 export function retractionPrecedesDelivery(message: DeliveryFields, retractedAt: number): boolean {
   if (!isFirstDelivery(message)) return false
@@ -1060,6 +1061,153 @@ export function selectRoomReference(
     sameLogicalMessage(roomScope(first.roomJid), first, message))) return undefined
   return matches.find(message => message.isRetracted && message.isModerated && message.moderationReason !== undefined)
     ?? matches.find(message => message.isRetracted) ?? first
+}
+
+/**
+ * Whether two room messages were shared with the same people. Whispers are told apart by their
+ * counterpart: its XEP-0421 occupant ID when both carry one, else its nick.
+ */
+export function sameRoomAudience(a: RoomAudience, b: RoomAudience): boolean {
+  if (!a.isPrivate || !b.isPrivate) return !a.isPrivate && !b.isPrivate
+  return a.whisperWithOccupantId && b.whisperWithOccupantId
+    ? a.whisperWithOccupantId === b.whisperWithOccupantId
+    : a.whisperWith === b.whisperWith
+}
+
+type SelectableRoomRow = ProbeFields & Pick<IdentityFields, 'from' | 'occupantId'> & RoomAudience & Pick<RoomMessage, 'localRowRef'>
+
+/**
+ * The rows a selected room message can be. A selection carrying the room's archive ID takes only the
+ * row that carries it, or once carried it (its validated `localRowRef`), never a row that merely shares
+ * its client ID. Otherwise it takes every row with its client ID, author and audience (the room or the
+ * same whisper counterpart) that no archive ID, origin ID or occupant ID sets apart; more than one
+ * index means the selection does not say which row it is.
+ */
+export function selectedRoomRows<T extends SelectableRoomRow>(
+  rows: readonly T[],
+  target: Exclude<RoomMessageTarget, string>
+): number[] {
+  const indexes = (matches: (row: T) => boolean) => rows.flatMap((row, index) => matches(row) ? [index] : [])
+  if (target.stanzaId) return indexes(row => row.stanzaId === target.stanzaId || matchesMessageRowAlias(row.localRowRef, target))
+  return indexes(row => row.id === target.id && row.from === target.from &&
+    sameRoomAudience(row, target) && !occupantConflict(row, target) && !archiveIdentityConflict(row, target))
+}
+
+/**
+ * The index of the room row `target` names, or -1.
+ *
+ * A string is read as a received XEP-0444 reference ({@link resolveRoomReference}) among the rows of
+ * the audience it came through, the room unless `audience` says otherwise. A selected message is the
+ * row it is itself, or else exactly one row ({@link selectedRoomRows}).
+ */
+export function findRoomMessageIndex<T extends RoomIdentityFields & RoomAudience>(rows: readonly T[], target: string, audience?: RoomAudience): number
+export function findRoomMessageIndex<T extends SelectableRoomRow>(rows: readonly T[], target: RoomMessageTarget): number
+export function findRoomMessageIndex<T extends SelectableRoomRow>(
+  rows: readonly T[],
+  target: RoomMessageTarget,
+  audience: RoomAudience = {}
+): number {
+  if (typeof target === 'string') {
+    const room = rows as unknown as readonly (RoomIdentityFields & RoomAudience)[]
+    const resolution = resolveRoomReference(roomReferenceCandidates(room, target, 'reaction'), { audience })
+    return resolution.status === 'unique' ? room.indexOf(resolution.row) : -1
+  }
+  const itself = rows.findIndex(row => row === target)
+  if (itself !== -1) return itself
+  const matches = selectedRoomRows(rows, target)
+  return matches.length === 1 ? matches[0] : -1
+}
+
+/** Whether two room rows may be copies of one message, by the rules the message cache merges with. */
+export function roomCopiesOfOneMessage(
+  a: RoomIdentityFields & Partial<Pick<RoomMessage, 'body' | 'originalBody' | 'isRetracted'>>,
+  b: RoomIdentityFields & Partial<Pick<RoomMessage, 'body' | 'originalBody' | 'isRetracted'>>
+): boolean {
+  return !archiveIdentityConflict(a, b) && roomStanzaIdsMergeable(a, b) && sameLogicalMessage(roomScope(a.roomJid), a, b)
+}
+
+/** What a room reference is read for; each use has one ladder, for the sender's check and every receiving path. */
+export type RoomReferenceUse = 'reaction' | 'retraction'
+
+/**
+ * The rungs a room reference is read through, best first, and whether a match there names one message
+ * by itself. XEP-0444 names the archive ID, then {@link findMessageIndexById}'s ladder; XEP-0424 reads
+ * archive-first ({@link referenceProbes}), where the author check then keeps one sender's message.
+ */
+const ROOM_REFERENCE_LADDERS: Record<RoomReferenceUse, ReadonlyArray<{ tiers: readonly (keyof typeof TIER_MATCHES)[]; authoritative: boolean }>> = {
+  reaction: [
+    { tiers: ['stanzaId'], authoritative: true },
+    { tiers: ['fallback', 'correctionStanzaId'], authoritative: false },
+    { tiers: ['originId'], authoritative: false },
+  ],
+  retraction: [
+    { tiers: ['stanzaId'], authoritative: true },
+    { tiers: ['correctionStanzaId'], authoritative: true },
+    { tiers: ['originId'], authoritative: true },
+    { tiers: ['fallback'], authoritative: false },
+  ],
+}
+
+/** Whether `rung` of `use`'s ladder is the room archive's ID for a message or one of its edits, which no other message carries. */
+export function isRoomArchiveRung(use: RoomReferenceUse, rung: number): boolean {
+  return ROOM_REFERENCE_LADDERS[use][rung]?.tiers.every(tier => tier === 'stanzaId' || tier === 'correctionStanzaId') ?? false
+}
+
+/** A row a room reference reaches, at the rung of its use's ladder where it answers to it. */
+export interface RoomReferenceCandidate<T> {
+  row: T
+  rung: number
+  use: RoomReferenceUse
+}
+
+/**
+ * Each row `reference` reaches when read for `use`. `aliases` gives the tiers a saved row's indexes
+ * matched, which its own fields may no longer show.
+ */
+export function roomReferenceCandidates<T extends ProbeFields>(
+  rows: readonly T[],
+  reference: string,
+  use: RoomReferenceUse,
+  aliases?: (row: T) => readonly IdentityTier[],
+): RoomReferenceCandidate<T>[] {
+  return rows.flatMap(row => {
+    const matched = aliases?.(row) ?? []
+    const rung = ROOM_REFERENCE_LADDERS[use].findIndex(({ tiers }) =>
+      tiers.some(tier => matched.includes(tier) || TIER_MATCHES[tier](row, reference)))
+    return rung === -1 ? [] : [{ row, rung, use }]
+  })
+}
+
+/** `rung` is the winning rung; at 0, the archive ID, no other source the client holds can name another message. */
+export type RoomReferenceResolution<T> =
+  | { status: 'unique'; row: T; authoritative: boolean; rung: number }
+  | { status: 'ambiguous' | 'none'; authoritative: boolean; rung?: number }
+
+/**
+ * The one message a room reference names among the rows a client holds, read the same way by every
+ * path that decides when it acts: the sender checking its own action, a live arrival and an archive
+ * page. A deferred retraction replayed later is applied only at the archive ID (`applyPendingRetractions`). Only rows of the audience it came through count: a private audience naming
+ * no counterpart is every whisper, which a retraction's author then narrows. The best rung any of them
+ * reaches wins before the author is checked (XEP-0424), so `isAuthor` keeps that rung's rows the sender
+ * may have meant. Copies of one message count once ({@link roomCopiesOfOneMessage}) only when every
+ * pair of that rung's rows is one message; otherwise it is ambiguous, and nothing is applied.
+ * `authoritative` says the winning rung names one message.
+ */
+export function resolveRoomReference<T extends RoomIdentityFields & RoomAudience>(
+  candidates: readonly RoomReferenceCandidate<T>[],
+  { audience = {}, isAuthor }: { audience?: RoomAudience; isAuthor?: (row: T) => boolean } = {},
+): RoomReferenceResolution<T> {
+  const heard = candidates.filter(({ row }) =>
+    audience.isPrivate && !audience.whisperWith ? !!row.isPrivate : sameRoomAudience(row, audience))
+  if (heard.length === 0) return { status: 'none', authoritative: false }
+  const best = Math.min(...heard.map(({ rung }) => rung))
+  const authoritative = ROOM_REFERENCE_LADDERS[heard[0].use][best].authoritative
+  const taken = heard.flatMap(({ row, rung }) => rung === best && (!isAuthor || isAuthor(row)) ? [row] : [])
+  if (taken.length === 0) return { status: 'none', authoritative, rung: best }
+  // Every pair must be one message: a sparse row can match two rows that are not each other.
+  const one = taken.every((row, index) =>
+    taken.slice(index + 1).every(later => later === row || roomCopiesOfOneMessage(row, later)))
+  return one ? { status: 'unique', row: taken[0], authoritative, rung: best } : { status: 'ambiguous', authoritative, rung: best }
 }
 
 export function findChatMessageIndex<T extends ProbeFields & ChatRetractionIdentity>(messages: readonly T[], target: ChatMessageTarget): number {

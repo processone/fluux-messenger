@@ -31,7 +31,7 @@ import type { PushStatus } from './push'
 import type { Contact, PresenceShow, ProfileDetails } from './roster'
 import type { Message, Conversation } from './chat'
 import type { MessageImplState } from './message-internal'
-import type { Room, RoomMessage, RoomOccupant, RoomAffiliation } from './room'
+import type { Room, RoomAudience, RoomMessage, RoomMessageTarget, RoomOccupant, RoomAffiliation, SavedRoomReference } from './room'
 import type { SystemNotificationType } from './events'
 import type { AdminCommand, AdminSession, ServerStats } from './admin'
 import type {
@@ -408,7 +408,7 @@ export interface RoomBindings {
     incrementMentions?: boolean
   }) => void
   waitForMessageArrivals?: (roomJid: string, discard?: () => void) => Promise<boolean> | undefined
-  updateReactions: (roomJid: string, messageId: string, reactorNick: string, emojis: string[]) => void
+  updateReactions: (roomJid: string, target: RoomMessageTarget, reactorNick: string, emojis: string[], audience?: RoomAudience) => void
   resolveCorrectionReferences?: (roomJid: string, targetId: string, actor: MessageActor) => Promise<CorrectionReferences | null | undefined>
   saveDateLookupPage?: (roomJid: string, messages: RoomMessage[], reachesLive: boolean) => Promise<boolean>
   reconcileHistoryMessages?: (messages: RoomMessage[], options?: { retractionsOnly?: boolean }) => Promise<RoomMessage[]>
@@ -420,7 +420,7 @@ export interface RoomBindings {
   getMessagesBySenderId?: (roomJid: string, id: string) => Promise<RoomMessage[] | null>
   /** Cache a bounded message-link context without advancing live coverage or read state. */
   saveMessageLinkContext?: (roomJid: string, messages: RoomMessage[]) => Promise<boolean>
-  updateMessage: (roomJid: string, messageId: string, updates: Partial<RoomMessage>) => void
+  updateMessage: (roomJid: string, target: RoomMessageTarget, updates: Partial<RoomMessage>) => void
 
   /**
    * XEP-0424: apply an incoming retraction, deferring it when its target is not
@@ -432,7 +432,7 @@ export interface RoomBindings {
    * @param actorJid - Full room JID (room@service/nick) the retraction came from.
    * @param actorOccupantId - XEP-0421 occupant-id when advertised; preferred over the nick.
    */
-  recordPendingRetraction: (roomJid: string, targetId: string, actorJid: string, actorOccupantId?: string) => void
+  recordPendingRetraction: (roomJid: string, targetId: string, actorJid: string, actorOccupantId?: string, moderation?: undefined, arrival?: object, isPrivate?: boolean) => void
   getMessage: (roomJid: string, messageId: string) => RoomMessage | undefined
 
   /**
@@ -604,6 +604,11 @@ export interface RoomBindings {
    * deferred-decrypt engine (mirrors chat.getAllStoredMessages for MUC).
    */
   getAllRoomMessages: () => Array<{ jid: string; messages: RoomMessage[] }>
+  /**
+   * Every saved row of a room a reference could land on, with the tiers it matched at; empty
+   * without a cache, null when the read failed.
+   */
+  getReferenceCandidates?: (roomJid: string, reference: string) => Promise<SavedRoomReference[] | null>
 }
 
 /**
