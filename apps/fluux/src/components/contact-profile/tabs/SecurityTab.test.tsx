@@ -26,6 +26,15 @@ function renderTab(state: ConversationEncryptionState, onDecide = noop, onResetS
 }
 
 describe('SecurityTab key list', () => {
+  it('offers contact trust decisions while chat encryption is off', () => {
+    const onDecide = vi.fn()
+    const key = identity({ id: '7', trust: 'unknown', usedForEncryption: false, allowedDecisions: ['verified', 'untrusted'] })
+    renderTab({ kind: 'plaintextForced', groups: [{ protocolId: 'omemo:2', displayName: 'OMEMO', inUse: false, identities: [key] }] }, onDecide)
+    expect(screen.getByText('contacts.encryption.disabledByYouTitle')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'settings.encryption.omemoDevices.trust' }))
+    expect(onDecide).toHaveBeenCalledWith('omemo:2', key, 'verified')
+  })
+
   it('explains a replacement key in the device list', () => {
     renderTab(encrypted([{
       protocolId: 'omemo:2', displayName: 'OMEMO', inUse: true,

@@ -54,7 +54,7 @@ export interface EncryptionProblem {
 export type ConversationEncryptionState =
   | { kind: 'disabled' }
   | { kind: 'checking' }
-  | { kind: 'plaintextForced' }
+  | { kind: 'plaintextForced'; groups?: PeerIdentityGroup[]; listError?: { retry: () => void } }
   | {
       kind: 'encrypted'
       protocolId: string
@@ -132,8 +132,18 @@ async function resolveState(manager: E2EEManager, peer: string, retry: () => voi
   const listUnavailable = (groups: PeerIdentityGroup[]): ConversationEncryptionState => ({ kind: 'listUnavailable', groups, retry })
   const security: ConversationSecurity = await manager.getConversationSecurity({ kind: 'direct', peer })
   switch (security.kind) {
-    case 'plaintextForced':
-      return { kind: 'plaintextForced' }
+    case 'plaintextForced': {
+      try {
+        const groups = await manager.listPeerIdentities(peer)
+        return {
+          kind: 'plaintextForced',
+          groups: groups.map((group) => ({ ...group, inUse: false })),
+          ...(groups.some((group) => group.listUnavailable) ? { listError: { retry } } : {}),
+        }
+      } catch {
+        return { kind: 'plaintextForced', listError: { retry } }
+      }
+    }
     case 'unsupported':
       return { kind: 'unsupported' }
     case 'needsDecision': {

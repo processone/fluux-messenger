@@ -113,6 +113,8 @@ export function SecurityTab({
               description={t('contacts.encryption.disabledByYouDescription')}
               tone="neutral"
             />
+            {state.listError && <ListError retry={state.listError.retry} />}
+            {state.groups && <IdentityGroups groups={state.groups} onDecide={onDecide} onResetSession={onResetSession} />}
             <button
               type="button"
               onClick={onEnableEncryption}

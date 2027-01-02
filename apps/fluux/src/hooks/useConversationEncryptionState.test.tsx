@@ -222,8 +222,9 @@ describe('useConversationEncryptionState', () => {
     expect(await stateFor(security)).toEqual({ kind: 'unsupported' })
   })
 
-  it('maps the user turning encryption off to plaintextForced', async () => {
-    expect(await stateFor({ kind: 'plaintextForced' })).toEqual({ kind: 'plaintextForced' })
+  it('loads contact identities while chat encryption is off', async () => {
+    const state = await stateFor({ kind: 'plaintextForced' })
+    expect(state).toMatchObject({ kind: 'plaintextForced', groups: [{ ...group(), inUse: false }] })
   })
 
   it('maps a locked own key to keyLocked and keeps the contact key for the tooltip', async () => {
