@@ -1386,7 +1386,7 @@
             "recoveryFailed": "Il-backup ma setax jiġi rrestawrat.",
             "storeMissing": "Id-data lokali tal-fiduċja hija nieqsa. Irrestawraha u erġa’ pprova.",
             "profileBusy": "Fluux diġà miftuħ fuq dan il-profil, għalhekk il-kriptaġġ huwa mitfi hawn. Uża l-Fluux li diġà miftuħ, jew agħlqu u erġa’ ibda dan.",
-            "keysUnconfirmed": "Fluux ma setax jikkonferma li ċ-ċwievet tal-kriptaġġ li tella' għadhom attwali, għalhekk il-kriptaġġ huwa mitfi hawn. Agħżel “Erġa' pprova” f'Issettjar → Kriptaġġ; jekk dan jibqa' jiġri, agħlaq Fluux u erġa' iftħu.",
+            "keysUnconfirmed": "Fluux ma setax jikkonferma li ċ-ċwievet tal-kriptaġġ li tella' għadhom attwali, għalhekk il-kriptaġġ huwa mitfi hawn. Iftaħ Issettjar → Kriptaġġ, imbagħad OMEMO jew OpenPGP, u agħżel “Erġa' pprova”; jekk dan jibqa' jiġri, agħlaq Fluux u erġa' iftħu.",
             "resetTrust": "Irrisettja l-fiduċja lokali",
             "resetTrustWarning": "Iċ-ċwievet li rrifjutajt jistgħu jerġgħu jirċievu l-messaġġi tiegħek. Iċ-ċavetta privata tiegħek ma tinbidilx.",
             "keychainRetry": {

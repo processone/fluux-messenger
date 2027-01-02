@@ -1213,7 +1213,7 @@
             "recoveryFailed": "The backup could not be restored.",
             "storeMissing": "Local trust data is missing. Restore it and try again.",
             "profileBusy": "Fluux is already open on this profile, so encryption is off here. Use the Fluux that is already open, or quit it and restart this one.",
-            "keysUnconfirmed": "Fluux couldn't confirm that the encryption keys it loaded are still current, so encryption is off here. Choose “Try again” in Settings → Encryption; if this keeps happening, quit and reopen Fluux.",
+            "keysUnconfirmed": "Fluux couldn't confirm that the encryption keys it loaded are still current, so encryption is off here. Open Settings → Encryption, then OMEMO or OpenPGP, and choose “Try again”; if this keeps happening, quit and reopen Fluux.",
             "resetTrust": "Reset local trust",
             "resetTrustWarning": "Keys you previously rejected may receive your messages again. Your private key will stay unchanged.",
             "keychainRetry": {

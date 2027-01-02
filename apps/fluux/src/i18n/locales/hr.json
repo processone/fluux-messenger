@@ -1380,7 +1380,7 @@
             "recoveryFailed": "Sigurnosnu kopiju nije moguće obnoviti.",
             "storeMissing": "Nedostaju lokalni podaci o povjerenju. Vratite ih i pokušajte ponovno.",
             "profileBusy": "Fluux je već otvoren na ovom profilu, pa je šifriranje ovdje isključeno. Koristite već otvoreni Fluux ili ga zatvorite i ponovno pokrenite ovaj.",
-            "keysUnconfirmed": "Fluux nije mogao potvrditi da su učitani ključevi za šifriranje još uvijek ažurni, pa je šifriranje ovdje isključeno. Odaberite „Pokušaj ponovno” u Postavke → Šifriranje; ako se to ponavlja, zatvorite Fluux i ponovno ga otvorite.",
+            "keysUnconfirmed": "Fluux nije mogao potvrditi da su učitani ključevi za šifriranje još uvijek ažurni, pa je šifriranje ovdje isključeno. Otvorite Postavke → Šifriranje, zatim OMEMO ili OpenPGP, i odaberite „Pokušaj ponovno”; ako se to ponavlja, zatvorite Fluux i ponovno ga otvorite.",
             "resetTrust": "Poništi lokalno povjerenje",
             "resetTrustWarning": "Odbijeni ključevi mogu ponovno primati vaše poruke. Vaš privatni ključ neće se promijeniti.",
             "keychainRetry": {

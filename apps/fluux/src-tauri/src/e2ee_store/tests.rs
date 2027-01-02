@@ -975,25 +975,35 @@ fn desktop_ipc_admits_only_the_profile_lock_holder_with_current_keys() {
         assert!(!state.prewarm_for_profile(app, ALICE.into()));
         other.kill().unwrap();
         other.wait().unwrap();
-        // Keys cached before taking over are checked before any sealed access.
+        // Keys cached before taking over are checked before startup unlocks
+        // anything; a refused admission keeps no lock.
         fixture.secrets.0.lock().unwrap().stale = true;
-        assert!(unconfirmed(get().unwrap_err()));
-        // A refused admission keeps no lock and remembers nothing.
+        assert!(!state.prewarm_for_profile(app, ALICE.into()));
+        assert!(state.unlocked_key(ALICE).is_none());
         drop(acquire(&root).unwrap());
         assert!(unconfirmed(get().unwrap_err()));
+        drop(acquire(&root).unwrap());
+        // With current keys, startup is this process's first admission: it
+        // keeps the lock and unlocks the key the holder last saved.
         fixture.secrets.0.lock().unwrap().stale = false;
-        put().unwrap();
-        assert_eq!(get().unwrap(), json!(B64.encode(DECISION)));
-        // An admitted process keeps the lock, so the check does not run again.
-        assert!(busy(&acquire(&root).unwrap_err().to_string()));
-        fixture.secrets.0.lock().unwrap().stale = true;
-        get().unwrap();
-        // It then unlocks the key the holder last saved.
         assert!(state.prewarm_for_profile(app, ALICE.into()));
+        assert!(busy(&acquire(&root).unwrap_err().to_string()));
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        let unlocked = loop {
+            if let Some(key) = state.unlocked_key(ALICE) {
+                break key;
+            }
+            assert!(std::time::Instant::now() < deadline, "startup never unlocked the key");
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        };
         assert_eq!(
-            invoke("openpgp_ensure_key", json!({"accountJid": ALICE, "userId": user})).unwrap(),
+            serde_json::to_value(PublicKeyInfo::from(&unlocked)).unwrap(),
             serde_json::to_value(PublicKeyInfo::from(&rotated)).unwrap()
         );
+        // Holding the lock, the check does not run again.
+        fixture.secrets.0.lock().unwrap().stale = true;
+        put().unwrap();
+        assert_eq!(get().unwrap(), json!(B64.encode(DECISION)));
     });
-    println!("the sealed store and OpenPGP commands refused a profile another process held, or keys cached before taking over, and the admitted holder unlocked the last saved key");
+    println!("the sealed store and OpenPGP commands refused a profile another process held, or keys cached before taking over, and startup, as the first admitted operation, kept the lock and unlocked the last saved key");
 }

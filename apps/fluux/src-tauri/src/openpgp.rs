@@ -383,6 +383,11 @@ impl OpenpgpState {
             tracing::info!("openpgp prewarm skipped for {account_jid}: {error}");
             return false;
         }
+        // The previous owner may have forgotten the key before this process
+        // took the lock; unlocking then would generate a new one.
+        if !self.storage.has_persisted_key(&account_jid) {
+            return false;
+        }
         self.prewarm(account_jid, user_id);
         true
     }
@@ -901,6 +906,13 @@ impl OpenpgpState {
             }
         }
         bundle_from_cert(&persisted.cert, persisted.backing).map_err(anyhow_to_string)
+    }
+
+    /// Test-only: the key this process has unlocked for `account_jid`.
+    #[cfg(test)]
+    pub fn unlocked_key(&self, account_jid: &str) -> Option<KeyBundle> {
+        let entries = self.entries.lock().unwrap();
+        entries.get(account_jid)?.get()?.as_ref().ok().cloned()
     }
 
     /// Test helper — number of times the blocking KDF path executed
@@ -2882,6 +2894,23 @@ mod tests {
         assert!(!state.prewarm_if_persisted(jid.into(), "Alice".into(), || Err("e2ee-profile-busy: held".into())));
         assert_eq!(state.blocking_run_count(), 0);
         assert!(state.entries.lock().unwrap().is_empty());
+    }
+
+    /// Startup prewarm unlocks nothing when the key was forgotten while it
+    /// waited for the profile lock, so it never generates a new one.
+    #[test]
+    fn boot_prewarm_skips_a_key_forgotten_before_the_lock() {
+        let dir = fresh_tmp_dir();
+        let jid = "alice@example.com";
+        let previous = Arc::new(OpenpgpState::for_testing(dir.clone()));
+        previous.ensure_key_sync(jid, "Alice").unwrap();
+        let state = Arc::new(OpenpgpState::for_testing(dir));
+        assert!(!state.prewarm_if_persisted(jid.into(), "Alice".into(), || {
+            tauri::async_runtime::block_on(previous.forget_account(jid))
+        }));
+        assert_eq!(state.blocking_run_count(), 0);
+        assert!(state.entries.lock().unwrap().is_empty());
+        assert!(!state.storage.has_persisted_key(jid));
     }
 
     /// Boot setup can call prewarm from a blocking thread, where there

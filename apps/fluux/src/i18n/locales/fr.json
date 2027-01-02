@@ -1414,7 +1414,7 @@
             "recoveryFailed": "La sauvegarde n’a pas pu être restaurée.",
             "storeMissing": "Les données de confiance locales sont introuvables. Restaurez-les et réessayez.",
             "profileBusy": "Fluux est déjà ouvert sur ce profil, le chiffrement est donc désactivé ici. Utilisez le Fluux déjà ouvert, ou quittez-le et redémarrez celui-ci.",
-            "keysUnconfirmed": "Fluux n'a pas pu confirmer que les clés de chiffrement chargées sont toujours à jour, le chiffrement est donc désactivé ici. Choisissez « Réessayer » dans Paramètres → Chiffrement ; si le problème persiste, quittez puis rouvrez Fluux.",
+            "keysUnconfirmed": "Fluux n'a pas pu confirmer que les clés de chiffrement chargées sont toujours à jour, le chiffrement est donc désactivé ici. Ouvrez Paramètres → Chiffrement, puis OMEMO ou OpenPGP, et choisissez « Réessayer » ; si le problème persiste, quittez puis rouvrez Fluux.",
             "resetTrust": "Réinitialiser la confiance locale",
             "resetTrustWarning": "Les clés que vous aviez refusées pourront à nouveau recevoir vos messages. Votre clé privée restera inchangée.",
             "keychainRetry": {

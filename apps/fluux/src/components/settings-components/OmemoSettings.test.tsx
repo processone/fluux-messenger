@@ -291,6 +291,8 @@ it.each([
   useEncryptionSettingsStore.getState().setOmemoRegistration(false, { kind: 'transient', code })
   render(<OmemoSettings />)
   expect(await screen.findByText(new RegExp(`settings\\.encryption\\.${message}`))).toBeInTheDocument()
+  // The same retry label the message names, as in OpenPGP Settings.
+  expect(screen.getByRole('button', { name: 'contacts.encryption.tryAgain' })).toBeInTheDocument()
 })
 
 it('retries held macOS access only on an explicit OMEMO retry', async () => {

@@ -1383,7 +1383,7 @@
             "recoveryFailed": "Zálohu sa nepodarilo obnoviť.",
             "storeMissing": "Chýbajú miestne údaje o dôvere. Obnovte ich a skúste to znova.",
             "profileBusy": "Fluux je v tomto profile už otvorený, takže šifrovanie je tu vypnuté. Použite už otvorený Fluux alebo ho ukončite a spustite tento znova.",
-            "keysUnconfirmed": "Fluux nemohol overiť, že načítané šifrovacie kľúče sú stále aktuálne, preto je tu šifrovanie vypnuté. Zvoľte „Skúsiť znova“ v Nastavenia → Šifrovanie; ak sa to opakuje, ukončite Fluux a znova ho otvorte.",
+            "keysUnconfirmed": "Fluux nemohol overiť, že načítané šifrovacie kľúče sú stále aktuálne, preto je tu šifrovanie vypnuté. Otvorte Nastavenia → Šifrovanie, potom OMEMO alebo OpenPGP, a zvoľte „Skúsiť znova“; ak sa to opakuje, ukončite Fluux a znova ho otvorte.",
             "resetTrust": "Vynulovať miestnu dôveru",
             "resetTrustWarning": "Odmietnuté kľúče môžu znova prijímať vaše správy. Váš súkromný kľúč sa nezmení.",
             "keychainRetry": {

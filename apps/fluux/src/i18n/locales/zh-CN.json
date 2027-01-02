@@ -1378,7 +1378,7 @@
             "recoveryFailed": "无法恢复备份。",
             "storeMissing": "本地信任数据缺失。请恢复数据后重试。",
             "profileBusy": "Fluux 已在此配置文件中打开，因此此处已关闭加密。请使用已打开的 Fluux，或退出它后重新启动此 Fluux。",
-            "keysUnconfirmed": "Fluux 无法确认已加载的加密密钥仍是最新的，因此此处已关闭加密。请在设置 → 加密中选择“重试”；如果问题持续，请退出并重新打开 Fluux。",
+            "keysUnconfirmed": "Fluux 无法确认已加载的加密密钥仍是最新的，因此此处已关闭加密。请打开设置 → 加密，再进入 OMEMO 或 OpenPGP，然后选择“重试”；如果问题持续，请退出并重新打开 Fluux。",
             "resetTrust": "重置本地信任",
             "resetTrustWarning": "您之前拒绝的密钥可能会再次收到您的消息。您的私钥不会更改。",
             "keychainRetry": {
