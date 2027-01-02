@@ -253,26 +253,45 @@ describe('ContactProfileView', () => {
       ['turning encryption off', encState.oneKey, /disableForContact|Disable encryption for this contact/, { kind: 'plaintextForced' }, /enableEncryption|Re-enable encryption/],
       ['turning encryption on', { kind: 'plaintextForced' }, /enableEncryption|Re-enable encryption/, { ...encState.oneKey, groups: [] }, /disableForContact|Disable encryption for this contact/],
       ['a trust decision', withDecision('tofu', 'untrusted'), /distrustButton|Don't trust this key/, withDecision('untrusted', 'tofu'), /trustButton|Trust this key/],
-      ['a confirmed trust decision', encState.oneKey, /removeVerification|Remove verification/, withDecision('tofu', 'verified'), /Verify fingerprint|verifyButton/],
-    ])('stays in the security details after %s, and Tab reaches what replaced it', async (_action, before, pressed, after, next) => {
+    ])('stays in the security details after %s, and Tab reaches what replaced it', (_action, before, pressed, after, next) => {
       useContactSecurityRequestStore.getState().requestContactSecurity(contact.jid)
       encState.current = before
       const { rerender } = render(<ContactProfileView {...props} />)
       const details = screen.getByRole('group', { name: 'Security details' })
       press(pressed)
-      const confirmation = screen.queryByRole('heading', { name: /removeVerification|Remove verification/ })
       encState.current = { kind: 'checking' }
       rerender(<ContactProfileView {...props} />)
-      if (confirmation) {
-        press(pressed)
-        await waitFor(() => expect(confirmation).not.toBeInTheDocument())
-      }
       expect(details).toHaveFocus()
       encState.current = after
       rerender(<ContactProfileView {...props} />)
       expect(details).toHaveFocus()
       fireEvent.keyDown(details, { key: 'Tab' })
       expect(within(details).getByRole('button', { name: next })).toHaveFocus()
+    })
+
+    it.each([
+      ['keeps its own focus', false],
+      ['loses its own focused control', true],
+    ])('returns to the security details only once a confirmation in front closes, when that one %s', async (_name, lost) => {
+      useContactSecurityRequestStore.getState().requestContactSecurity(contact.jid)
+      const { rerender } = render(<ContactProfileView {...props} />)
+      const details = screen.getByRole('group', { name: 'Security details' })
+      press(/removeVerification|Remove verification/)
+      const title = screen.getByRole('heading', { name: /removeVerification|Remove verification/ })
+      const confirm = within(title.closest<HTMLElement>('.fluux-glass')!).getByRole('button', { name: /removeVerification|Remove verification/ })
+      confirm.focus()
+      if (lost) confirm.blur()
+      encState.current = { kind: 'checking' }
+      rerender(<ContactProfileView {...props} />)
+      expect(lost ? document.body : confirm).toHaveFocus()
+      fireEvent.click(confirm)
+      await waitFor(() => expect(title).not.toBeInTheDocument())
+      expect(e2ee.setIdentityTrust).toHaveBeenCalledExactlyOnceWith('openpgp', contact.jid, 'ABCD1234', 'tofu')
+      expect(details).toHaveFocus()
+      encState.current = withDecision('tofu', 'verified')
+      rerender(<ContactProfileView {...props} />)
+      fireEvent.keyDown(details, { key: 'Tab' })
+      expect(within(details).getByRole('button', { name: /Verify fingerprint|verifyButton/ })).toHaveFocus()
     })
 
     it('leaves focus on a control the key check keeps', () => {

@@ -30,11 +30,12 @@ export function SecurityTab({
   const lastFocusedRef = useRef<Element | null>(null)
 
   // A key check replaces the controls, and removing the focused one drops focus to the page behind the dialog.
-  // Keep it in the details, where Tab reaches what replaces it. A confirmation in front keeps focus until it closes.
+  // Keep it in the details, where Tab reaches what replaces it. A dialog in front owns focus until it closes.
   useLayoutEffect(() => {
-    if (lastFocusedRef.current?.isConnected === false && document.activeElement === document.body) {
-      detailsRef.current?.focus({ preventScroll: true })
-    }
+    if (lastFocusedRef.current?.isConnected !== false || document.activeElement !== document.body) return
+    const details = detailsRef.current
+    const frontModal = [...document.querySelectorAll('[data-modal="true"]')].at(-1)
+    if (!frontModal || frontModal.contains(details)) details?.focus({ preventScroll: true })
   })
 
   return (
