@@ -1537,6 +1537,8 @@
             "unlockConfirmPassphraseLabel": "Paroles frāze (apstiprinājums)",
             "unlockPassphraseMismatch": "Paroles frāzes nesakrīt",
             "unlockPassphraseTooShort": "Paroles frāzē jābūt vismaz 8 rakstzīmēm",
+            "wrongPassphrase": "Šī paroles frāze nederēja. Pārbaudiet to un mēģiniet vēlreiz.",
+            "wrongPassphraseBackupUnchecked": "Šī paroles frāze neatbloķēja jūsu atslēgu, un jūsu rezerves kopiju serverī neizdevās pārbaudīt. Pārbaudiet paroles frāzi un savienojumu un mēģiniet vēlreiz.",
             "lockedBannerBody": "Jūsu šifrēšanas atslēga ir bloķēta. Ievadiet paroles frāzi, lai aktivizētu šifrēšanu šai sesijai.",
             "rotateNotSupportedWeb": "Atslēgas rotācija nav pieejama tīmeklī. Izmantojiet darbvirsmas lietotni."
         },

@@ -165,6 +165,7 @@ describe('i18n', () => {
       'rotateConfirmMessageWithBackup', 'savePassphraseManagerLabel', 'statusLocked', 'unlockConfirmPassphraseLabel',
       'unlockDialogBody', 'unlockDialogRestoreBody', 'unlockDialogSetupBody', 'unlockNoRecoveryBody',
       'unlockPassphraseMismatch', 'unlockPassphrasePlaceholder', 'unlockPassphraseTooShort',
+      'wrongPassphrase', 'wrongPassphraseBackupUnchecked',
     ]
     // These also name a password manager or the password of a Mac.
     const promptsNamingAPassword = ['backupDialogBody', 'exportFileDialogBody', 'recoveryKeyFileBody', 'savePassphraseManagerFallback']

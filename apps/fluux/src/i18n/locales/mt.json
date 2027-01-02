@@ -1542,6 +1542,8 @@
             "unlockConfirmPassphraseLabel": "Frażi sigrieta (konferma)",
             "unlockPassphraseMismatch": "Il-frażijiet sigrieti ma jaqblux",
             "unlockPassphraseTooShort": "Il-frażi sigrieta għandha jkollha mill-inqas 8 karattri",
+            "wrongPassphrase": "Dik il-frażi sigrieta ma ħadmitx. Iċċekkjaha u erġa' pprova.",
+            "wrongPassphraseBackupUnchecked": "Dik il-frażi sigrieta ma fetħitx iċ-ċavetta tiegħek, u l-backup tiegħek fuq is-server ma setax jiġi vverifikat. Iċċekkja l-frażi sigrieta u l-konnessjoni tiegħek, imbagħad erġa' pprova.",
             "lockedBannerBody": "Iċ-ċavetta tal-kriptaġġ tiegħek hija msakkar. Daħħal il-frażi sigrieta biex tattiva l-kriptaġġ għal din is-sessjoni.",
             "rotateNotSupportedWeb": "Ir-rotazzjoni taċ-ċavetta mhix disponibbli fuq il-web. Uża l-applikazzjoni tal-desktop."
         },
