@@ -205,7 +205,7 @@ Their client either doesn't support OpenPGP for XMPP, or they haven't enabled it
 It's just a label so the fingerprint's purpose is clear. The number below it is the actual fingerprint you compare.
 
 **Can I turn encryption off for one conversation?**
-Yes, in an encrypted one-to-one chat. Use either place; they change the same setting:
+Yes, in a one-to-one chat where Fluux is ready to send encrypted messages. Use either place; they change the same setting:
 
 - **Chat header**: click the shield icon, then **Disable encryption for this conversation**.
 - **Security details**: open the contact's profile, click the encryption status (for example **Encrypted, not verified**) to open **Security details**, then choose **Disable encryption for this contact**.
