@@ -725,6 +725,7 @@
         "forwardDestination": "Chat or room",
         "forwardChoose": "Choose a chat or room",
         "forwardUnavailable": "Destination unavailable",
+        "forwardOmemoRoom": "Messages can't be forwarded into a room with OMEMO turned on.",
         "forwardComment": "Comment (optional)",
         "forwardSend": "Send",
         "forwardSending": "Sending…",

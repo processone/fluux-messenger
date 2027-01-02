@@ -725,6 +725,7 @@
         "forwardDestination": "Spjall eða herbergi",
         "forwardChoose": "Veldu spjall eða herbergi",
         "forwardUnavailable": "Áfangastaður ekki tiltækur",
+        "forwardOmemoRoom": "Ekki er hægt að áframsenda skilaboð í herbergi þar sem kveikt er á OMEMO.",
         "forwardComment": "Athugasemd (valfrjálst)",
         "forwardSend": "Senda",
         "forwardSending": "Sendi…",

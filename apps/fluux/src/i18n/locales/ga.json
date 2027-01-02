@@ -728,6 +728,7 @@
         "forwardDestination": "Comhrá nó seomra",
         "forwardChoose": "Roghnaigh comhrá nó seomra",
         "forwardUnavailable": "Níl an ceann scríbe ar fáil",
+        "forwardOmemoRoom": "Ní féidir teachtaireachtaí a sheoladh ar aghaidh chuig seomra a bhfuil OMEMO casta air.",
         "forwardComment": "Trácht (roghnach)",
         "forwardSend": "Seol",
         "forwardSending": "Á sheoladh…",

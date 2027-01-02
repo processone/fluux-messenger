@@ -725,6 +725,7 @@
         "forwardDestination": "Chatt eller rum",
         "forwardChoose": "Välj en chatt eller ett rum",
         "forwardUnavailable": "Mottagaren är inte tillgänglig",
+        "forwardOmemoRoom": "Meddelanden kan inte vidarebefordras till ett rum där OMEMO är påslaget.",
         "forwardComment": "Kommentar (valfri)",
         "forwardSend": "Skicka",
         "forwardSending": "Skickar…",

@@ -1,10 +1,11 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { ForwardMessageModal } from './ForwardMessageModal'
 import { sendsSettled } from '@/utils/pendingSends'
 import { formatShortcutKey } from '@/hooks/useKeyboardShortcuts'
 import { setPlatformForTesting } from '@/platform'
 import { useContactSecurityRequestStore } from '@/stores/contactSecurityRequestStore'
+import { setRoomOmemo } from '@/e2ee/roomOmemoPolicy'
 import { ForwardMessageProvider, useForwardMessage } from './conversation/forwardMessageContext'
 import type { Message, QuotedMessage } from '@fluux/sdk'
 
@@ -347,6 +348,46 @@ describe('ForwardMessageModal', () => {
     send()
     await waitFor(() => expect(onClose).toHaveBeenCalledOnce())
     expect(fixture.forward).toHaveBeenCalledExactlyOnceWith(roomJid, unreadable, sent({ link }))
+  })
+
+  // Review of the forward refusal: a forward carries a reference to its source, which a room with
+  // OMEMO turned on refuses; the dialog says so rather than blaming missing encryption.
+  describe('a room with OMEMO turned on', () => {
+    let restorePlatform: () => void
+    beforeEach(() => { restorePlatform = setPlatformForTesting({ shell: 'desktop', os: 'macos' }) })
+    afterEach(() => {
+      setRoomOmemo('you@fluux.chat', roomJid, false)
+      restorePlatform()
+    })
+
+    it('says forwarding into it is not supported and sends nothing', () => {
+      setRoomOmemo('you@fluux.chat', roomJid, true, 'omemo2')
+      render(<ForwardMessageModal link={link} source={unreadable} onClose={vi.fn()} />)
+      choose('des')
+      expect(screen.getByText('chat.forwardOmemoRoom')).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: 'chat.forwardSend' })).toBeDisabled()
+      const comment = screen.getByLabelText('chat.forwardComment')
+      fireEvent.change(comment, { target: { value: 'Forwarded at the narrow width' } })
+      fireEvent.keyDown(comment, { key: 'Enter' })
+      send()
+      expect(fixture.forward).not.toHaveBeenCalled()
+      expect(comment).toHaveValue('Forwarded at the narrow width')
+    })
+
+    it('gives the same reason when OMEMO is turned on after the room was picked', async () => {
+      const { E2EEEncryptionRequiredError } = await vi.importActual<typeof import('@fluux/sdk')>('@fluux/sdk')
+      fixture.forward.mockImplementation(async () => {
+        setRoomOmemo('you@fluux.chat', roomJid, true, 'omemo2')
+        throw new E2EEEncryptionRequiredError({ kind: 'muc', room: roomJid, participants: [] })
+      })
+      const onClose = vi.fn()
+      render(<ForwardMessageModal link={link} source={unreadable} onClose={onClose} />)
+      choose('des')
+      send()
+      expect(await screen.findByRole('alert')).toHaveTextContent('chat.forwardOmemoRoom')
+      expect(fixture.forward).toHaveBeenCalledOnce()
+      expect(onClose).not.toHaveBeenCalled()
+    })
   })
 
   it('keeps failed selections and comments, and prevents duplicate sends while pending', async () => {

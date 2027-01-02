@@ -727,6 +727,7 @@
         "forwardDestination": "Vestlus või tuba",
         "forwardChoose": "Vali vestlus või tuba",
         "forwardUnavailable": "Sihtkoht pole saadaval",
+        "forwardOmemoRoom": "Sõnumeid ei saa edastada tuppa, kus OMEMO on sisse lülitatud.",
         "forwardComment": "Kommentaar (valikuline)",
         "forwardSend": "Saada",
         "forwardSending": "Saatmine…",

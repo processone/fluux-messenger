@@ -729,6 +729,7 @@
         "forwardDestination": "Chat nebo místnost",
         "forwardChoose": "Vyberte chat nebo místnost",
         "forwardUnavailable": "Cíl není dostupný",
+        "forwardOmemoRoom": "Zprávy nelze přeposlat do místnosti se zapnutým OMEMO.",
         "forwardComment": "Komentář (volitelný)",
         "forwardSend": "Odeslat",
         "forwardSending": "Odesílání…",

@@ -1,9 +1,10 @@
 import { useId, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { FileAttachment, QuotedMessage } from '@fluux/sdk'
-import { useXMPPContext, useRoster, roomStore, forwardQuoteText, forwardRequiresEncryption } from '@fluux/sdk'
+import { useXMPPContext, useRoster, roomStore, forwardQuoteText, forwardRequiresEncryption, getStorageScopeJid } from '@fluux/sdk'
 import { useChatStore, useRoomStore } from '@fluux/sdk/react'
 import { encryptionSendErrorKey, isKeysAwaitingDecision } from '@/e2ee/encryptionSendError'
+import { roomOmemoOn, useRoomOmemoPolicy } from '@/e2ee/roomOmemoPolicy'
 import { formatShortcutKey } from '@/hooks/useKeyboardShortcuts'
 import { useOmemoPlaintextConfirm } from '@/hooks/useOmemoPlaintextConfirm'
 import { useContactSecurityRequestStore } from '@/stores/contactSecurityRequestStore'
@@ -50,12 +51,16 @@ export function ForwardMessageModal({ link, source, attachment, onClose }: Forwa
       chats.set(conversation.id, conversation.name || conversation.id)
     }
   }
-  // An encrypted message never goes to a room: rooms have no encryption.
+  // An encrypted message never goes to a room: a forward into a room is never encrypted.
   const encryptedSource = forwardRequiresEncryption(source) && !!forwardQuoteText(source, attachment).trim()
   const joinedRooms = encryptedSource ? [] : Array.from(rooms.values()).filter(item => item.joined && item.selfOccupant?.role !== 'visitor')
   const validDestination = destination.startsWith('room:')
     ? joinedRooms.some(item => item.jid === destination.slice(5))
     : destination.startsWith('chat:') && chats.has(destination.slice(5))
+  const account = getStorageScopeJid()
+  const roomPolicy = useRoomOmemoPolicy(account, destination.startsWith('room:') ? destination.slice(5) : undefined)
+  // A forward carries a reference to its source, which a room with OMEMO turned on refuses.
+  const omemoRoom = roomPolicy !== 'off' && roomPolicy !== 'unknown'
   // The picker lists roster contacts itself; offer the other chats and the joined rooms beside them,
   // and hide roster entries that are rooms you cannot speak in.
   const suggestions = [
@@ -74,7 +79,7 @@ export function ForwardMessageModal({ link, source, attachment, onClose }: Forwa
   }
 
   const send = async () => {
-    if (inFlight.current || !validDestination) return
+    if (inFlight.current || !validDestination || omemoRoom) return
     inFlight.current = true
     setSending(true)
     setFailed(null)
@@ -95,7 +100,10 @@ export function ForwardMessageModal({ link, source, attachment, onClose }: Forwa
     } catch (err) {
       // Encryption refusals say why: the message stays unsent rather than going out as plaintext.
       if (destination.startsWith('chat:') && isKeysAwaitingDecision(err)) setHeldPeer(destination.slice(5))
-      setFailed(encryptionSendErrorKey(err) ?? 'chat.forwardFailed')
+      const refusal = encryptionSendErrorKey(err)
+      // OMEMO can be turned on for the room after it was picked.
+      const refusedByRoom = !!refusal && destination.startsWith('room:') && !!account && roomOmemoOn(account, destination.slice(5))
+      setFailed(refusedByRoom ? 'chat.forwardOmemoRoom' : refusal ?? 'chat.forwardFailed')
     } finally {
       inFlight.current = false
       setSending(false)
@@ -116,6 +124,7 @@ export function ForwardMessageModal({ link, source, attachment, onClose }: Forwa
             extraSuggestions={suggestions} excludeJids={hiddenRooms} allowTypedJid={false} disabled={sending}
             placeholder={t('chat.forwardChoose')} addMorePlaceholder="" />
           {destination && !validDestination && <p className="mt-1 text-xs text-fluux-error">{t('chat.forwardUnavailable')}</p>}
+          {validDestination && omemoRoom && <p className="mt-1 text-xs text-fluux-error">{t('chat.forwardOmemoRoom')}</p>}
         </div>
         <label className="block text-sm text-fluux-text">
           {t('chat.forwardComment')}
@@ -146,7 +155,7 @@ export function ForwardMessageModal({ link, source, attachment, onClose }: Forwa
       <div className="flex justify-end gap-2 px-4 py-3 border-t border-fluux-hover">
         <button type="button" onClick={onClose} disabled={sending}
           className="px-4 py-2 text-sm rounded text-fluux-muted hover:bg-fluux-hover disabled:opacity-50">{t('common.cancel')}</button>
-        <button type="button" onClick={() => { void send() }} disabled={!validDestination || sending} aria-keyshortcuts={enterAddsLine ? 'Meta+Enter Control+Enter' : 'Enter'}
+        <button type="button" onClick={() => { void send() }} disabled={!validDestination || omemoRoom || sending} aria-keyshortcuts={enterAddsLine ? 'Meta+Enter Control+Enter' : 'Enter'}
           className="px-4 py-2 text-sm rounded bg-fluux-brand text-fluux-text-on-accent hover:bg-fluux-brand-hover disabled:opacity-50 disabled:cursor-not-allowed">
           {t(sending ? 'chat.forwardSending' : 'chat.forwardSend')}
           {!sending && <kbd aria-hidden="true" className="hidden sm:inline ms-2 font-sans text-xs">{formatShortcutKey({ key: 'Enter', modifiers: enterAddsLine ? ['meta'] : [] })}</kbd>}

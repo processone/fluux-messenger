@@ -729,6 +729,7 @@
         "forwardDestination": "Conversa ou sala",
         "forwardChoose": "Escolha uma conversa ou sala",
         "forwardUnavailable": "Destino indisponível",
+        "forwardOmemoRoom": "Não é possível encaminhar mensagens para uma sala com o OMEMO ativado.",
         "forwardComment": "Comentário (opcional)",
         "forwardSend": "Enviar",
         "forwardSending": "A enviar…",

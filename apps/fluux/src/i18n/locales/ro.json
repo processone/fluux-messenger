@@ -728,6 +728,7 @@
         "forwardDestination": "Conversație sau cameră",
         "forwardChoose": "Alege o conversație sau o cameră",
         "forwardUnavailable": "Destinație indisponibilă",
+        "forwardOmemoRoom": "Mesajele nu pot fi redirecționate către o cameră cu OMEMO activat.",
         "forwardComment": "Comentariu (opțional)",
         "forwardSend": "Trimite",
         "forwardSending": "Se trimite…",

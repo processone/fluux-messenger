@@ -725,6 +725,7 @@
         "forwardDestination": "Csevegés vagy szoba",
         "forwardChoose": "Válassz csevegést vagy szobát",
         "forwardUnavailable": "A célhely nem érhető el",
+        "forwardOmemoRoom": "Üzenetek nem továbbíthatók olyan szobába, amelyben be van kapcsolva az OMEMO.",
         "forwardComment": "Megjegyzés (nem kötelező)",
         "forwardSend": "Küldés",
         "forwardSending": "Küldés…",

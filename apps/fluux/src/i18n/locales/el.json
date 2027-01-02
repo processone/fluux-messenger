@@ -726,6 +726,7 @@
         "forwardDestination": "Συνομιλία ή δωμάτιο",
         "forwardChoose": "Επιλέξτε συνομιλία ή δωμάτιο",
         "forwardUnavailable": "Ο προορισμός δεν είναι διαθέσιμος",
+        "forwardOmemoRoom": "Τα μηνύματα δεν μπορούν να προωθηθούν σε δωμάτιο με ενεργοποιημένο το OMEMO.",
         "forwardComment": "Σχόλιο (προαιρετικό)",
         "forwardSend": "Αποστολή",
         "forwardSending": "Αποστολή…",

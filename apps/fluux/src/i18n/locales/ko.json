@@ -725,6 +725,7 @@
         "forwardDestination": "대화 또는 대화방",
         "forwardChoose": "대화 또는 대화방 선택",
         "forwardUnavailable": "대상을 사용할 수 없음",
+        "forwardOmemoRoom": "OMEMO가 켜진 방으로는 메시지를 전달할 수 없습니다.",
         "forwardComment": "댓글(선택 사항)",
         "forwardSend": "보내기",
         "forwardSending": "보내는 중…",

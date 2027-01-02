@@ -29,6 +29,12 @@ export function requiresRoomOmemo(account: string, room: string): boolean {
   return read(account, room) !== 'off'
 }
 
+/** OMEMO is turned on for the room on this device; false too when the choice cannot be read. */
+export function roomOmemoOn(account: string, room: string): boolean {
+  const value = read(account, room)
+  return value !== 'off' && value !== 'unknown'
+}
+
 export function roomProtocol(account: string, room: string) {
   const value = read(account, room)
   if (value === 'unknown') return 'blocked'

@@ -727,6 +727,7 @@
         "forwardDestination": "Чат або кімната",
         "forwardChoose": "Виберіть чат або кімнату",
         "forwardUnavailable": "Пункт призначення недоступний",
+        "forwardOmemoRoom": "Повідомлення не можна переслати в кімнату з увімкненим OMEMO.",
         "forwardComment": "Коментар (необов'язково)",
         "forwardSend": "Надіслати",
         "forwardSending": "Надсилання…",

@@ -725,6 +725,7 @@
         "forwardDestination": "Chat of groep",
         "forwardChoose": "Kies een chat of groep",
         "forwardUnavailable": "Bestemming niet beschikbaar",
+        "forwardOmemoRoom": "Berichten kunnen niet worden doorgestuurd naar een ruimte waarin OMEMO is ingeschakeld.",
         "forwardComment": "Opmerking (optioneel)",
         "forwardSend": "Verzenden",
         "forwardSending": "Verzenden…",

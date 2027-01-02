@@ -725,6 +725,7 @@
         "forwardDestination": "Chat eller rum",
         "forwardChoose": "Vælg en chat eller et rum",
         "forwardUnavailable": "Destinationen er ikke tilgængelig",
+        "forwardOmemoRoom": "Beskeder kan ikke videresendes til et rum med OMEMO slået til.",
         "forwardComment": "Kommentar (valgfri)",
         "forwardSend": "Send",
         "forwardSending": "Sender…",
