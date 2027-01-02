@@ -47,6 +47,58 @@ bash packages/omemo-plugin/src/live/ejabberd-native.sh stop "$LAB/run-1"
 
 Wait for the launcher to exit and verify `lsof -nP -iTCP:45281 -sTCP:LISTEN` finds no listener. Repeat with `run-2` for a second clean-state run. After the checks below, keep only sanitized results and remove the disposable directory with `rm -rf -- "$LAB"`. `omemo-messaging-observations.json` records routing formats, counts, and expected rejection codes, not bodies, attachment fields, credentials, device IDs or raw stanzas. The older device-list suite writes fixture PEP samples to its separate observations file; leave those in scratch storage.
 
+## Private MUC prerequisites
+
+Use a separate fresh server for this check. It creates a hidden, non-anonymous,
+members-only room with MAM and publishes fixture devices on Dave's account.
+Start the launcher in the server terminal with the same bottles as above.
+
+```bash
+OMEMO_LIVE_MUC=1 bash packages/omemo-plugin/src/live/ejabberd-native.sh run "$LAB/muc" 45281 "$LAB/bottles"
+```
+
+Once `$LAB/muc/ready` exists, confirm the listener is loopback-only as above.
+Run this test alone from the repository root.
+
+```bash
+OMEMO_MUC_LIVE_WS=ws://127.0.0.1:45281/ws npm run test:run -w @fluux/omemo-plugin -- src/live/muc.live.test.ts
+bash packages/omemo-plugin/src/live/ejabberd-native.sh stop "$LAB/muc"
+```
+
+The owner, admin and ordinary member each request all three affiliations and
+read the offline member’s open PEP device lists and bundle items for both
+protocols without a roster subscription. The ordinary member also checks the
+author's real JID in MUC presence and in the archive of a plain test message.
+The SDK then joins as the ordinary member and calls
+`client.rooms.resolveOmemoDevices(roomJid)`. It checks that the owner uses
+OMEMO 2, the admin uses legacy OMEMO, and the offline member has devices
+of both versions. Removing that member invalidates the snapshot. Only the
+owner and admin devices remain on refresh. Start with a new database each
+time so previous installations are not included as sibling devices.
+
+A ready result lists the allowed devices and separately lists refused devices.
+Check `isCurrent()` after asynchronous work. A blocked result never carries
+a partial list of destinations. Discovery alone does not record first use.
+
+The fixture requires encryption for the account and room through the
+`requiresRoomOmemo` host policy. It checks that sending is blocked before
+plugin registration, then sends one text through
+`client.messages.sendMessage(roomJid, text)` after device discovery.
+It verifies both copies with local OMEMO accounts, including the SCE addresses.
+The sender must display the verified echo once. Both peers reply using their
+own protocol. The test reads all three messages through the SDK's MAM query,
+matching each live message by the room-assigned stanza ID. The live sender
+comes from room presence. Archive decryption requires the stored real JID
+and never resolves a historical nickname against today's occupants.
+
+Mixed rooms require `experimentalMixedRoomText: true` on the plugin.
+For [independent peers](../../../../docs/OMEMO_INTEROP.md#private-room-interoperability),
+check each protocol separately before mixed delivery.
+A retry must resolve membership again after
+`room:omemo-retry-required`. The SDK does not replay the old ciphertext.
+The event carries the message text, when this session wrote it, so the
+application can offer it for a fresh send.
+
 ## What the messaging fixture proves
 
 | Contact’s advertised devices | Contact text and file envelopes | Sender’s legacy sibling | Attachment metadata |
@@ -127,8 +179,8 @@ the default English locale. No existing AVD or running server is required.
 
 ```bash
 export ANDROID_HOME="$HOME/Library/Android/sdk"
-# For Homebrew Erlang 29.0.5 instead of the default OTP 29.1.3
-export EJABBERD_LIVE_OTP=/opt/homebrew/opt/erlang@29/lib/erlang
+# Use OTP 29.1.3; Homebrew Erlang does not start with the native launcher
+export EJABBERD_LIVE_OTP="$HOME/.local/otp/29.1.3"
 curl -fLSs https://f-droid.org/repo/eu.siacs.conversations_4218804.apk -o "$LAB/conversations.apk"
 python3 packages/omemo-plugin/src/live/conversations.py run "$LAB/conversations.apk" "$LAB/bottles"
 ```

@@ -274,6 +274,9 @@
                 "untrusted": "Nepouzdan"
             },
             "notUsedReason": {
+                "new-key": "Novi ključ uređaja",
+                "changed-key": "Ključ identiteta uređaja se promijenio",
+                "returning-device": "Uklonjeni uređaj ponovno je na popisu. Povratak nije potvrđen",
                 "awaiting-decision": "čeka vašu odluku",
                 "distrusted": "ne vjerujete mu",
                 "no-key": "kontakt ga više ne objavljuje",
@@ -284,6 +287,8 @@
             },
             "trustButton": "Vjeruj ovom ključu",
             "resetSession": "Ponovno postavi sesiju",
+            "confirmRepair": "Popravi sesiju",
+            "repairPrompt": "Izravno razmijeniti ključeve s ovim uređajem za novu sesiju? Nečitljive poruke ostat će nečitljive.",
             "resetSessionDone": "Pokrenuta je nova sesija. Poruke koje se prije nisu mogle otvoriti ostaju nečitljive.",
             "resetSessionFailed": "Nije moguće ponovno postaviti sesiju. Provjerite vezu i pokušajte ponovno.",
             "acceptDowngradeButton": "Dopusti stariju verziju OMEMO-a",
@@ -293,6 +298,15 @@
         "requestsHeading": "Zahtjevi"
     },
     "rooms": {
+        "omemoInfo": "Samo tekst. Poslužitelj vidi članove i vremena slanja.",
+        "omemoDisable": "Isključiti OMEMO za ovu sobu na ovom uređaju? Nove poruke slat će se nešifrirane.",
+        "omemoProtocol": "Protokol slanja na ovom uređaju",
+        "omemoAuto": "Automatski",
+        "omemoMismatch": "Ovaj uređaj ne podržava odabranu verziju.",
+        "omemoMixed": "Slanje je zaustavljeno jer uređaji zahtijevaju različite verzije OMEMO-a.",
+        "omemoIncomplete": "Nije moguće potvrditi da svi članovi mogu primati šifrirane poruke.",
+        "omemoRetryKept": "{{room}}: Isporuka nije potvrđena. Možete pokušati ponovo iz sobe.",
+        "deliveryUnconfirmed": "{{room}}: Isporuka nije potvrđena",
         "moderationSpam": "Neželjena poruka: sakrij iz razgovora",
         "moderationSpamHint": "Razlog Spam potpuno skriva poruke u Fluuxu. Uz drugi razlog ili bez razloga ostaje obavijest da je poruka uklonjena.",
         "bulkModerationSender": "Ukloni više poruka korisnika {{nick}}…",
@@ -712,6 +726,7 @@
         "forwardDestination": "Razgovor ili soba",
         "forwardChoose": "Odaberite razgovor ili sobu",
         "forwardUnavailable": "Odredište nije dostupno",
+        "forwardOmemoRoom": "Poveznice i datoteke ne mogu se proslijediti u sobu s uključenim OMEMO-om.",
         "forwardComment": "Komentar (neobavezno)",
         "forwardSend": "Pošalji",
         "forwardSending": "Slanje…",
@@ -1236,7 +1251,7 @@
                     "localFileExplanation": "Ključ je pohranjen u datoteci koju štite dozvole datoteka u Linuxu, a ne u sistemskom privjesku ključeva."
                 },
                 "eraseAction": "Izbriši lokalne OMEMO podatke",
-                "eraseWarning": "OMEMO ključevi, sesije i odluke o povjerenju ovog računa bit će trajno izbrisani s uređaja. Možda ćete izgubiti pristup nepročitanim porukama.",
+                "eraseWarning": "OMEMO ključevi, sesije i odluke o povjerenju ovog računa bit će trajno izbrisani s uređaja. Poruke šifrirane samo za ovaj uređaj mogu postati trajno nečitljive.",
                 "erased": "Lokalni OMEMO podaci ovog računa su izbrisani.",
                 "eraseFailed": "Nije moguće izbrisati lokalne OMEMO podatke ovog računa."
             },
@@ -1283,6 +1298,7 @@
             "statusLabel": "Status",
             "statusWaitingOnline": "Čekanje na vezu...",
             "statusGenerating": "Generiranje vašeg ključa...",
+            "statusChecking": "Traženje vašeg ključa...",
             "statusReady": "Vaš ključ je spreman i objavljen.",
             "unlockDialogRestoreTitle": "Vrati end-to-end enkripciju",
             "unlockDialogRestoreBody": "Unesite postojeću lozinku kako biste obnovili ključ na ovom uređaju iz sigurnosne kopije na poslužitelju.",
@@ -1362,7 +1378,11 @@
             "recoveryPreviewInvalid": "Pregled sigurnosne kopije nije moguće provjeriti. Nijedan ključ nije potvrđen.",
             "recoveryErrorDetails": "Tehnički detalji",
             "recoveryFailed": "Sigurnosnu kopiju nije moguće obnoviti.",
+            "storeMissing": "Nedostaju lokalni podaci o povjerenju. Vratite ih i pokušajte ponovno.",
+            "resetTrust": "Poništi lokalno povjerenje",
+            "resetTrustWarning": "Odbijeni ključevi mogu ponovno primati vaše poruke. Vaš privatni ključ neće se promijeniti.",
             "keychainRetry": {
+                "locked": "Fluux ne može pristupiti privjesku ključeva sustava macOS. Otključajte ga i pokušajte ponovno.",
                 "title": "Napredno: ponovno pitaj privjesak ključeva",
                 "body": "macOS je odbio pristup ovom ključu u privjesku ključeva, pa ključ ostaje zaključan. Ako nemate nijednu sigurnosnu kopiju, možete još jednom pitati macOS. macOS može tražiti lozinku privjeska ključeva za prijavu, koja može biti ranija lozinka ovog Maca.",
                 "backupHint": "Ako imate kod ili datoteku sigurnosne kopije, radije upotrijebite „{{action}}”.",
@@ -1595,6 +1615,9 @@
         "logOut": "Odjava",
         "logoutConfirm": "Jeste li sigurni da se želite odspojiti?",
         "disconnect": "Odspoji",
+        "omemoCacheWarning": "Nakon brisanja predmemorije neke šifrirane poruke mogu postati trajno nečitljive na ovom uređaju. Ključevi OMEMO ostaju spremljeni.",
+        "removeOmemoDevice": "Ukloni ovaj uređaj i s popisa OMEMO na poslužitelju i izbriši njegove ključeve",
+        "omemoLogoutFailed": "Uklanjanje podataka OMEMO nije dovršeno. Provjerite vezu i pokušajte ponovno.",
         "cleanLocalData": "Obriši lokalne podatke (poruke, predmemorija)"
     },
     "changelog": {

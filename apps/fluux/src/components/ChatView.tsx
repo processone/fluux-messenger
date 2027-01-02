@@ -1,3 +1,4 @@
+import { SessionRepairNotice } from './SessionRepairNotice'
 import { iosHaptic } from '@/platform/ios/haptics'
 import type { ChatMessageTarget, GapInterval, PeerIdentity } from '@fluux/sdk'
 import type { XMPPClient } from '@fluux/sdk/core'
@@ -308,6 +309,9 @@ export function ChatView({ onBack, onSwitchToMessages, onSearchInConversation, o
       }
       aboveList={
         <>
+          {myBareJid && activeConversation.type === 'chat' && (
+            <SessionRepairNotice account={myBareJid} conversation={activeConversation.id} />
+          )}
           {myBareJid && activeConversation.type === 'chat' && encryptionState.kind === 'encrypted' && !encryptionState.listError && (
             <EncryptionProtocolNotice account={myBareJid} peer={activeConversation.id} protocol={encryptionState.protocolId} />
           )}
@@ -1110,7 +1114,7 @@ export const MessageInput = memo(function MessageInput({
         'list-unavailable': unavailable.description ?? unavailable.title,
         'distrusted': 'chat.encryption.sendBlockedKeysDistrusted',
         'trust-pending': 'chat.encryption.sendBlockedTrustPending',
-        'awaiting-decision': 'chat.encryption.sendBlockedKeyChanged',
+        'awaiting-decision': 'contacts.encryption.needsDecisionDescription',
       }[sendBlock]
       useToastStore.getState().addToast('error', encryptionSendErrorMessage(toast, t(toast)))
       return false
@@ -1221,6 +1225,7 @@ export const MessageInput = memo(function MessageInput({
         hasExternalOverlay={helpOpen}
         onEditLastMessage={onEditLastMessage}
         encryptionState={encryptionState}
+        encryptionStatusInHeader
         onEncryptionClick={onEncryptionClick}
       />
       {omemoPlaintext.dialog}

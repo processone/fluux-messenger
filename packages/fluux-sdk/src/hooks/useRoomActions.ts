@@ -4,6 +4,7 @@ import { useCallback, useMemo } from 'react'
 import { roomStore, roomReadStateGeneration } from '../stores/roomStore'
 import { useXMPPContext } from '../provider'
 import type {
+  ChatMessageTarget,
   ChatStateNotification,
   FileAttachment,
   RoomFeatures,
@@ -158,8 +159,8 @@ export function useRoomActions() {
   )
 
   const sendCorrection = useCallback(
-    async (roomJid: string, messageId: string, newBody: string, attachment?: FileAttachment) => {
-      await client.messages.sendCorrection(roomJid, messageId, newBody, attachment)
+    async (roomJid: string, target: ChatMessageTarget, newBody: string, attachment?: FileAttachment) => {
+      await client.messages.sendCorrection(roomJid, target, newBody, attachment)
     },
     [client]
   )

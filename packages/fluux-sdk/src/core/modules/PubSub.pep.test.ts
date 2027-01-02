@@ -169,6 +169,14 @@ describe('payloads that use a namespace declared above them', () => {
 })
 
 describe('PubSub.query', () => {
+  it('rejects competing items for a strict single-item read', async () => {
+    const result = xml('iq', { type: 'result' },
+      xml('pubsub', { xmlns: 'http://jabber.org/protocol/pubsub' },
+        xml('items', { node: 'n' }, xml('item', {}, xml('a')), xml('item', {}, xml('b')))))
+    const pubsub = new PubSub(makeDeps(async () => result))
+    await expect(pubsub.query('bob@example.com', 'n', 1, { strict: true })).rejects.toThrow()
+  })
+
   it('parses returned items and their payload children', async () => {
     const response = xml(
       'iq',

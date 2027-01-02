@@ -185,7 +185,9 @@ import {
 } from './legacyTrustMigration'
 import {
   TRUST_SEAL_WRITTEN_STORAGE_KEY,
+  commitTrustRecords,
   copyTrustState,
+  prepareTrustSeal,
   sameTrustState,
   sealTrustState,
   verifyTrustStateSeal,
@@ -440,14 +442,15 @@ export abstract class OpenPGPPluginBase implements E2EEPlugin {
   // by an `active` flag inside each CachedPeerCert (active = still announced,
   // an encryption recipient; inactive = retired, verification-only).
   private readonly peerKeys = new Map<BareJID, CachedPeerCert[]>()
+  private trustRecordsReadable = false
   private readonly pendingVerifications = new Map<BareJID, PendingVerification[]>()
 
   // ---- Session-scoped keyset-freshness/health state (NOT persisted) ----
   // A persisted `active` flag is only tentative after startup/reconnect, so the
   // first send to a peer this session must trigger a definitive metadata
   // refresh. These four collections drive that and are cleared alongside
-  // `peerKeys` on shutdown/reset, and on their own when a reconnect starts a
-  // new session (see `onReconnected`).
+  // `peerKeys` on shutdown/reset, and on their own after every
+  // reconnect (see `onReconnected`).
   //
   // A JID here has had a definitive, complete metadata refresh this session.
   private readonly freshThisSession = new Set<BareJID>()
@@ -820,11 +823,30 @@ export abstract class OpenPGPPluginBase implements E2EEPlugin {
       for (const peer of change.peers) this.reportIdentitiesChanged(peer)
       this.emitTrustView(change.peers)
     })
+    this.trustRecords.prepareSeal = async (storage, state, bytes) => {
+      const armor = this.ownBundle?.publicArmored
+      if (this.ctx !== ctx || !armor || !this.trustStateAccepted()) return
+      const encrypt = (plaintext: string, recipient: string) =>
+        this.encryptToRecipients(ctx.account.jid, [recipient], plaintext)
+      const accepted = () => {
+        if (this.ctx === ctx) {
+          this._trustStateUnderCheck = state
+          this.setTrustState({ status: 'sealed' })
+        }
+      }
+      if (storage.applyBatch) {
+        await commitTrustRecords(storage.applyBatch.bind(storage), bytes, state, encrypt, armor)
+        return { committed: true, finish: async () => accepted() }
+      }
+      const promote = await prepareTrustSeal(storage, state, encrypt, armor)
+      return { committed: false, finish: async () => { await promote(); accepted() } }
+    }
     this.trustRecords.onPersistError = (err) => {
       ctx.logger.warn(`${this.pluginName()}: could not save trust records: ${formatError(err)}`)
     }
     const { found, readable } = await this.trustRecords.attach(ctx.storage)
     if (this.ctx !== ctx) return
+    this.trustRecordsReadable = readable
     if (!readable) ctx.logger.warn(`${this.pluginName()}: saved trust records are unreadable; starting empty`)
     if (found) {
       // Holds a migration that stopped after saving its records left behind.
@@ -931,7 +953,10 @@ export abstract class OpenPGPPluginBase implements E2EEPlugin {
   private async restoreDeferredHolds(ctx: PluginContext): Promise<void> {
     const bytes = await ctx.storage.get(DEFERRED_HOLDS_STORAGE_KEY)
     if (!bytes || this.ctx !== ctx) return
-    const holds = parseDeferredHolds(bytes).filter(
+    const deferred = parseDeferredHolds(bytes)
+    const returns = Object.entries(deferred.pendingReturns)
+    for (const [peer, keys] of returns) this.trustRecords.holdReturns(peer, keys)
+    const holds = deferred.holds.filter(
       (h) => this.trustRecords.decisionOf(h.peer, h.fingerprint) === undefined && this.holdsNewKeys(h.peer),
     )
     this.trustRecords.setDecisions(holds)
@@ -940,6 +965,7 @@ export abstract class OpenPGPPluginBase implements E2EEPlugin {
     const saved = await ctx.storage.get(TRUST_RECORDS_STORAGE_KEY)
     const records = saved ? parseTrustRecords(saved) : null
     if (this.ctx !== ctx || !records || holds.some((h) => records.peers[h.peer]?.[h.fingerprint]?.decision !== 'held')) return
+    if (returns.some(([peer, keys]) => keys.some(fp => !records.pendingReturns?.[peer]?.includes(fp)))) return
     await ctx.storage.delete(DEFERRED_HOLDS_STORAGE_KEY)
   }
 
@@ -951,7 +977,7 @@ export abstract class OpenPGPPluginBase implements E2EEPlugin {
   private saveDeferredHolds(): void {
     const ctx = this.ctx
     if (!ctx || !this._deferredMigration) return
-    const bytes = serializeDeferredHolds(this.trustRecords.decisions())
+    const bytes = serializeDeferredHolds(this.trustRecords.decisions(), this.trustRecords.pendingReturns())
     this._deferredHoldsWrite = this._deferredHoldsWrite
       .then(() => ctx.storage.put(DEFERRED_HOLDS_STORAGE_KEY, bytes))
       .catch((err: unknown) => {
@@ -1039,10 +1065,12 @@ export abstract class OpenPGPPluginBase implements E2EEPlugin {
     // What this session found stays: its holds (kept apart too, see
     // `restoreDeferredHolds`) and the certificates it rejected.
     const sessionHolds = this.trustRecords.heldKeys()
+    const sessionReturns = this.trustRecords.pendingReturns()
     const sessionRejections = this.trustRecords.allRejections()
     this.clearDeferredMigrationRetry()
     this._deferredMigration = null
     this.trustRecords.adopt(ctx.storage, records, !saved)
+    for (const [peer, keys] of Object.entries(sessionReturns)) this.trustRecords.holdReturns(peer, keys)
     for (const [peer, rejections] of Object.entries(sessionRejections)) this.trustRecords.setRejections(peer, rejections)
     this.trustRecords.setDecisions(
       Object.entries(sessionHolds).flatMap(([peer, fps]) =>
@@ -1084,7 +1112,9 @@ export abstract class OpenPGPPluginBase implements E2EEPlugin {
    */
   private onTrustRecordsChanged(change: TrustRecordsChange): void {
     if (change.loaded) return
-    const publish = (change.verified || (change.decisions && this.hasUnsharedHolds())) && this._syncingFromRemoteCount === 0
+    const publish = this._syncingFromRemoteCount === 0 && (
+      change.verified || (change.decisions && (this.trustRecords.publicationToken() || this.hasUnsharedHolds()))
+    )
     if (!this.trustStateAccepted()) {
       if (publish) this._verifiedChangedBeforeAccepted = true
       return
@@ -1092,7 +1122,9 @@ export abstract class OpenPGPPluginBase implements E2EEPlugin {
     // A write that changes only rejections still saves a decision or sync
     // state whose own write failed (see `TrustRecordStore.savedState`), so it
     // is sealed too while the records differ from what the last seal covers.
-    if (change.decisions || change.syncVersion || !this.lastSealCoversRecords()) this.scheduleTrustStateSeal()
+    if (!this.ctx?.storage.applyBatch && (change.decisions || change.syncVersion || !this.lastSealCoversRecords())) {
+      this.scheduleTrustStateSeal()
+    }
     if (publish) this.scheduleVerificationsPublish()
   }
 
@@ -1124,21 +1156,21 @@ export abstract class OpenPGPPluginBase implements E2EEPlugin {
     if (!ownPublicArmored || !ctx) return false
     try {
       const jid = ctx.account.jid
-      await this.trustRecords.flush()
-      if (this.ctx !== ctx) return false
-      const state = copyTrustState(this.trustRecords.savedState())
-      await sealTrustState(
-        ctx.storage,
-        state,
-        (plaintext, recipientKey) => this.encryptToRecipients(jid, [recipientKey], plaintext),
-        ownPublicArmored,
-      )
-      await ctx.storage.delete(LEGACY_SEAL_CHECK_STORAGE_KEY)
-      if (this.ctx === ctx) {
-        this._trustStateUnderCheck = state
-        this.setTrustState({ status: 'sealed' })
-      }
-      return true
+      await this.trustRecords.sealSaved(async state => {
+        if (this.ctx !== ctx) return
+        await sealTrustState(
+          ctx.storage,
+          state,
+          (plaintext, recipientKey) => this.encryptToRecipients(jid, [recipientKey], plaintext),
+          ownPublicArmored,
+        )
+        await ctx.storage.delete(LEGACY_SEAL_CHECK_STORAGE_KEY)
+        if (this.ctx === ctx) {
+          this._trustStateUnderCheck = state
+          this.setTrustState({ status: 'sealed' })
+        }
+      })
+      return this.ctx === ctx
     } catch {
       // Best-effort — key may be locked between scheduling and execution
       return false
@@ -1411,8 +1443,10 @@ export abstract class OpenPGPPluginBase implements E2EEPlugin {
     }
     // The keys held while the migration waits are kept before the account leaves.
     if (this._deferredMigration) await this._deferredHoldsWrite.catch(error => { errors.push(error) })
+    if (this.ctx?.storage.applyBatch) await this.trustRecords.flush()
     // Forget this account's trust view independently of retirement notifications.
     this.trustRecords.detach()
+    this.trustRecords.prepareSeal = undefined
     this.trustRecords.onPersistError = null
     this._trustRecordsReportUnsub?.()
     this._trustRecordsReportUnsub = null
@@ -1431,6 +1465,7 @@ export abstract class OpenPGPPluginBase implements E2EEPlugin {
     this.ownBundle = null
     if (this.ctx) this.notifyKeysetChanged(this.ctx.account.jid)
     this.peerKeys.clear()
+    this.everSupported.clear()
     this.clearKeysetSessionState()
     this.pendingVerifications.clear()
     this.ctx = null
@@ -1442,19 +1477,16 @@ export abstract class OpenPGPPluginBase implements E2EEPlugin {
    * keeps it through a network loss so it decrypts what a resumed session
    * replays). Called before anything is sent in the new session.
    *
-   * A new session missed the PEP notifications sent while offline, so a key
-   * list refreshed in the previous one may name a key its owner has since
-   * withdrawn: forget which lists are fresh, and the next send to anyone,
-   * our own other devices included, re-reads them first. A resumed session
-   * received those notifications in its replay, so the lists stay current.
+   * Stream replay may omit PEP changes. Require a fresh read of peer and
+   * own keys on first use, keeping cached certificates for verification.
    *
    * On every reconnect, re-check and re-publish our own key and re-read the
    * verification list, as a newly registered plugin did: a best-effort
    * publication that failed earlier gets another try.
    */
-  onReconnected({ resumed }: E2EEReconnectInfo): void {
+  onReconnected(_info: E2EEReconnectInfo): void {
     if (!this.ctx) return
-    if (!resumed) this.clearKeysetSessionState()
+    this.clearKeysetSessionState()
     this.reconnectResync = this.reconnectResync
       .then(() => this.resyncAfterReconnect())
       .catch((err: unknown) => {
@@ -1479,7 +1511,6 @@ export abstract class OpenPGPPluginBase implements E2EEPlugin {
     }
     this.freshThisSession.clear()
     this.keysetIncomplete.clear()
-    this.everSupported.clear()
     this.keysetRetryAfter.clear()
     this.freshPeerRefreshGenerations.clear()
   }
@@ -1499,6 +1530,7 @@ export abstract class OpenPGPPluginBase implements E2EEPlugin {
       this.ownBundle = null
       if (this.ctx) this.notifyKeysetChanged(this.ctx.account.jid)
       this.peerKeys.clear()
+      this.everSupported.clear()
       this.clearKeysetSessionState()
     })
   }
@@ -2450,7 +2482,10 @@ export abstract class OpenPGPPluginBase implements E2EEPlugin {
     const ctx = this.ctx
     const ownPublicArmored = this.ownBundle.publicArmored
     const ownFingerprint = this.ownBundle.fingerprint
-    const current = this.ownKeyFreshness(this.ownBundle)
+    const bundle = this.ownBundle
+    const generation = this.ownKeyOperations
+    const pending = this.trustRecords.publicationToken()
+    const current = this.ownKeyFreshness(bundle)
     const decrypt = (ciphertext: string, senderKey: string) =>
       this.decryptWithOwnKey(ctx.account.jid, ciphertext, senderKey ? [senderKey] : [])
     try {
@@ -2469,10 +2504,21 @@ export abstract class OpenPGPPluginBase implements E2EEPlugin {
       if (read.kind === 'snapshot') {
         this.trustRecords.adoptSets()
         this.applyVerificationSnapshot(read)
+        // The publish may have reached PEP just before the process stopped.
+        // Only a signed, current list covering every outstanding change can
+        // stand in for its missing IQ result.
+        if (pending && read.version === this.trustRecords.syncVersion() &&
+            Object.entries(this.trustRecords.pendingPublications()).every(([peer, keys]) =>
+              keys.every(fp =>
+                !!read.sets[peer]?.includes(fp) === this.trustRecords.isVerified(peer, fp) &&
+                !!read.refused?.[peer]?.includes(fp) === (this.trustRecords.decisionOf(peer, fp) === 'untrusted')))) {
+          await this.trustRecords.acknowledgePublication(pending)
+          if (!current()) return
+        }
         // A key held on the account's devices that the list lacks, such as
         // one held when the list removed the contact's last verification, or
         // one another device's list replaced: publish it again.
-        if (this.listLacksHolds(read)) this.scheduleVerificationsPublish()
+        if (this.trustRecords.publicationToken() || this.listLacksHolds(read)) this.scheduleVerificationsPublish()
         return
       }
       // Once the set node was read or written here, the older node is never
@@ -2488,6 +2534,7 @@ export abstract class OpenPGPPluginBase implements E2EEPlugin {
       // node never becomes the list other devices start from.
       if (
         !legacy &&
+        !this.trustRecords.publicationToken() &&
         !this.trustRecords.setsAdopted() &&
         Object.keys(this.trustRecords.verifiedSets()).length === 0 &&
         !this.hasUnsharedHolds()
@@ -2502,6 +2549,14 @@ export abstract class OpenPGPPluginBase implements E2EEPlugin {
     } catch {
       // Non-blocking — local records are always the source of truth.
       this.scheduleVerificationsRetry()
+    } finally {
+      // A repeated ensureIdentity may reload the same key while reading the
+      // list or reserving a version. Retry with a fresh read, never the stale
+      // result. Real key changes and logout have their own lifecycle.
+      if (this.ctx === ctx && this.ownKeyOperations === generation && this.ownBundle !== bundle &&
+          this.ownBundle?.fingerprint === ownFingerprint) {
+        await this.syncVerificationsFromServer()
+      }
     }
   }
 
@@ -2519,9 +2574,10 @@ export abstract class OpenPGPPluginBase implements E2EEPlugin {
     }
   }
 
-  /** Read the account's verification list again later, while it is not known this session. */
+  /** Retry a missing first read or a local decision still awaiting publication. */
   private scheduleVerificationsRetry(): void {
-    if (this._verificationsKnown || this._verificationsRetryTimeout !== null || !this._trustRecordsSyncUnsub) return
+    if (this._verificationsRetryTimeout !== null || !this._trustRecordsSyncUnsub) return
+    if (this._verificationsKnown && !this.trustRecords.publicationToken()) return
     this._verificationsRetryTimeout = setTimeout(() => {
       this._verificationsRetryTimeout = null
       void this.syncVerificationsFromServer()
@@ -2566,11 +2622,29 @@ export abstract class OpenPGPPluginBase implements E2EEPlugin {
     this._syncingFromRemoteCount++
     try {
       if (remote.version > local) {
-        const before = new Set(Object.keys(this.trustRecords.verifiedSets()))
-        this.recordDecisions(planVerifiedSetsUpdate(remote.sets, this.trustRecords.verifiedSets()))
+        const verified = this.trustRecords.verifiedSets()
+        const before = new Set(Object.keys(verified))
+        const pending = this.trustRecords.pendingPublications()
+        const refused = remote.refused ?? {}
+        // Apply the whole decision set together, before approving other
+        // active keys. A refusal supersedes a verification removal's usual
+        // TOFU fallback. Never undo a local refusal or a pending decision.
+        const changes = planVerifiedSetsUpdate(remote.sets, verified).filter(({ peer, fingerprint, decision }) =>
+          this.trustRecords.decisionOf(peer, fingerprint) !== 'untrusted' &&
+          !(decision === 'verified' && pending[peer]?.includes(fingerprint)) &&
+          !refused[peer]?.includes(fingerprint),
+        )
+        for (const [peer, fingerprints] of Object.entries(refused)) {
+          if (peer === ownJid) continue
+          for (const fingerprint of fingerprints) {
+            if (pending[peer]?.includes(fingerprint)) continue
+            changes.push({ peer, fingerprint, decision: 'untrusted' })
+          }
+        }
+        this.recordDecisions(changes)
         holdListed()
         for (const peer of Object.keys(remote.sets)) {
-          if (!before.has(peer)) this.approveUnrecordedActiveKeys(peer)
+          if (!before.has(peer) && this.trustRecords.hasVerified(peer)) this.approveUnrecordedActiveKeys(peer)
         }
         this.trustRecords.setSyncVersion(remote.version)
       } else {
@@ -2585,14 +2659,25 @@ export abstract class OpenPGPPluginBase implements E2EEPlugin {
     }
   }
 
-  /** The keys held here, by contact; our own account's keys are never held. */
+  private contactRefusals(): Record<string, string[]> {
+    const refused = this.trustRecords.refusedKeys()
+    if (this.ctx) delete refused[getBareJid(this.ctx.account.jid)]
+    return refused
+  }
+
+  /** Older readers need a hold for each refused key too. */
   private ownHolds(): Record<string, string[]> {
     const ownJid = this.ctx ? getBareJid(this.ctx.account.jid) : null
-    return Object.fromEntries(Object.entries(this.trustRecords.heldKeys()).filter(([peer]) => peer !== ownJid))
+    const blocked = unionKeyLists(this.trustRecords.heldKeys(), this.contactRefusals())
+    return Object.fromEntries(Object.entries(blocked).filter(([peer]) => peer !== ownJid))
   }
 
   /** Whether `list` lacks a key held on the account's devices, as this device knows them. */
   private listLacksHolds(list: VerificationSetsSnapshot): boolean {
+    // A previous client can preserve the hold but omit its reason.
+    if (Object.entries(this.contactRefusals()).some(([peer, fps]) =>
+      fps.some(fp => !list.refused?.[peer]?.includes(fp)),
+    )) return true
     const listed = parseKeyLists(list.held ?? {})
     return Object.entries(this.accountHoldsToPublish(this.trustRecords.verifiedSets())).some(([peer, fps]) =>
       fps.some((fp) => !listed[peer]?.includes(fp)),
@@ -2626,7 +2711,9 @@ export abstract class OpenPGPPluginBase implements E2EEPlugin {
       this._publishVerificationTimeout = null
       const ctx = this.ctx
       if (!this.ownBundle || !ctx || !this._trustRecordsSyncUnsub) return
-      void this.publishVerificationSetsNow(ctx, this.ownKeyFreshness(this.ownBundle)).catch(() => {})
+      void this.publishVerificationSetsNow(ctx, this.ownKeyFreshness(this.ownBundle)).catch(() => {
+        if (this.ctx === ctx && this.trustRecords.publicationToken()) this.scheduleVerificationsRetry()
+      })
     }, 500)
   }
 
@@ -2650,9 +2737,15 @@ export abstract class OpenPGPPluginBase implements E2EEPlugin {
       return
     }
     const nextVersion = Math.max(this.trustRecords.syncVersion(), 0) + 1
-    this.trustRecords.setSyncVersion(nextVersion)
+    const token = this.trustRecords.publicationToken()
+    this.trustRecords.setSyncVersion(nextVersion, true)
     await this.trustRecords.flush()
-    if (!current()) return
+    if (!current() || this.trustRecords.syncVersion() !== nextVersion ||
+        this.trustRecords.publicationToken() !== token) return
+    if (this.trustRecords.savedState().syncVersion() !== nextVersion) {
+      this.scheduleVerificationsRetry()
+      return
+    }
     const sets = this.trustRecords.verifiedSets()
     const held = this.accountHoldsToPublish(sets)
     await publishVerificationSets(
@@ -2662,14 +2755,16 @@ export abstract class OpenPGPPluginBase implements E2EEPlugin {
       sets,
       nextVersion,
       held,
+      this.contactRefusals(),
     )
-    if (!current()) return
+    if (!current() || this.trustRecords.syncVersion() !== nextVersion) return
     this.trustRecords.adoptSets()
     // What the account's devices now read, with what another device's list
     // added meanwhile; a key verified since needs no hold.
     this.trustRecords.setAccountHolds(
       withoutVerified(unionKeyLists(held, this.trustRecords.accountHolds()), this.trustRecords.verifiedSets()),
     )
+    await this.trustRecords.acknowledgePublication(token)
   }
 
   // ---------------------------------------------------------------------------
@@ -3280,7 +3375,14 @@ export abstract class OpenPGPPluginBase implements E2EEPlugin {
 
   private setPeerCerts(peer: BareJID, certs: CachedPeerCert[]): void {
     const waitingBefore = this.waitingKeys(peer)
-    const changed = !peerCertSetsEqual(this.peerKeys.get(peer) ?? [], certs)
+    const previous = this.peerKeys.get(peer) ?? []
+    const active = new Set(activeFingerprints(certs))
+    // Only a definitive refresh reaches this point. Include retired cache
+    // entries from earlier versions, even when re-announced in this refresh.
+    this.trustRecords.holdReturns(peer, previous
+      .filter(cert => !cert.active || !active.has(cert.fingerprint))
+      .map(cert => cert.fingerprint))
+    const changed = !peerCertSetsEqual(previous, certs)
     this.peerKeys.set(peer, certs)
     this.persistPeerKeyCache()
     // A key waiting for a decision is saved as held, so its hold does not
@@ -3397,7 +3499,9 @@ export abstract class OpenPGPPluginBase implements E2EEPlugin {
    * {@link ensureFreshKeyset} populates it before the first send.
    */
   private getOwnAnnouncedPublics(): string[] {
-    return this.getUsedPeerPublics(getBareJid(this.requireCtx().account.jid))
+    const own = getBareJid(this.requireCtx().account.jid)
+    // An incomplete refresh cannot authorize any cached sibling.
+    return this.isCurrentPeerKeysetFresh(own) ? this.getUsedPeerPublics(own) : []
   }
 
   /**
@@ -3407,7 +3511,14 @@ export abstract class OpenPGPPluginBase implements E2EEPlugin {
    * contacts).
    */
   private activeKeyStandings(peer: BareJID, certs?: CachedPeerCert[]): Array<{ cert: CachedPeerCert; standing: KeyStanding }> {
-    return this.keyStandings(peer, true, certs).filter((k) => k.cert.active)
+    return this.keyStandings(peer, true, certs).filter(k => k.cert.active).map(key => {
+      // Keep historical signature trust and synced decisions separate from
+      // permission to encrypt. Advisory attachment probes use this path too.
+      if (key.standing.used && this.trustRecords.isReturnPending(peer, key.cert.fingerprint)) {
+        return { cert: key.cert, standing: keyStanding('held', true) }
+      }
+      return key
+    })
   }
 
   /**
@@ -3707,14 +3818,15 @@ export abstract class OpenPGPPluginBase implements E2EEPlugin {
     const ownBareJid = getBareJid(ctx.account.jid)
     const isSelfChat = peer === ownBareJid
     const peerPublics = await this.outboundPeerKeys(peer)
+    const peerGeneration = this.peerRefreshGenerations.get(peer)
 
     // Also fan out to our OWN announced siblings so every one of our devices can
     // read this outgoing message. Self-chat needs no extra set — the peer IS our
     // own keyset (the dedup below collapses the union).
-    let recipients = [...peerPublics]
+    let siblings: string[] = []
     if (!isSelfChat) {
       const ownFresh = await this.ensureFreshKeyset(ownBareJid)
-      recipients.push(...this.getOwnAnnouncedPublics())
+      siblings = this.getOwnAnnouncedPublics()
       if (ownFresh === 'incomplete') {
         // Degraded send: the local cert is always a recipient (appended in Rust),
         // so the author + this device always decrypt; a sibling omitted here can
@@ -3727,7 +3839,22 @@ export abstract class OpenPGPPluginBase implements E2EEPlugin {
         )
       }
     }
-    recipients = [...new Set(recipients)] // dedup (matters when peer JID == own JID)
+    const recipients = [...new Set([...peerPublics, ...siblings])]
+    const ownGeneration = this.peerRefreshGenerations.get(ownBareJid)
+    const ownBundle = this.ownBundle
+    const matches = (current: string[], expected: string[]) =>
+      current.length === expected.length && current.every((key, index) => key === expected[index])
+    // PEP may invalidate a list before its replacement arrives. Local trust
+    // decisions can change the usable subset without changing the list.
+    const assertCurrent = () => {
+      if (this.ctx !== ctx || this._ownKeyConflict || this.ownBundle !== ownBundle ||
+          peerGeneration !== this.peerRefreshGenerations.get(peer) || !this.isCurrentPeerKeysetFresh(peer) ||
+          ownGeneration !== this.peerRefreshGenerations.get(ownBareJid) ||
+          !matches(this.getUsedPeerPublics(peer), peerPublics) || (!isSelfChat && !matches(this.getOwnAnnouncedPublics(), siblings))) {
+        throw new E2EEPluginError('transient', 'strategy-unavailable', 'OpenPGP recipients changed before send')
+      }
+    }
+    assertCurrent()
 
     const payloadXml = new TextDecoder().decode(plaintext)
     const envelope = wrapForSigncrypt({
@@ -3740,6 +3867,7 @@ export abstract class OpenPGPPluginBase implements E2EEPlugin {
       recipients,
       envelope,
     )
+    assertCurrent()
 
     const stanzaElement: XMLElementData = {
       name: 'openpgp',
@@ -3748,6 +3876,7 @@ export abstract class OpenPGPPluginBase implements E2EEPlugin {
     }
     return {
       protocolId: OPENPGP_DESCRIPTOR.id,
+      assertCurrent,
       stanzaElement,
       fallbackBody: '[OpenPGP-encrypted message]',
     }
@@ -4003,6 +4132,17 @@ export abstract class OpenPGPPluginBase implements E2EEPlugin {
     return this.evaluatePeerTrust(peer)
   }
 
+  hasPriorTrust(peer: BareJID): boolean {
+    if (!this.trustRecordsReadable || this._trustState.status === 'compromised') {
+      throw new E2EEPluginError('transient', 'strategy-unavailable', 'Cannot check prior OpenPGP trust')
+    }
+    // Keep retired certificates out of recipient selection. Explicit decisions
+    // also survive loss of the public certificate cache.
+    return !!this.peerKeys.get(peer)?.length || this.everSupported.has(peer) ||
+      this.trustRecords.hasPendingReturns(peer) ||
+      Object.keys(this.trustRecords.decisionsView(peer)).length > 0
+  }
+
   async getDeviceTrust(peer: BareJID, _deviceId: string): Promise<TrustState> {
     return this.evaluatePeerTrust(peer)
   }
@@ -4059,6 +4199,8 @@ export abstract class OpenPGPPluginBase implements E2EEPlugin {
       trust: standing.trust,
       usedForEncryption: standing.used,
       ...(standing.notUsedReason ? { notUsedReason: standing.notUsedReason } : {}),
+      ...(standing.notUsedReason === 'awaiting-decision' && this.trustRecords.isReturnPending(peer, cert.fingerprint)
+        ? { decisionReason: 'returning-device' as const } : {}),
       allowedDecisions: [...standing.allowedDecisions],
     }))
     const listed = (fp: string) => out.findIndex((i) => normalizeFingerprint(i.id) === normalizeFingerprint(fp))
@@ -4113,6 +4255,7 @@ export abstract class OpenPGPPluginBase implements E2EEPlugin {
    * one the storage refuses is taken back, and the promise rejects.
    */
   async setIdentityTrust(peer: BareJID, id: string, decision: IdentityTrustDecision): Promise<void> {
+    const generation = this.peerRefreshGenerations.get(peer)
     const sameKey = (i: PeerIdentity) => normalizeFingerprint(i.id) === normalizeFingerprint(id)
     // The user decided about a key that waited for the move of an earlier
     // version's trust data (see `completeDeferredMigration`).
@@ -4126,7 +4269,8 @@ export abstract class OpenPGPPluginBase implements E2EEPlugin {
     if (!identity) throw new Error(`${this.pluginName()}: unknown identity for ${peer}`)
     const recorded = this.trustRecords.decisionOf(peer, identity.fingerprint)
     // A decision the key already has, recorded or not, changes nothing.
-    if (recorded === decision || (recorded === undefined && identity.trust === decision)) return
+    const returning = this.trustRecords.isReturnPending(peer, identity.fingerprint)
+    if (!returning && (recorded === decision || (recorded === undefined && identity.trust === decision))) return
     // The move just gave the key an earlier decision the user did not see:
     // replacing it, such as removing a verification, needs a second look.
     if (decidedWhileMoveWaited && recorded !== undefined && recorded !== 'held') {
@@ -4147,6 +4291,12 @@ export abstract class OpenPGPPluginBase implements E2EEPlugin {
       await this.saveUserDecisions([{ peer, fingerprint: identity.fingerprint, decision: null }])
       return
     }
+    const checkReturn = () => {
+      if (returning && (generation !== this.peerRefreshGenerations.get(peer) || !this.isCurrentPeerKeysetFresh(peer))) {
+        throw new E2EEPluginError('transient', 'strategy-unavailable', 'OpenPGP key list changed during confirmation')
+      }
+    }
+    checkReturn()
     const changes: KeyDecisionChange[] = [{ peer, fingerprint: identity.fingerprint, decision }]
     if (decision === 'verified' && !this.trustRecords.hasVerified(peer) && this._verificationsKnown) {
       changes.push(
@@ -4156,6 +4306,10 @@ export abstract class OpenPGPPluginBase implements E2EEPlugin {
       )
     }
     await this.saveUserDecisions(changes)
+    if (returning && decision !== 'untrusted') {
+      checkReturn()
+      await this.trustRecords.confirmReturn(peer, identity.fingerprint)
+    }
   }
 
   /**
@@ -4165,6 +4319,9 @@ export abstract class OpenPGPPluginBase implements E2EEPlugin {
    * covering it would report the stored trust state as changed.
    */
   private async saveUserDecisions(changes: readonly KeyDecisionChange[]): Promise<void> {
+    if (this.ctx?.storage.applyBatch && !this.trustStateAccepted()) {
+      throw new Error('OpenPGP trust data must be checked before saving a decision.')
+    }
     try {
       await this.trustRecords.saveDecisions(this.withWaitingKeysHeld(changes))
     } catch (err) {

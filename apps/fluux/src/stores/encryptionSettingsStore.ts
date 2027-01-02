@@ -40,7 +40,23 @@ interface EncryptionSettingsState {
    */
   registrationError: E2EERegistrationFailure | null
   notifyPluginRegistrationFailed: (failure: E2EERegistrationFailure) => void
+  /**
+   * A retry of the OpenPGP setup started from Settings, from its start until it settles, and then
+   * why it failed if it did. Settings can close and open again while it runs, so the attempt holds
+   * this, not the panel.
+   */
+  keyRetry: KeyRetry | null
   rehydrate: () => void
+}
+
+export interface KeyRetry {
+  account: string
+  /** The E2EE manager the attempt runs on; another manager means another session. */
+  manager: object
+  /** OpenPGP is registering again. Whether the device already holds a key is not known yet. */
+  registering: boolean
+  /** Why the settled attempt failed, as a translation key; the next attempt replaces it. */
+  failed?: string
 }
 
 const STORAGE_KEY_BASE = 'fluux-e2ee-openpgp-enabled'
@@ -49,6 +65,11 @@ const OMEMO_STORAGE_KEY_BASE = 'fluux-e2ee-omemo-enabled'
 function omemoPreferenceKey(account = getStorageScopeJid()): string | undefined {
   const identity = account && knownSealedAccountIdentity(account)
   return identity ? buildScopedStorageKey(OMEMO_STORAGE_KEY_BASE, identity) : undefined
+}
+
+export function forgetOmemoOptIn(account: string): void {
+  const key = omemoPreferenceKey(account)
+  if (key) localStorage.removeItem(key)
 }
 
 export function loadOmemoEnabled(account = getStorageScopeJid()): boolean {
@@ -138,6 +159,7 @@ export const useEncryptionSettingsStore = create<EncryptionSettingsState>((set) 
     set((s) => ({ pluginRegisteredAt: s.pluginRegisteredAt + 1, registrationError: null })),
   registrationError: null,
   notifyPluginRegistrationFailed: (failure) => set({ registrationError: failure }),
+  keyRetry: null,
   rehydrate: () => {
     const openpgpEnabled = loadOpenpgpEnabled()
     const omemoEnabled = loadOmemoEnabledForDisplay()
@@ -153,6 +175,13 @@ export const useEncryptionSettingsStore = create<EncryptionSettingsState>((set) 
  */
 export function isOpenpgpEnabled(): boolean {
   return useEncryptionSettingsStore.getState().openpgpEnabled
+}
+
+/** Before registration, the UI may not have rehydrated this account yet. */
+export function requiresOpenpgpCheck(account: string): boolean {
+  if (getStorageScopeJid() === account && isOpenpgpEnabled()) return true
+  const saved = localStorage.getItem(buildScopedStorageKey(STORAGE_KEY_BASE, account))
+  return (saved ?? localStorage.getItem(STORAGE_KEY_BASE)) === '1'
 }
 
 export function refreshOmemoEnabled(): void {

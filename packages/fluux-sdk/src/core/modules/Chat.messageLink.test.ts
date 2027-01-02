@@ -665,8 +665,9 @@ describe('shared room message references', () => {
 
         it('keeps the private quote marker and the link when a room forward is edited', async () => {
           const h = harness()
-          const stored = row({ forwarded: undefined, references: quotedRefs.map(ref => ({ ...ref, forwardFallback: mark })) })
-          h.stores.room.getMessage = vi.fn(() => stored) as unknown as typeof h.stores.room.getMessage
+          const stored = row({ forwarded: undefined, from: `${room}/Alice`, isOutgoing: true, references: quotedRefs.map(ref => ({ ...ref, forwardFallback: mark })) })
+          Object.assign(h.stores.room, { getMessageByReference: vi.fn(async () => stored) })
+          h.stores.room.getRoom = vi.fn(() => ({ jid: room, nickname: 'Alice' })) as unknown as typeof h.stores.room.getRoom
           (h.chat as unknown as { conversationKind: () => string }).conversationKind = () => 'groupchat'
           const newBody = `Edited\n${quoted}${link}`
           await h.chat.sendCorrection(room, 'm1', newBody)

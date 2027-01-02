@@ -2585,6 +2585,47 @@ describe('WebOpenPGPPlugin', () => {
         ])
       }
 
+      it('keeps verification on the primary fingerprint when the peer rotates its encryption subkey', async () => {
+        const { generateKey, readMessage } = await import('openpgp')
+        const { shared, alice } = await buildCrossPublishedPair()
+        const peer = 'carol@example.com'
+        const { privateKey } = await generateKey({
+          type: 'ecc', curve: 'curve25519Legacy', userIDs: [{ name: 'xmpp:' + peer }],
+          date: new Date(Date.now() - 60_000), format: 'object',
+        })
+        const fingerprint = privateKey.getFingerprint().toUpperCase()
+        const announce = (key: typeof privateKey) => announceKeys(shared, peer, [{
+          fingerprint, publicArmored: key.toPublic().armor(), keychainBacked: false,
+        }])
+        announce(privateKey)
+        await alice.plugin.probePeer(peer)
+        await alice.plugin.setIdentityTrust(peer, fingerprint, 'verified')
+        const handle = await alice.plugin.openConversation({ kind: 'direct', peer })
+        const recipients = async () => {
+          const payload = await alice.plugin.encrypt(handle, encodeBody('private'))
+          const binaryMessage = Uint8Array.from(atob(String(payload.stanzaElement.children[0])), c => c.charCodeAt(0))
+          const message = await readMessage({ binaryMessage })
+          return message.getEncryptionKeyIDs().map(id => id.toHex())
+        }
+        const previous = (await privateKey.getEncryptionKey()).getKeyID().toHex()
+        expect(await recipients()).toContain(previous)
+
+        const rotated = await privateKey.addSubkey({ type: 'ecc', curve: 'curve25519Legacy', sign: false })
+        const current = (await rotated.getEncryptionKey()).getKeyID().toHex()
+        expect(current).not.toBe(previous)
+        expect(rotated.getFingerprint().toUpperCase()).toBe(fingerprint)
+        announce(rotated)
+        alice.plugin.onPeerKeysChanged(peer)
+        await vi.waitFor(async () => {
+          const ids = await recipients()
+          expect(ids).toContain(current)
+          expect(ids).not.toContain(previous)
+        })
+        expect(await alice.plugin.listPeerIdentities(peer)).toMatchObject([
+          { fingerprint, trust: 'verified', usedForEncryption: true },
+        ])
+      })
+
       it('a verified contact with real certificates: its new key waits, then is approved', async () => {
         const { shared, alice } = await buildCrossPublishedPair()
         const k1 = await realKeyFor('carol@example.com', 'carol-one-pp')

@@ -5,6 +5,7 @@ import { E2EEPluginError } from '@fluux/sdk'
 import { setPlatformForTesting } from '@/platform'
 import { nativeShareInbox } from '@/utils/shareInbox'
 import { sharedPhoto } from '@/utils/nativePhoto'
+import { setRoomOmemo } from '@/e2ee/roomOmemoPolicy'
 import { ShareInbox } from './ShareInbox'
 import type { ShareInbox as InboxAPI } from '@/utils/shareInbox'
 
@@ -86,6 +87,28 @@ describe('imported shares', () => {
     const send = await screen.findByRole('button', { name: 'Send https://fluux.io' })
     expect(send).toBeDisabled()
     expect(mocks.upload).not.toHaveBeenCalled()
+  })
+
+  it('blocks shared files before upload in a protected room', async () => {
+    const jid = 'room@example.com'
+    rooms.set(jid, { jid, name: 'Room', joined: true })
+    const api = inbox()
+    vi.mocked(api.file).mockResolvedValue(new File(['x'], 'test.pdf'))
+    setRoomOmemo(mocks.account, jid, true)
+    // Room protection exists on desktop only, where macOS receives shared files.
+    const restorePlatform = setPlatformForTesting({ shell: 'desktop', os: 'macos' })
+    const { unmount } = render(<ShareInbox api={api} />)
+    try {
+      fireEvent.click(await screen.findByRole('button', { name: 'Room' }))
+      const send = await screen.findByRole('button', { name: 'Send https://fluux.io' })
+      expect(send).toBeDisabled()
+      fireEvent.click(send)
+      expect(mocks.upload).not.toHaveBeenCalled()
+    } finally {
+      unmount()
+      restorePlatform()
+      setRoomOmemo(mocks.account, jid, false)
+    }
   })
 
   it('uploads and publicly sends an imported file to the selected room', async () => {

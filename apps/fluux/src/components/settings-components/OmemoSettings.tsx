@@ -4,7 +4,8 @@ import { E2EEPluginError, getBareJid, getStorageScopeJid, useConnectionStatus, u
 import { ConfirmDialog } from '@/components/ConfirmDialog'
 import { SettingsSection } from '@/components/ui/SettingsSection'
 import { Toggle } from '@/components/ui/Toggle'
-import { resolveOmemoSendPolicy } from '@/e2ee/omemoSendPolicy'
+import { retryKeychainAccess } from '@/e2ee/keychainAccess'
+import { resolveOmemoSendPolicy } from '@/e2ee/encryptionSendPolicy'
 import { getOmemoAvailability, supportsOmemoEndpoint, type OmemoAvailability } from '@/e2ee/omemoAvailability'
 import { eraseSealedAccount, watchLinuxOmemoStorageMode, type LinuxOmemoStorageMode } from '@/e2ee/TauriKeychainStorageBackend'
 import { pauseOmemoPublicationForErasure, registerOmemo, resumeOmemoMaintenance, turnOffOmemo, unregisterOmemoForAccount } from '@/e2ee/registerOmemo'
@@ -66,10 +67,7 @@ export function OmemoSettings() {
       if (value) {
         const manager = client.e2ee
         if (refused) {
-          const { invoke } = await import('@tauri-apps/api/core')
-          if (!manager || client.e2ee !== manager || getStorageScopeJid() !== account) return
-          await invoke('e2ee_store_retry_keychain_access', { account })
-          if (client.e2ee !== manager || getStorageScopeJid() !== account || !useEncryptionSettingsStore.getState().omemoEnabled) return
+          if (!account || !await retryKeychainAccess(client, account, () => useEncryptionSettingsStore.getState().omemoEnabled)) return
         }
         await resolveOmemoSendPolicy(account)
         if (!manager || client.e2ee !== manager || getStorageScopeJid() !== account) return
@@ -145,7 +143,8 @@ export function OmemoSettings() {
           </div>
           {enabled && !registered && failure && availability === 'available' && (
             <div className="mt-2 text-sm text-fluux-error" role="status">
-              {refused ? t('settings.encryption.keychainRetry.failed') : t(`${key}.failure.${failure.code}`, { defaultValue: t(`${key}.activateFailed`) })}{' '}
+              {failure.code === 'e2ee-store-missing' ? t('settings.encryption.storeMissing')
+                : refused ? t('settings.encryption.keychainRetry.failed') : t(`${key}.failure.${failure.code}`, { defaultValue: t(`${key}.activateFailed`) })}{' '}
               <button type="button" className="underline" disabled={busy || !online} onClick={() => void setEnabled(true)}>
                 {refused ? t('settings.encryption.keychainRetry.action') : t('settings.encryption.omemoDevices.retry')}
               </button>

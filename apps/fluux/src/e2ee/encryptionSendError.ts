@@ -1,6 +1,12 @@
 import { E2EEEncryptionRequiredError, isE2EEPluginError } from '@fluux/sdk'
 
-export function encryptionUnavailableCopy(reason?: 'strategy-unavailable'): { title: string; description?: string } {
+export type EncryptionUnavailableReason = 'strategy-unavailable' | 'keychain' | 'registration'
+
+export function encryptionUnavailableCopy(reason?: EncryptionUnavailableReason): { title: string; description?: string } {
+  if (reason === 'keychain') {
+    return { title: 'chat.encryption.keyLocked', description: 'settings.encryption.keychainRetry.locked' }
+  }
+  if (reason === 'registration') return { title: 'contacts.encryption.unavailableNowTitle' }
   return reason === 'strategy-unavailable'
     ? { title: 'contacts.encryption.unavailableNowTitle' }
     : { title: 'contacts.encryption.listErrorTitle', description: 'contacts.encryption.listErrorDescription' }
@@ -25,7 +31,7 @@ export function encryptionSendErrorKey(err: unknown): string | null {
       case 'strategy-unavailable':
         return encryptionUnavailableCopy(err.code).title
       case 'peer-keys-awaiting-decision':
-        return 'chat.encryption.sendBlockedKeyChanged'
+        return 'contacts.encryption.needsDecisionDescription'
       case 'peer-keys-trust-pending':
         return 'chat.encryption.sendBlockedTrustPending'
       case 'peer-keys-distrusted':

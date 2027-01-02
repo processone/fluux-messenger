@@ -1,3 +1,4 @@
+import { isRoomOmemo, roomOutgoing } from '../e2ee/roomOmemo'
 import { PendingTexts } from './pendingTexts'
 import { BurstReceipts } from './burstReceipts'
 import { isUnconfirmedDelivery, UNCONFIRMED_DELIVERY_ERROR } from '../../utils/xmppError'
@@ -121,7 +122,7 @@ import { parseMessageContent, parseForwardedCopy, parseOgpFastening, applyRetrac
 import { getDomain } from '../jid'
 import { logInfo, logError as logErr } from '../logger'
 import {
-  decryptStanzaInPlace,
+  decryptStanzaInPlace, deferRoomOmemo,
   dropUnauthenticatedLegacyExtensions,
   deriveConversationContext,
   isPresenceHiddenFrom,
@@ -1391,7 +1392,7 @@ export class MAM extends BaseModule {
               continue
             }
             const forwardedDelayEl = forwarded.getChild('delay', NS_DELAY)
-            await this.decryptArchiveEntryIfNeeded(messageEl, roomJid, 'room', delayStamp(forwardedDelayEl))
+            await this.decryptArchiveEntryIfNeeded(messageEl, roomJid, 'room', delayStamp(forwardedDelayEl), archiveId)
             session.assertCurrent()
             if (this.collectModification(messageEl, modifications, (from) => from, forwardedDelayEl, roomJid, archiveId)) {
               continue
@@ -1746,7 +1747,7 @@ export class MAM extends BaseModule {
 
       for (const { forwarded, messageEl, archiveId } of rawEntries) {
         const forwardedDelayEl = forwarded.getChild('delay', NS_DELAY)
-        await this.decryptArchiveEntryIfNeeded(messageEl, roomJid, 'room', delayStamp(forwardedDelayEl))
+        await this.decryptArchiveEntryIfNeeded(messageEl, roomJid, 'room', delayStamp(forwardedDelayEl), archiveId)
         session.assertCurrent()
         if (this.collectModification(messageEl, modifications, (from) => from, forwardedDelayEl, roomJid, archiveId)) {
           continue
@@ -3678,7 +3679,8 @@ export class MAM extends BaseModule {
       // live path's no-manager handling: stash an EME-tagged payload for
       // deferred retry so it self-heals (decrypts, or is tagged unsupported)
       // once a manager + plugin come online.
-      recordUnclaimedEME(messageEl, false, { peer, source: 'archive', entityKind })
+      if (isRoomOmemo(messageEl) && this.deps.requiresRoomOmemo) deferRoomOmemo(messageEl, peer, 'archive', { archiveId })
+      else recordUnclaimedEME(messageEl, false, { peer, source: 'archive', entityKind })
       return false
     }
     // Same helper the live path uses. The passed-in `peer` is kept as
@@ -3694,6 +3696,7 @@ export class MAM extends BaseModule {
     const finish = this.correctionReceipts.begin(messageEl)
     try {
       await decryptStanzaInPlace(messageEl, manager, peer, 'archive', {
+        archiveId, roomStore: this.deps.stores?.room,
         entityKind,
         isSelfOutgoing,
         presenceHidden: isPresenceHiddenFrom({ peer, isSelfOutgoing }, ownBareJid, this.deps.stores?.roster),
@@ -3925,8 +3928,8 @@ export class MAM extends BaseModule {
 
   private async resolveRoomArchiveEntries(entries: RawArchiveEntry[], roomJid: string, me: RoomSelf, watermarkCurrent: () => boolean): Promise<RoomMessage[]> {
     const session = this.captureQuery()
-    for (const { forwarded, messageEl } of entries) {
-      await this.decryptArchiveEntryIfNeeded(messageEl, roomJid, 'room', this.extractForwardedTimestamp(forwarded))
+    for (const { forwarded, messageEl, archiveId } of entries) {
+      await this.decryptArchiveEntryIfNeeded(messageEl, roomJid, 'room', this.extractForwardedTimestamp(forwarded), archiveId)
       session.assertCurrent()
     }
 
@@ -4000,7 +4003,7 @@ export class MAM extends BaseModule {
     if (!body && !messageEl.getChild('x', NS_OOB) && !hasPoll && !hasPollClosed && !hasEncryptedContent) return null
 
     const nick = getResource(from) || ''
-    const isOutgoing = isOwnRoomMessage(nick, messageEl.getChild('occupant-id', NS_OCCUPANT_ID)?.attrs.id, me)
+    const isOutgoing = roomOutgoing(messageEl) ?? isOwnRoomMessage(nick, messageEl.getChild('occupant-id', NS_OCCUPANT_ID)?.attrs.id, me)
     const roomAuthoredAt = readStashedAuthoredAt(messageEl)
     const parsed = parseMessageContent({
       messageEl,

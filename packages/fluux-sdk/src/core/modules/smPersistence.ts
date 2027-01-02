@@ -6,11 +6,12 @@
  * Connection.ts for independent testing and clearer boundaries.
  */
 
-import type { Client, SmOutboundQueueItem } from '@xmpp/client'
+import type { Client, Element, SmOutboundQueueItem } from '@xmpp/client'
 import type { StorageAdapter, JoinedRoomInfo, SessionState, SmResumptionState } from '../types'
 import type { ResolutionLogger } from './serverResolution'
 import { DEFAULT_SM_MAX_SECONDS, isWithinSmWindow, resolveSmWindowMs } from './smResumptionPolicy'
 import { NS_STANZA_ID } from '../namespaces'
+import { isRoomOmemo } from '../e2ee/roomOmemo'
 import { getResource } from '../jid'
 import { clearInboundAckCheckpoint, inboundAckStorageKey } from '../../utils/sessionStorageAdapter'
 import { raceDeadline } from '../../utils/deadline'
@@ -125,6 +126,8 @@ export interface SmPersistenceDeps {
   console: ResolutionLogger
   /** Resumption duration this client requests (seconds); caps any window kept locally. */
   requestSeconds?: number
+  /** An encrypted room message a new session leaves unconfirmed. It is never resent as it was. */
+  onRoomRetry?: (stanza: Element) => void
 }
 
 /** Result of loading SM state from storage. */
@@ -255,15 +258,20 @@ export class SmPersistence {
   /**
    * A new session started, so the server will not say what the old one received.
    * Everything still waiting becomes unconfirmed. An archived copy clears a
-   * message that did arrive.
+   * message that did arrive. An encrypted room message is reported instead, since
+   * it can only be sent again after fresh membership and device checks.
    */
   settleNewSession(): void {
+    const items = this.unacknowledged?.items ?? []
     const kept = this.unacknowledged
       ? unconfirmedMessagesIn(this.unacknowledged.id, this.unacknowledged.items, this.unacknowledged.acked)
       : []
     this.unacknowledged = null
     this.unconfirmed = this.withQueued(kept).map((message) =>
       message.session === undefined ? message : { id: message.id, to: message.to })
+    for (const { stanza } of items) {
+      if (stanza?.name === 'message' && isRoomOmemo(stanza)) this.deps.onRoomRetry?.(stanza)
+    }
   }
 
   /**

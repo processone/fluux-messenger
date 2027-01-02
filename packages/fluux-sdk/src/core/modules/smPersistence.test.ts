@@ -740,6 +740,26 @@ describe('SmPersistence', () => {
       expect(taken(sm)).toEqual(['m1'])
     })
 
+    // An encrypted room message is never resent as it was, so a new session offers it back.
+    it.each([
+      ['a refused resumption', (sm: SmPersistence) => sm.beginSession('session-2', 0, undefined)],
+      ['a new session without Stream Management', (sm: SmPersistence) => sm.settleNewSession()],
+    ])('offers back an encrypted room message kept in memory after %s', (_case, endSession) => {
+      const onRoomRetry = vi.fn()
+      const sm = new SmPersistence(createDeps({ onRoomRetry }))
+      const sealed = xml('message', { to: 'team@conference.example.com', type: 'groupchat', id: 'r1' },
+        xml('origin-id', { xmlns: 'urn:xmpp:sid:0', id: 'r1' }),
+        xml('encrypted', { xmlns: 'urn:xmpp:omemo:2' }))
+      sm.updateCache('session-1', 0, 2)
+      sm.keepUnacknowledged(client('session-1', 2, [chat('m1'), { stanza: sealed, stamp: '2026-11-22T10:00:00.000Z' }]) as never)
+
+      endSession(sm)
+
+      expect(onRoomRetry).toHaveBeenCalledOnce()
+      expect(onRoomRetry).toHaveBeenCalledWith(sealed)
+      expect(taken(sm)).toEqual(['m1'])
+    })
+
     it('reports a message once', () => {
       const sm = reloaded(4, [chat('m1')])
       sm.settleNewSession()

@@ -25,6 +25,7 @@ interface XmppClientAdaptationOptions {
     disableKeepalive?: boolean
     recoverableInbound(): number
     checkpointInboundAck(session: string, h: number): void
+    onRoomRetry?(stanza: Element): void
     onResumedQueue(session: string, h: number): void
     onFeatures(element: Element): void
     onInlineResumption(): void
@@ -75,7 +76,7 @@ export function installXmppClientAdaptations(
     patchSmAckQueue(sm)
     patchSmInboundCount(xmppClient)
     patchSmOutboundCount(xmppClient)
-    patchSmResumeQueue(xmppClient, options.streamManagement.onResumedQueue)
+    patchSmResumeQueue(xmppClient, options.streamManagement.onResumedQueue, options.streamManagement.onRoomRetry)
   }
   patchIncomingUnparsableAddress(xmppClient)
   patchSmEnabledBoundary(xmppClient)

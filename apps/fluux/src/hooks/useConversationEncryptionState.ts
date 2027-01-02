@@ -1,7 +1,10 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { isE2EEPluginError, useConnectionStatus, useXMPPContext } from '@fluux/sdk'
 import type { ConversationSecurity, E2EEManager, PeerIdentity, PeerIdentityGroup, TrustState } from '@fluux/sdk'
-import { anyEncryptionEnabled, useEncryptionSettingsStore } from '@/stores/encryptionSettingsStore'
+import type { EncryptionUnavailableReason } from '@/e2ee/encryptionSendError'
+import { OMEMO_ID } from '@/e2ee/omemoProtocolPreference'
+import { platform } from '@/platform'
+import { useEncryptionSettingsStore } from '@/stores/encryptionSettingsStore'
 
 /** Why an identity or certificate cannot receive messages, as the SDK reports it. */
 export interface EncryptionProblem {
@@ -13,11 +16,9 @@ export interface EncryptionProblem {
 /**
  * Per-conversation encryption status surfaced to the composer chip, the
  * header shield and the Security tab. The SDK computes it from the registered
- * protocols; the app holds no protocol branches.
+ * protocols. The app also tracks whether those protocols are ready.
  *
- * - `disabled`    — master toggle is off, we're not online, or the
- *                   conversation isn't a 1:1 chat (MUCs are not
- *                   E2EE-capable in this phase).
+ * - `disabled`    — encryption is off, disconnected or handled by the room UI.
  * - `checking`    — waiting for the SDK to answer for this conversation.
  * - `encrypted`   — messages are encrypted. `trust` is the SDK's aggregate over
  *                   the keys that receive messages. `fingerprint` is the key
@@ -78,13 +79,14 @@ export type ConversationEncryptionState =
   | { kind: 'blocked'; pinnedFingerprint: string; advertisedFingerprint: string }
   | {
       kind: 'unsupported'
+      protocolId?: string
       groups?: PeerIdentityGroup[]
       needsDecision?: true
       waiting?: number
       pending?: number
       listError?: { retry: () => void }
     }
-  | { kind: 'listUnavailable'; reason?: 'strategy-unavailable'; groups?: PeerIdentityGroup[]; retry: () => void }
+  | { kind: 'listUnavailable'; reason?: EncryptionUnavailableReason; groups?: PeerIdentityGroup[]; retry?: () => void }
   | { kind: 'rejected'; reasons: EncryptionProblem[]; groups?: PeerIdentityGroup[]; distrusted?: true }
   | { kind: 'keyLocked'; fingerprint?: string; groups?: PeerIdentityGroup[]; listError?: { retry: () => void } }
 
@@ -144,6 +146,7 @@ async function resolveState(manager: E2EEManager, peer: string, retry: () => voi
       return {
         kind: 'unsupported',
         needsDecision: true,
+        protocolId: security.protocolId,
         groups,
         ...(security.waiting > 0 ? { waiting: security.waiting } : {}),
         ...(security.pending > 0 ? { pending: security.pending } : {}),
@@ -219,9 +222,7 @@ async function resolveState(manager: E2EEManager, peer: string, retry: () => voi
  * decision or the own key's lock changed. The manager probes and caches, so a
  * repeated question is cheap.
  *
- * `conversationType` is required because MUC rooms must always render
- * as `disabled`: group-chat E2EE isn't wired yet and silently-unencrypted
- * MUC would be misleading.
+ * Room encryption has a separate membership and device coverage check.
  */
 export function useConversationEncryptionState(
   peerJid: string | null,
@@ -233,7 +234,11 @@ export function useConversationEncryptionState(
   // on unrelated connection churn (ownAvatar, reconnectAttempt, serverInfo, ...).
   const { status } = useConnectionStatus()
   const { client } = useXMPPContext()
-  const encryptionEnabled = useEncryptionSettingsStore(anyEncryptionEnabled)
+  const pgp = useEncryptionSettingsStore(s => s.openpgpEnabled)
+  const omemo = useEncryptionSettingsStore(s => s.omemoEnabled)
+  const omemoReady = useEncryptionSettingsStore(s => s.omemoRegistered)
+  const pgpError = useEncryptionSettingsStore(s => s.registrationError?.code)
+  const omemoError = useEncryptionSettingsStore(s => s.omemoRegistrationError?.code)
   // Changes when a plugin finishes registering, so the question is asked again
   // after async plugin init instead of staying `disabled`.
   const pluginRegisteredAt = useEncryptionSettingsStore((s) => s.pluginRegisteredAt)
@@ -244,12 +249,14 @@ export function useConversationEncryptionState(
   // we read. The manager keeps its reference for the session.
   const e2eeManager = client.e2ee ?? null
 
-  const applicable = encryptionEnabled && online && conversationType === 'chat' && !!peerJid && !!e2eeManager
-
-  // The SDK's last answer, tagged with the peer it answers for so a change of
-  // conversation shows `checking` rather than the previous contact's state.
-  const [answer, setAnswer] = useState<{ peer: string; state: ConversationEncryptionState } | null>(null)
+  const direct = (pgp || omemo) && conversationType === 'chat' && !!peerJid
+  const applicable = direct && online && !!e2eeManager
   const [revision, setRevision] = useState(0)
+  // Even the same peer and manager need a fresh answer after reconnect or unlock.
+  const query = useMemo(() => ({
+    applicable, e2eeManager, peerJid, pluginRegisteredAt, revision, pgp, omemo, omemoReady, pgpError, omemoError,
+  }), [applicable, e2eeManager, peerJid, pluginRegisteredAt, revision, pgp, omemo, omemoReady, pgpError, omemoError])
+  const [answer, setAnswer] = useState<{ query: typeof query; state: ConversationEncryptionState } | null>(null)
   const retry = useCallback(() => setRevision((r) => r + 1), [])
 
   useEffect(() => {
@@ -260,11 +267,11 @@ export function useConversationEncryptionState(
   }, [applicable, e2eeManager, peerJid])
 
   useEffect(() => {
-    if (!applicable || !e2eeManager || !peerJid) return
+    if (!query.applicable || !query.e2eeManager || !query.peerJid) return
     let cancelled = false
-    void resolveState(e2eeManager, peerJid, retry).then(
+    void resolveState(query.e2eeManager, query.peerJid, retry).then(
       (state) => {
-        if (!cancelled) setAnswer({ peer: peerJid, state })
+        if (!cancelled) setAnswer({ query, state })
       },
       // A failed question is not a correctness signal: we just cannot encrypt right now.
       (error: unknown) => {
@@ -272,15 +279,29 @@ export function useConversationEncryptionState(
         const state: ConversationEncryptionState = isE2EEPluginError(error) && error.code === 'strategy-unavailable'
           ? { kind: 'listUnavailable', reason: error.code, retry }
           : { kind: 'unsupported', listError: { retry } }
-        setAnswer({ peer: peerJid, state })
+        setAnswer({ query, state })
       },
     )
     return () => {
       cancelled = true
     }
-  }, [applicable, e2eeManager, peerJid, pluginRegisteredAt, revision, retry])
+  }, [query, retry])
 
-  if (!applicable) return { kind: 'disabled' }
-  if (answer === null || answer.peer !== peerJid) return { kind: 'checking' }
-  return answer.state
+  if (direct && (status === 'reconnecting' || status === 'verifying' || status === 'connecting')) return { kind: 'checking' }
+  if (!applicable || !e2eeManager) return { kind: 'disabled' }
+  if (answer?.query !== query) return { kind: 'checking' }
+  const { state } = answer
+  // Absence of a route is conclusive only once enabled plugins have started.
+  // Keep explicit plaintext choices and a usable alternative protocol intact.
+  const noRoute = (state.kind === 'unsupported' && !state.needsDecision) || state.kind === 'listUnavailable'
+  const waitingPgp = noRoute && pgp && !e2eeManager.getPlugin('openpgp')
+  const waitingOmemo = omemo && !omemoReady && (noRoute || (state.kind === 'encrypted' && state.protocolId === OMEMO_ID))
+  if (waitingPgp || waitingOmemo) {
+    const errors = [waitingPgp && pgpError, waitingOmemo && omemoError]
+    if (!errors.some(Boolean)) return { kind: 'checking' }
+    const keychain = platform().os === 'macos' && errors.some(code =>
+      code === 'e2ee-keychain-refused' || code === 'e2ee-keychain-unavailable')
+    return { kind: 'listUnavailable', reason: keychain ? 'keychain' : 'registration' }
+  }
+  return state
 }

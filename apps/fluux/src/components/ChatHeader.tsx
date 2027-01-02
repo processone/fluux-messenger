@@ -383,7 +383,7 @@ function EncryptionIcon({
   if (state.kind === 'checking') {
     return (
       <Tooltip content={t('chat.encryption.checking')} position="bottom">
-        <div className={`${btnClass} text-fluux-muted`} role="status" aria-live="polite">
+        <div className={`${btnClass} text-fluux-muted`} role="status" aria-label={t('chat.encryption.checking')} aria-live="polite">
           <Loader2 className="size-4 animate-spin" />
         </div>
       </Tooltip>

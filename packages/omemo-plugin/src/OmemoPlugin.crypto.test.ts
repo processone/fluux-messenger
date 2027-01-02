@@ -201,7 +201,9 @@ describe('OmemoPlugin encrypt/decrypt (SCE seam)', () => {
     }
     const aHandle = await alice.p.openConversation({ kind: 'direct', peer: 'bob@x' })
     const broken = (await bob.p.ensureIdentity()).devices![0]
-    await alice.p.repairSession(aHandle, 'bob@x', broken)
+    expect(await alice.p.repairSession(aHandle, 'bob@x', broken)).toBe(false)
+    expect(sent).toBeUndefined()
+    await alice.p.repairSession(aHandle, 'bob@x', broken, { userConfirmed: true })
     expect(sent).toBeDefined()
 
     const encryptedChild = sent!.children.find(

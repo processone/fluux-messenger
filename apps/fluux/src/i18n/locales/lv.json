@@ -275,6 +275,9 @@
                 "untrusted": "Neuzticama"
             },
             "notUsedReason": {
+                "new-key": "Jauna ierīces atslēga",
+                "changed-key": "Ierīces identitātes atslēga ir mainījusies",
+                "returning-device": "Noņemtā ierīce atkal ir sarakstā. Tās atgriešanās nav apstiprināta",
                 "awaiting-decision": "gaida jūsu lēmumu",
                 "distrusted": "jūs tai neuzticaties",
                 "no-key": "kontaktpersona to vairs nepublicē",
@@ -285,6 +288,8 @@
             },
             "trustButton": "Uzticēties šai atslēgai",
             "resetSession": "Atiestatīt sesiju",
+            "confirmRepair": "Labot sesiju",
+            "repairPrompt": "Vai tieši apmainīties ar atslēgām ar šo ierīci un sākt jaunu sesiju? Nelasāmie ziņojumi paliks nelasāmi.",
             "resetSessionDone": "Sākta jauna sesija. Ziņas, kuras iepriekš nevarēja atvērt, paliks nelasāmas.",
             "resetSessionFailed": "Neizdevās atiestatīt sesiju. Pārbaudiet savienojumu un mēģiniet vēlreiz.",
             "acceptDowngradeButton": "Atļaut vecāko OMEMO versiju",
@@ -294,6 +299,15 @@
         "requestsHeading": "Pieprasījumi"
     },
     "rooms": {
+        "omemoInfo": "Tikai teksts. Serveris redz dalībniekus un nosūtīšanas laiku.",
+        "omemoDisable": "Izslēgt OMEMO šai istabai šajā ierīcē? Turpmāk ziņas tiks sūtītas nešifrētas.",
+        "omemoProtocol": "Sūtīšanas protokols šajā ierīcē",
+        "omemoAuto": "Automātiski",
+        "omemoMismatch": "Šī ierīce neatbalsta izvēlēto versiju.",
+        "omemoMixed": "Sūtīšana apturēta, jo ierīcēm vajadzīgas dažādas OMEMO versijas.",
+        "omemoIncomplete": "Nevarēja apstiprināt, ka visi dalībnieki var saņemt šifrētas ziņas.",
+        "omemoRetryKept": "{{room}}: Piegāde nav apstiprināta. Varat mēģināt vēlreiz no istabas.",
+        "deliveryUnconfirmed": "{{room}}: Piegāde nav apstiprināta",
         "moderationSpam": "Surogātpasts: paslēpt sarunā",
         "moderationSpamHint": "Iemesls Spam pilnībā paslēpj ziņas Fluux. Ja norādīts cits iemesls vai tas nav norādīts, paliek paziņojums par izdzēsto ziņu.",
         "bulkModerationSender": "Dzēst vairākas {{nick}} ziņas…",
@@ -713,6 +727,7 @@
         "forwardDestination": "Saruna vai istaba",
         "forwardChoose": "Izvēlieties sarunu vai istabu",
         "forwardUnavailable": "Galamērķis nav pieejams",
+        "forwardOmemoRoom": "Saites un failus nevar pārsūtīt uz istabu, kurā ir ieslēgts OMEMO.",
         "forwardComment": "Komentārs (neobligāts)",
         "forwardSend": "Sūtīt",
         "forwardSending": "Sūta…",
@@ -1237,7 +1252,7 @@
                     "localFileExplanation": "Atslēga glabājas failā, ko aizsargā Linux failu piekļuves atļaujas, nevis sistēmas atslēgu saišķis."
                 },
                 "eraseAction": "Dzēst lokālos OMEMO datus",
-                "eraseWarning": "Šī konta OMEMO atslēgas, sesijas un uzticēšanās lēmumi ierīcē tiks neatgriezeniski dzēsti. Varat zaudēt piekļuvi nelasītām ziņām.",
+                "eraseWarning": "Šī konta OMEMO atslēgas, sesijas un uzticēšanās lēmumi ierīcē tiks neatgriezeniski dzēsti. Tikai šai ierīcei šifrētās ziņas var kļūt neatgriezeniski nelasāmas.",
                 "erased": "Šī konta lokālie OMEMO dati ir dzēsti.",
                 "eraseFailed": "Neizdevās dzēst šī konta lokālos OMEMO datus."
             },
@@ -1284,6 +1299,7 @@
             "statusLabel": "Statuss",
             "statusWaitingOnline": "Gaida savienojumu...",
             "statusGenerating": "Ģenerē jūsu atslēgu...",
+            "statusChecking": "Meklē jūsu atslēgu...",
             "statusReady": "Jūsu atslēga ir gatava un publicēta.",
             "unlockDialogRestoreTitle": "Atjaunot pilnīgu šifrēšanu",
             "unlockDialogRestoreBody": "Ievadiet esošo ieejas frāzi, lai šajā ierīcē atjaunotu atslēgu no servera dublējuma.",
@@ -1363,7 +1379,11 @@
             "recoveryPreviewInvalid": "Neizdevās pārbaudīt dublējuma priekšskatījumu. Neviena atslēga netika apstiprināta.",
             "recoveryErrorDetails": "Tehniskā informācija",
             "recoveryFailed": "Dublējumu neizdevās atjaunot.",
+            "storeMissing": "Trūkst vietējo uzticamības datu. Atjaunojiet tos un mēģiniet vēlreiz.",
+            "resetTrust": "Atiestatīt vietējo uzticamību",
+            "resetTrustWarning": "Noraidītās atslēgas var atkal saņemt jūsu ziņojumus. Jūsu privātā atslēga nemainīsies.",
             "keychainRetry": {
+                "locked": "Fluux nevar piekļūt macOS atslēgu saišķim. Atbloķējiet to un mēģiniet vēlreiz.",
                 "title": "Papildu: vēlreiz vaicāt atslēgu saišķim",
                 "body": "macOS liedza piekļuvi šai atslēgai atslēgu saišķī, tāpēc atslēga paliek bloķēta. Ja jums nav rezerves kopijas, varat vēl vienu reizi vaicāt macOS. macOS var prasīt pieteikšanās atslēgu saišķa paroli, kas var būt šī Mac iepriekšējā parole.",
                 "backupHint": "Ja jums ir rezerves kopijas kods vai rezerves kopijas fails, izmantojiet “{{action}}”.",
@@ -1596,6 +1616,9 @@
         "logOut": "Iziet",
         "logoutConfirm": "Vai tiešām vēlaties atvienoties?",
         "disconnect": "Atvienoties",
+        "omemoCacheWarning": "Pēc kešatmiņas notīrīšanas dažas šifrētas ziņas šajā ierīcē var kļūt neatgriezeniski nelasāmas. OMEMO atslēgas tiks saglabātas.",
+        "removeOmemoDevice": "Noņemt šo ierīci arī no servera OMEMO sarakstiem un dzēst tās atslēgas",
+        "omemoLogoutFailed": "Neizdevās noņemt visus OMEMO datus. Pārbaudiet savienojumu un mēģiniet vēlreiz.",
         "cleanLocalData": "Dzēst lokālos datus (ziņojumi, kešatmiņa)"
     },
     "changelog": {

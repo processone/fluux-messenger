@@ -71,6 +71,24 @@ export function createBackupRecoveryFixture() {
     return installed
   }
   const browserInvoke: InvokeFn = async <T>(cmd: string, args?: Record<string, unknown>) => {
+    if (cmd === 'openpgp_trust_read' || cmd === 'openpgp_trust_commit') {
+      const key = `__test_recovery_trust:${args!.account as string}`
+      const saved = JSON.parse(localStorage.getItem(key) ?? 'null') as { revision: number; entries: Record<string, string> } | null
+      if (cmd === 'openpgp_trust_read') return saved as T
+      const expected = args!.expected as number
+      const entries = args!.entries as Record<string, string>
+      const allowed = ['trust-records', 'trust-seal', 'trust-seal-next', 'trust-seal-written', 'legacy-seal-check', 'deferred-holds']
+      for (const [name, value] of Object.entries(entries)) {
+        if (!allowed.includes(name) || typeof value !== 'string' || value.length > 32 * 1024 * 1024) throw new Error('Invalid OpenPGP trust entry')
+        try {
+          if (btoa(atob(value)) !== value) throw new Error('Invalid base64')
+        } catch { throw new Error('Invalid OpenPGP trust entry') }
+      }
+      if ((saved?.revision ?? 0) !== expected) throw new Error('Stale OpenPGP trust revision')
+      const revision = expected + 1
+      localStorage.setItem(key, JSON.stringify({ revision, entries }))
+      return revision as T
+    }
     if (cmd === 'openpgp_has_persisted_key') return true as T
     if (cmd === 'openpgp_ensure_key') {
       if (installed) return installed as T

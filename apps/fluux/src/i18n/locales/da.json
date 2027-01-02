@@ -274,6 +274,9 @@
                 "untrusted": "Ikke betroet"
             },
             "notUsedReason": {
+                "new-key": "Ny enhedsnøgle",
+                "changed-key": "Enhedens identitetsnøgle er ændret",
+                "returning-device": "En fjernet enhed er på listen igen. Dens tilbagevenden er ikke bekræftet",
                 "awaiting-decision": "venter på din beslutning",
                 "distrusted": "du stoler ikke på den",
                 "no-key": "kontakten udgiver den ikke længere",
@@ -284,6 +287,8 @@
             },
             "trustButton": "Stol på denne nøgle",
             "resetSession": "Nulstil session",
+            "confirmRepair": "Reparer session",
+            "repairPrompt": "Vil du udveksle nøgler direkte med denne enhed for at starte en ny session? Ulæselige beskeder vil stadig være ulæselige.",
             "resetSessionDone": "En ny session er startet. Beskeder, der ikke kunne åbnes før, forbliver ulæselige.",
             "resetSessionFailed": "Kunne ikke nulstille sessionen. Kontrollér forbindelsen, og prøv igen.",
             "acceptDowngradeButton": "Tillad den ældre OMEMO-version",
@@ -293,6 +298,15 @@
         "requestsHeading": "Anmodninger"
     },
     "rooms": {
+        "omemoInfo": "Kun tekst. Serveren ser medlemmer og afsendelsestider.",
+        "omemoDisable": "Slå OMEMO fra for dette rum på denne enhed? Nye beskeder sendes ukrypteret.",
+        "omemoProtocol": "Afsendelsesprotokol på denne enhed",
+        "omemoAuto": "Automatisk",
+        "omemoMismatch": "Denne enhed understøtter ikke den valgte version.",
+        "omemoMixed": "Afsendelse sat på pause, da enhederne kræver forskellige OMEMO-versioner.",
+        "omemoIncomplete": "Det kunne ikke bekræftes, at alle medlemmer kan modtage krypterede beskeder.",
+        "omemoRetryKept": "{{room}}: Levering ikke bekræftet. Du kan prøve igen fra rummet.",
+        "deliveryUnconfirmed": "{{room}}: Levering ikke bekræftet",
         "moderationSpam": "Spam: skjul i samtalen",
         "moderationSpamHint": "Årsagen Spam skjuler beskeder helt i Fluux. Ved andre årsager eller ingen årsag vises en meddelelse om, at beskeden er slettet.",
         "bulkModerationSender": "Slet flere beskeder fra {{nick}}…",
@@ -711,6 +725,7 @@
         "forwardDestination": "Chat eller rum",
         "forwardChoose": "Vælg en chat eller et rum",
         "forwardUnavailable": "Destinationen er ikke tilgængelig",
+        "forwardOmemoRoom": "Links og filer kan ikke videresendes til et rum med OMEMO slået til.",
         "forwardComment": "Kommentar (valgfri)",
         "forwardSend": "Send",
         "forwardSending": "Sender…",
@@ -1234,7 +1249,7 @@
                     "localFileExplanation": "Nøglen ligger i en fil beskyttet af Linux-filtilladelser, ikke i systemets nøglering."
                 },
                 "eraseAction": "Slet lokale OMEMO-data",
-                "eraseWarning": "Dette sletter permanent kontoens OMEMO-nøgler, sessioner og tillidsvalg på denne enhed. Du kan miste adgangen til ulæste beskeder.",
+                "eraseWarning": "Dette sletter permanent kontoens OMEMO-nøgler, sessioner og tillidsvalg på denne enhed. Beskeder, der kun er krypteret til denne enhed, kan blive permanent ulæselige.",
                 "erased": "Denne kontos lokale OMEMO-data er slettet.",
                 "eraseFailed": "Kunne ikke slette denne kontos lokale OMEMO-data."
             },
@@ -1281,6 +1296,7 @@
             "statusLabel": "Status",
             "statusWaitingOnline": "Venter på forbindelse...",
             "statusGenerating": "Genererer din nøgle...",
+            "statusChecking": "Søger efter din nøgle...",
             "statusReady": "Din nøgle er klar og udgivet.",
             "unlockDialogRestoreTitle": "Gendan ende-til-ende-kryptering",
             "unlockDialogRestoreBody": "Angiv din eksisterende adgangssætning for at gendanne din nøgle på denne enhed fra din serverbagrundskopi.",
@@ -1360,7 +1376,11 @@
             "recoveryPreviewInvalid": "Forhåndsvisningen af sikkerhedskopien kunne ikke bekræftes. Ingen nøgle blev bekræftet.",
             "recoveryErrorDetails": "Tekniske detaljer",
             "recoveryFailed": "Sikkerhedskopien kunne ikke gendannes.",
+            "storeMissing": "Lokale tillidsdata mangler. Gendan dem, og prøv igen.",
+            "resetTrust": "Nulstil lokal tillid",
+            "resetTrustWarning": "Afviste nøgler kan modtage dine beskeder igen. Din private nøgle ændres ikke.",
             "keychainRetry": {
+                "locked": "Fluux kan ikke få adgang til macOS-nøgleringen. Lås den op, og prøv igen.",
                 "title": "Avanceret: spørg nøgleringen igen",
                 "body": "macOS afviste adgang til denne nøgle i nøgleringen, så nøglen forbliver låst. Hvis du ikke har nogen sikkerhedskopi, kan du spørge macOS én gang til. macOS beder måske om adgangskoden til din login-nøglering, som kan være en tidligere adgangskode til denne Mac.",
                 "backupHint": "Hvis du har en sikkerhedskopikode eller en sikkerhedskopifil, så brug „{{action}}“ i stedet.",
@@ -1593,6 +1613,9 @@
         "logOut": "Log ud",
         "logoutConfirm": "Er du sikker på, at du vil afbryde forbindelsen?",
         "disconnect": "Afbryd",
+        "omemoCacheWarning": "Hvis du rydder cachen, kan visse krypterede beskeder blive permanent ulæselige på enheden. Dine OMEMO-nøgler bevares.",
+        "removeOmemoDevice": "Fjern også enheden fra serverens OMEMO-lister, og slet dens nøgler",
+        "omemoLogoutFailed": "Fjernelsen af OMEMO blev ikke fuldført. Tjek forbindelsen, og prøv igen.",
         "cleanLocalData": "Ryd lokale data (beskeder, cache)"
     },
     "changelog": {

@@ -17,7 +17,7 @@ import type { NotifyLevel } from '../notifyLevel'
 import type { Message, Conversation } from './chat'
 import type { StoredMessage, StoredRoomMessage } from './message-internal'
 import type { Contact, PresenceShow, ProfileDetails } from './roster'
-import type { Room, RoomOccupant, RoomMember, RoomMessage, RoomAffiliation, RoomRole } from './room'
+import type { Room, RoomOccupant, RoomMember, OmemoRoomBlockReason, RoomMessage, RoomAffiliation, RoomRole } from './room'
 import type { RoomJoinReason } from '../errors'
 import type { ServerInfo } from './discovery'
 import type { SavedMessage } from './saved'
@@ -394,6 +394,14 @@ export interface ChatEvents {
 // ============================================================================
 
 export interface RoomEvents {
+  /**
+   * An encrypted room message was left unsent or unconfirmed by an interrupted
+   * connection. It is never resent as it was: a retry needs fresh room membership
+   * and encryption. `body` is its text, for the person to send again; it is absent
+   * when this session did not write the message.
+   */
+  'room:omemo-retry-required': { roomJid: string; id: string; body?: string }
+
   /** Room added or updated from bookmarks */
   'room:added': {
     room: Room
@@ -483,6 +491,8 @@ export interface RoomEvents {
   'room:message-updated': {
     roomJid: string
     messageId: string
+    /** The row the sender already resolved; the store then updates that row instead of resolving messageId. */
+    target?: RoomMessage
     correctionActor?: MessageActor
     onCorrectionMissing?: (reason?: 'refused') => void
     onCorrectionResolved?: (message: StoredRoomMessage, isCurrent: () => boolean) => void
@@ -659,6 +669,13 @@ export interface RoomEvents {
     /** The purged archive id the query was anchored on. */
     before: string
   }
+
+  /** Membership resolution only. Device coverage is checked separately. */
+  'room:omemo-recipients': { roomJid: string } & (
+    | { status: 'pending' }
+    | { status: 'ready'; count: number }
+    | { status: 'blocked'; reason: OmemoRoomBlockReason }
+  )
 
   /** Room member affiliations discovered (XEP-0045 admin query) */
   'room:members': {

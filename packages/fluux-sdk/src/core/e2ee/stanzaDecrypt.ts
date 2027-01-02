@@ -1,3 +1,4 @@
+import { isRoomOmemo, knownRoomText, markRoomAuthor, prepareRoomInput, type RoomInput, type RoomText } from './roomOmemo'
 import { createBadgeMessageKey } from '../../diagnostics/badgeIdentity'
 /**
  * Shared inbound-decrypt step for any message source.
@@ -262,6 +263,53 @@ export interface DecryptInPlaceResult {
   unsupportedEncryption?: { namespace: string; name: string }
 }
 
+type DecryptOptions = RoomInput & {
+  isSelfOutgoing?: boolean
+  presenceHidden?: boolean
+  canRepairRoomSession?: (author: string) => boolean
+  canRepairDirectSession?: () => boolean
+  archiveTimestamp?: Date
+  entityKind?: 'chat' | 'room'
+  onDecryptStart?: () => void
+}
+
+function waitForRoomAuthor(stanza: Element): DecryptInPlaceResult {
+  const encryptedPayloadXml = stanza.toString()
+  stashPayload(stanza, encryptedPayloadXml)
+  stanza.children = stanza.children.filter(c => typeof c !== 'string' && localName(c) !== 'encrypted')
+  stanza.children.push(xml('body', {}, COULD_NOT_DECRYPT_BODY))
+  const contentAvailability = { state: 'waiting' as const }
+  Object.assign(stanza, { [DECRYPTED_MARKER]: true, [CONTENT_AVAILABILITY_STASH]: contentAvailability })
+  return { attempted: false, contentAvailability, encryptedPayloadXml }
+}
+
+export function deferRoomOmemo(stanza: Element, room: string, source: InboundSource, options: RoomInput,
+  manager?: E2EEManager | null) {
+  // A host with no OMEMO support retains the ordinary unsupported-method hint.
+  if (manager && isUnsupportedNamespace(manager, OMEMO2_NAMESPACE)) {
+    recordUnclaimedEME(stanza, manager, { peer: room, source, entityKind: 'room' })
+    return
+  }
+  prepareRoomInput(stanza, room, source, options)
+  return waitForRoomAuthor(stanza)
+}
+
+// A live copy and a MAM page can overlap before either has reached the store.
+interface RoomRead {
+  result: DecryptInPlaceResult
+  text?: RoomText
+}
+const opening = new WeakMap<E2EEManager, Map<string, Promise<RoomRead>>>()
+
+function restoreRoomText(stanza: Element, text: RoomText): DecryptInPlaceResult {
+  stanza.children = stanza.children.filter(c => typeof c !== 'string' && localName(c) !== 'encrypted')
+  stanza.children.push(xml('body', {}, text.body))
+  restoreArchiveSignalContext(stanza, text.securityContext, text.authoredAt)
+  const contentAvailability = { state: 'ready' as const }
+  Object.assign(stanza, { [CONTENT_AVAILABILITY_STASH]: contentAvailability })
+  return { attempted: true, securityContext: text.securityContext, contentAvailability, authoredAt: text.authoredAt }
+}
+
 /**
  * Mutates `stanza` so that, if an E2EE plugin claims one of its children,
  * the stanza is decrypted in place and tagged with a security context.
@@ -289,10 +337,48 @@ export async function decryptStanzaInPlace(
   manager: E2EEManager,
   senderPeer: string,
   source: InboundSource = 'live',
-  options?: { isSelfOutgoing?: boolean; historicalDelivery?: boolean; presenceHidden?: boolean; archiveTimestamp?: Date; entityKind?: 'chat' | 'room'; onDecryptStart?: () => void },
+  options: DecryptOptions = {},
 ): Promise<DecryptInPlaceResult> {
-  // Observe the existing claim/decrypt path without calling plugins again or
-  // adding another asynchronous layer around their result.
+  if (isRoomOmemo(stanza) && !manager.roomOmemo) {
+    // The OMEMO plugin may be registered for direct chats; room text still shows the sender's fallback body.
+    const disposition = recordUnclaimedEME(stanza, true, { peer: senderPeer, source, entityKind: 'room' })
+    return disposition.kind === 'unsupported' ? { attempted: false, unsupportedEncryption: disposition.info } : { attempted: false }
+  }
+  if (!isRoomOmemo(stanza) || (!stanzaHasE2EEClaim(stanza, manager) && isUnsupportedNamespace(manager, OMEMO2_NAMESPACE))) {
+    return decryptContent(stanza, manager, senderPeer, source, options)
+  }
+  const { sender, id, origin } = prepareRoomInput(stanza, senderPeer, source, options)
+  if (!sender) return waitForRoomAuthor(stanza)
+  markRoomAuthor(stanza, sender === manager.getAccountJid())
+  const pending = opening.get(manager) ?? new Map<string, Promise<RoomRead>>()
+  opening.set(manager, pending)
+  const key = JSON.stringify([senderPeer, id, sender])
+  const existing = id && pending.get(key)
+  if (existing) {
+    const { text } = await existing
+    return text ? restoreRoomText(stanza, text) : waitForRoomAuthor(stanza)
+  }
+  const run = async (): Promise<RoomRead> => {
+    const known = await knownRoomText(manager, stanza, senderPeer, sender, id, origin, options.roomStore)
+    if (known) return { text: known, result: restoreRoomText(stanza, known) }
+    if (!stanzaHasE2EEClaim(stanza, manager)) return { result: waitForRoomAuthor(stanza) }
+    const result = await decryptContent(stanza, manager, senderPeer, source, {
+      ...options, entityKind: 'room', presenceHidden: true, isSelfOutgoing: false, roomSender: sender,
+    })
+    const body = stanza.getChildText('body')
+    const text = body && result.contentAvailability?.state === 'ready' && result.securityContext?.authenticatedDevice
+      ? { body, securityContext: result.securityContext, authoredAt: result.authoredAt } : undefined
+    return { result, text }
+  }
+  const task = run()
+  if (id) pending.set(key, task)
+  try { return (await task).result } finally {
+    if (pending.get(key) === task) pending.delete(key)
+  }
+}
+
+async function decryptContent(stanza: Element, manager: E2EEManager, senderPeer: string, source: InboundSource,
+  options: DecryptOptions & { roomSender?: string }): Promise<DecryptInPlaceResult> {
   const accountScope = getStorageScopeJid() ?? ''
   const entityKind = options?.entityKind ?? (stanza.attrs.type === 'groupchat' ? 'room' : 'chat')
   const report = (phase: BadgeDecisionDiagnostic['phase'], status: BadgeDecisionDiagnostic['status']) => {
@@ -371,9 +457,7 @@ export async function decryptStanzaInPlace(
   let failureCode: string | undefined
   let prerequisiteWaiting = false
   let terminalFailure: 'malformed' | 'not-addressed' | undefined
-  // Set when a ratcheting plugin reports `broken-session`: the session is
-  // desynced and a plain retry cannot help. We trigger E2EEManager.repairSession
-  // and, like a terminal failure, do NOT stash for deferred retry.
+  // A retry cannot reopen this message. Only a user decision may start repair.
   let sessionNeedsRepair = false
   // Set when the plugin consumed a control message (key transport, replay): it carries no
   // content, so there is nothing to verify later and nothing to stash or archive.
@@ -392,6 +476,7 @@ export async function decryptStanzaInPlace(
       messageId || isSelfOutgoing || historicalDelivery || presenceHidden || fromArchive || fromRetry
         ? {
             ...(messageId && { messageId }),
+            ...(options.roomSender && { roomSender: options.roomSender }),
             ...(isSelfOutgoing && { isSelfOutgoing: true as const }),
             ...(historicalDelivery && { historicalDelivery: true as const }),
             ...(presenceHidden && { presenceHidden: true as const }),
@@ -402,7 +487,8 @@ export async function decryptStanzaInPlace(
             ...(fromRetry && { fromRetry: true as const }),
           }
         : undefined
-    const target = { kind: 'direct' as const, peer: senderPeer }
+    const target = options.roomSender ? { kind: 'muc' as const, room: senderPeer, participants: [] }
+      : { kind: 'direct' as const, peer: senderPeer }
     const selected = envelopes.length > 1 && claim.plugin.selectInboundEnvelope
       ? await claim.plugin.selectInboundEnvelope(envelopes) : claim.payload.stanzaElement
     const wireElement = encryptedChildren[envelopes.indexOf(selected)] ?? dataToElement(selected)
@@ -430,16 +516,21 @@ export async function decryptStanzaInPlace(
           ))
         }
       } else if (status === 'broken-session') {
-        // Ratchet desync — the message cannot be opened until the session is
-        // rebuilt. Trigger repair (fire-and-forget; a plain retry can't fix a
-        // desync) and fall through to the failure path below for the
-        // placeholder + untrusted security context. Not stashed for retry.
         sessionNeedsRepair = true
         failureReason = result.securityContext?.notes?.[0] ?? 'broken session'
-        // The repair is a message to the sender, so it must not reveal our presence. Our next
-        // message to them starts a new session instead.
-        if (!options?.presenceHidden) {
-          void manager.repairSession(target, result.senderDevice, claim.plugin.descriptor.id).catch(() => {})
+        // XEP-0384 §8: detection must never emit a key exchange. Bind the
+        // suggestion to the resolved live author, never to the room address.
+        const device = result.senderDevice
+        const author = options.roomSender
+        const expected = author ?? (isSelfOutgoing ? manager.getAccountJid() : senderPeer)
+        const { roomStore, canRepairRoomSession, canRepairDirectSession } = options
+        if (source === 'live' && !historicalDelivery && claim.plugin.descriptor.id === 'omemo:2' &&
+          device?.jid === expected && (device.version === 'legacy' || device.version === 'omemo2') &&
+          /^[1-9]\d{0,9}$/.test(device.deviceId) && Number(device.deviceId) <= 0xffffffff) {
+          const current = author
+            ? () => !!roomStore?.getRoom(senderPeer)?.omemoEligible && !!canRepairRoomSession?.(author)
+            : () => entityKind === 'chat' && !presenceHidden && (canRepairDirectSession?.() ?? true)
+          if (current()) manager.sessionRepairs.offer(senderPeer, device, current)
         }
       } else {
         // `ok` and `unverifiable` carry plaintext; `control-message` carries
@@ -506,7 +597,7 @@ export async function decryptStanzaInPlace(
               : terminalFailure
                 ? `permanent: ${terminalFailure} — not retried`
                 : sessionNeedsRepair
-                  ? `broken session — ${options?.presenceHidden ? 'not repaired, sender may not see our presence' : 'repair triggered'}, not retried`
+                  ? 'broken session — not retried'
                   : 'retryable'
         }): [${failureCode ?? 'no-code'}] ${failureReason}`,
       )

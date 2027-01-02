@@ -274,6 +274,9 @@
                 "untrusted": "Neamhiontaofa"
             },
             "notUsedReason": {
+                "new-key": "Eochair nua gléis",
+                "changed-key": "Tá eochair aitheantais an ghléis athraithe",
+                "returning-device": "Tá gléas a baineadh ar an liosta arís. Níor deimhníodh a fhilleadh",
                 "awaiting-decision": "ag fanacht le do chinneadh",
                 "distrusted": "níl muinín agat as",
                 "no-key": "níl an teagmhálaí á fhoilsiú a thuilleadh",
@@ -284,6 +287,8 @@
             },
             "trustButton": "Iontaoibh a bheith agat as an eochair seo",
             "resetSession": "Athshocraigh an seisiún",
+            "confirmRepair": "Deisigh an seisiún",
+            "repairPrompt": "An malartófar eochracha go díreach leis an ngléas seo chun seisiún nua a thosú? Fanfaidh na teachtaireachtaí doléite mar atá.",
             "resetSessionDone": "Tosaíodh seisiún nua. Fanfaidh na teachtaireachtaí nárbh fhéidir a oscailt roimhe seo doléite.",
             "resetSessionFailed": "Níorbh fhéidir an seisiún a athshocrú. Seiceáil do cheangal agus bain triail eile as.",
             "acceptDowngradeButton": "Ceadaigh an seanleagan de OMEMO",
@@ -293,6 +298,15 @@
         "requestsHeading": "Iarratais"
     },
     "rooms": {
+        "omemoInfo": "Téacs amháin. Feiceann an freastalaí na baill agus na hamanna seolta.",
+        "omemoDisable": "An bhfuil fonn ort OMEMO a mhúchadh don seomra seo ar an ngléas seo? Seolfar teachtaireachtaí nua gan chriptiú.",
+        "omemoProtocol": "Prótacal seolta ar an ngléas seo",
+        "omemoAuto": "Uathoibríoch",
+        "omemoMismatch": "Ní thacaíonn an gléas seo leis an leagan roghnaithe.",
+        "omemoMixed": "Tá an seoladh ar sos mar tá leaganacha éagsúla de OMEMO ag teastáil ó na gléasanna.",
+        "omemoIncomplete": "Níorbh fhéidir a dheimhniú gur féidir le gach ball teachtaireachtaí criptithe a fháil.",
+        "omemoRetryKept": "{{room}}: Seachadadh gan deimhniú. Is féidir leat triail eile a bhaint as ón seomra.",
+        "deliveryUnconfirmed": "{{room}}: Seachadadh gan deimhniú",
         "moderationSpam": "Turscar: folaigh ón gcomhrá",
         "moderationSpamHint": "Folaíonn an chúis Spam teachtaireachtaí go hiomlán in Fluux. Le cúis eile nó gan chúis, fanann fógra go bhfuil an teachtaireacht bainte.",
         "bulkModerationSender": "Bain roinnt teachtaireachtaí ó {{nick}}…",
@@ -714,6 +728,7 @@
         "forwardDestination": "Comhrá nó seomra",
         "forwardChoose": "Roghnaigh comhrá nó seomra",
         "forwardUnavailable": "Níl an ceann scríbe ar fáil",
+        "forwardOmemoRoom": "Ní féidir naisc agus comhaid a sheoladh ar aghaidh chuig seomra a bhfuil OMEMO casta air.",
         "forwardComment": "Trácht (roghnach)",
         "forwardSend": "Seol",
         "forwardSending": "Á sheoladh…",
@@ -1240,7 +1255,7 @@
                     "localFileExplanation": "Stóráiltear an eochair i gcomhad atá cosanta ag ceadanna comhaid Linux, seachas i bhfáinne eochracha an chórais."
                 },
                 "eraseAction": "Scrios sonraí áitiúla OMEMO",
-                "eraseWarning": "Scriosfar go buan na heochracha, na seisiúin agus na cinntí iontaoibhe OMEMO don chuntas seo ar an ngléas. Seans go gcaillfidh tú rochtain ar theachtaireachtaí neamhléite.",
+                "eraseWarning": "Scriosfar go buan na heochracha, na seisiúin agus na cinntí iontaoibhe OMEMO don chuntas seo ar an ngléas. Seans nach mbeidh tú in ann teachtaireachtaí a criptíodh don ghléas seo amháin a léamh arís.",
                 "erased": "Scriosadh sonraí áitiúla OMEMO an chuntais seo.",
                 "eraseFailed": "Níorbh fhéidir sonraí áitiúla OMEMO an chuntais seo a scriosadh."
             },
@@ -1287,6 +1302,7 @@
             "statusLabel": "Stádas",
             "statusWaitingOnline": "Ag fanacht le nasc...",
             "statusGenerating": "Do eochair á giniúint...",
+            "statusChecking": "Do eochair á lorg...",
             "statusReady": "Tá d'eochair réidh agus foilsithe.",
             "unlockDialogRestoreTitle": "Criptú Dé-Chinn a Aiséileamh",
             "unlockDialogRestoreBody": "Cuir isteach do pharséal ró atá ann cheana féin chun do eochair a aiséileamh ar an gfeiste seo ó do chúhltásc freastalaí.",
@@ -1366,7 +1382,11 @@
             "recoveryPreviewInvalid": "Níorbh fhéidir réamhamharc an chúltaca a fhíorú. Níor deimhníodh aon eochair.",
             "recoveryErrorDetails": "Sonraí teicniúla",
             "recoveryFailed": "Níorbh fhéidir an cúltaca a athchóiriú.",
+            "storeMissing": "Tá sonraí áitiúla iontaoibhe ar iarraidh. Athchóirigh iad agus bain triail eile as.",
+            "resetTrust": "Athshocraigh iontaoibh áitiúil",
+            "resetTrustWarning": "Seans go bhfaighidh eochracha ar dhiúltaigh tú dóibh do theachtaireachtaí arís. Ní athrófar d’eochair phríobháideach.",
             "keychainRetry": {
+                "locked": "Ní féidir le Fluux rochtain a fháil ar eochairshlabhra macOS. Díghlasáil é agus bain triail eile as.",
                 "title": "Ardleibhéal: fiafraigh den eochairfháinne arís",
                 "body": "Dhiúltaigh macOS rochtain ar an eochair seo san eochairfháinne, mar sin fanann an eochair faoi ghlas. Mura bhfuil cúltaca agat, is féidir leat macOS a fhiafraí uair amháin eile. D’fhéadfadh macOS pasfhocal d’eochairfháinne logála isteach a iarraidh, agus d’fhéadfadh gur pasfhocal níos sine den Mac seo é.",
                 "backupHint": "Má tá cód cúltaca nó comhad cúltaca agat, úsáid “{{action}}” ina ionad.",
@@ -1599,6 +1619,9 @@
         "logOut": "Logáil Amach",
         "logoutConfirm": "An bhfuil tú cinnte gur mian leat dícheangal?",
         "disconnect": "Dícheangail",
+        "omemoCacheWarning": "Má ghlanann tú an taisce, seans nach mbeidh tú in ann roinnt teachtaireachtaí criptithe a léamh ar an ngléas seo arís. Coinneofar d’eochracha OMEMO.",
+        "removeOmemoDevice": "Bain an gléas seo de liostaí OMEMO an fhreastalaí freisin agus scrios a eochracha",
+        "omemoLogoutFailed": "Níor baineadh na sonraí OMEMO go léir. Seiceáil an nasc agus bain triail eile as.",
         "cleanLocalData": "Glan sonraí áitiúla (teachtaireachtaí, taisce)"
     },
     "changelog": {

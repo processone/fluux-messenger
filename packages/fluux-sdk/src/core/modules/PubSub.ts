@@ -250,13 +250,19 @@ export class PubSub extends BaseModule {
     const result = await this.deps.sendIQ(iq)
     const pubsub = result.getChild('pubsub', NS_PUBSUB)
     const items = pubsub?.getChild('items', options?.strict ? NS_PUBSUB : undefined)
-    if (options?.strict && (result.attrs.type !== 'result' || !items || items.attrs.node !== node)) {
+    if (options?.strict && (result.attrs.type !== 'result' || result.getChildren('pubsub').length !== 1 ||
+      pubsub?.getChildren('items').length !== 1 || !items || items.attrs.node !== node)) {
       throw new Error('unexpected PEP items response')
     }
     if (!items) return []
     const parsed = parseItems(items)
-    if (options?.strict && (parsed.length !== items.getChildren('item').length || parsed.length !== items.getChildren('item', NS_PUBSUB).length)) {
-      throw new Error('malformed PEP item')
+    if (options?.strict) {
+      const entries = items.getChildren('item')
+      if ((maxItems !== undefined && entries.length > maxItems) || parsed.length !== entries.length ||
+        entries.length !== items.getChildren('item', NS_PUBSUB).length ||
+        entries.some(item => item.children.filter(child => typeof child !== 'string').length !== 1)) {
+        throw new Error('malformed PEP item')
+      }
     }
     return parsed
   }

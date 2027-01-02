@@ -276,6 +276,9 @@
                 "untrusted": "Ei usaldata"
             },
             "notUsedReason": {
+                "new-key": "Uus seadme võti",
+                "changed-key": "Seadme identiteedivõti on muutunud",
+                "returning-device": "Eemaldatud seade on taas loendis. Selle naasmine pole kinnitatud",
                 "awaiting-decision": "ootab teie otsust",
                 "distrusted": "te ei usalda seda",
                 "no-key": "kontakt ei avalda seda enam",
@@ -286,6 +289,8 @@
             },
             "trustButton": "Usalda seda võtit",
             "resetSession": "Lähtesta seanss",
+            "confirmRepair": "Paranda seanss",
+            "repairPrompt": "Kas vahetada võtmeid otse selle seadmega uue seansi alustamiseks? Loetamatud sõnumid jäävad loetamatuks.",
             "resetSessionDone": "Uus seanss on alustatud. Sõnumid, mida varem ei saanud avada, jäävad loetamatuks.",
             "resetSessionFailed": "Seanssi ei õnnestunud lähtestada. Kontrollige ühendust ja proovige uuesti.",
             "acceptDowngradeButton": "Luba OMEMO vanem versioon",
@@ -295,6 +300,15 @@
         "requestsHeading": "Taotlused"
     },
     "rooms": {
+        "omemoInfo": "Ainult tekst. Server näeb liikmeid ja saatmisaegu.",
+        "omemoDisable": "Kas lülitada OMEMO selles seadmes selle toa jaoks välja? Uued sõnumid saadetakse krüptimata.",
+        "omemoProtocol": "Saatmisprotokoll selles seadmes",
+        "omemoAuto": "Automaatne",
+        "omemoMismatch": "See seade ei toeta valitud versiooni.",
+        "omemoMixed": "Saatmine on peatatud, sest seadmed vajavad erinevaid OMEMO versioone.",
+        "omemoIncomplete": "Ei saanud kinnitada, et kõik liikmed saavad krüptitud sõnumeid vastu võtta.",
+        "omemoRetryKept": "{{room}}: Kohaletoimetamine pole kinnitatud. Saate toast uuesti proovida.",
+        "deliveryUnconfirmed": "{{room}}: Kohaletoimetamine pole kinnitatud",
         "moderationSpam": "Rämpspost: peida vestlusest",
         "moderationSpamHint": "Põhjus Spam peidab sõnumid Fluuxis täielikult. Muu põhjuse korral või põhjuseta jääb alles teade sõnumi kustutamise kohta.",
         "bulkModerationSender": "Kustuta mitu kasutaja {{nick}} sõnumit…",
@@ -713,6 +727,7 @@
         "forwardDestination": "Vestlus või tuba",
         "forwardChoose": "Vali vestlus või tuba",
         "forwardUnavailable": "Sihtkoht pole saadaval",
+        "forwardOmemoRoom": "Linke ja faile ei saa edastada tuppa, kus OMEMO on sisse lülitatud.",
         "forwardComment": "Kommentaar (valikuline)",
         "forwardSend": "Saada",
         "forwardSending": "Saatmine…",
@@ -1236,7 +1251,7 @@
                     "localFileExplanation": "Võti on talletatud Linuxi failiõigustega kaitstud faili, mitte süsteemi võtmerõngasse."
                 },
                 "eraseAction": "Kustuta kohalikud OMEMO andmed",
-                "eraseWarning": "Selle konto OMEMO-võtmed, seansid ja usaldusotsused kustutatakse sellest seadmest jäädavalt. Lugemata sõnumid võivad muutuda kättesaamatuks.",
+                "eraseWarning": "Selle konto OMEMO-võtmed, seansid ja usaldusotsused kustutatakse sellest seadmest jäädavalt. Ainult selle seadme jaoks krüptitud sõnumid võivad jäädavalt loetamatuks muutuda.",
                 "erased": "Selle konto kohalikud OMEMO andmed kustutati.",
                 "eraseFailed": "Selle konto kohalikke OMEMO andmeid ei õnnestunud kustutada."
             },
@@ -1283,6 +1298,7 @@
             "statusLabel": "Olek",
             "statusWaitingOnline": "Oodatakse ühendust...",
             "statusGenerating": "Sinu võtme genereerimine...",
+            "statusChecking": "Sinu võtme otsimine...",
             "statusReady": "Sinu võti on valmis ja avaldatud.",
             "unlockDialogRestoreTitle": "Taasta lõpp-lõpp-krüptimine",
             "unlockDialogRestoreBody": "Sisesta oma olemasolev paroolifraas, et taastada võti sellel seadmel serveri varukoopiast.",
@@ -1362,7 +1378,11 @@
             "recoveryPreviewInvalid": "Varukoopia eelvaadet ei saanud kinnitada. Ühtegi võtit ei kinnitatud.",
             "recoveryErrorDetails": "Tehnilised üksikasjad",
             "recoveryFailed": "Varukoopiat ei saanud taastada.",
+            "storeMissing": "Kohalikud usaldusandmed puuduvad. Taasta need ja proovi uuesti.",
+            "resetTrust": "Lähtesta kohalik usaldus",
+            "resetTrustWarning": "Tagasilükatud võtmed võivad taas sinu sõnumeid saada. Sinu privaatvõti ei muutu.",
             "keychainRetry": {
+                "locked": "Fluux ei pääse macOS-i võtmehoidjale ligi. Ava see lukust ja proovi uuesti.",
                 "title": "Täpsem: küsi võtmehoidjalt uuesti",
                 "body": "macOS keelas juurdepääsu sellele võtmele võtmehoidjas, seega jääb võti lukku. Kui sul pole varukoopiat, võid macOS-ilt veel korra küsida. macOS võib küsida sisselogimise võtmehoidja parooli, mis võib olla selle Maci varasem parool.",
                 "backupHint": "Kui sul on varukoopia kood või varukoopiafail, kasuta selle asemel valikut „{{action}}“.",
@@ -1595,6 +1615,9 @@
         "logOut": "Logi välja",
         "logoutConfirm": "Kas oled kindel, et soovid ühenduse katkestada?",
         "disconnect": "Katkesta ühendus",
+        "omemoCacheWarning": "Pärast vahemälu tühjendamist võivad mõned krüptitud sõnumid selles seadmes jäädavalt loetamatuks muutuda. OMEMO-võtmed säilivad.",
+        "removeOmemoDevice": "Eemalda seade ka serveri OMEMO-loenditest ja kustuta selle võtmed",
+        "omemoLogoutFailed": "OMEMO andmete eemaldamine jäi pooleli. Kontrolli ühendust ja proovi uuesti.",
         "cleanLocalData": "Kustuta kohalikud andmed (sõnumid, vahemälu)"
     },
     "changelog": {

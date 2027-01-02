@@ -66,6 +66,15 @@ async function setup(plugin: E2EEPlugin = new ListingPlugin()) {
 
 const target = { kind: 'direct' as const, peer: PEER }
 
+it('invalidates an encrypted send if the user changes the conversation mode before writing', async () => {
+  const { manager } = await setup()
+  const prepared = await manager.encryptOutbound(target, new TextEncoder().encode('private'))
+  expect(prepared).not.toBeNull()
+  prepared!.assertCurrent()
+  manager.setForcedPlaintext(target, true)
+  expect(() => prepared!.assertCurrent()).toThrow('Encryption strategy changed')
+})
+
 describe('E2EEManager.getConversationSecurity', () => {
   it('reports plaintextForced when the user turned encryption off', async () => {
     const { manager } = await setup()

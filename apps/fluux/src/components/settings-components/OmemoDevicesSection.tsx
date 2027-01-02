@@ -218,6 +218,7 @@ export function OmemoDevicesSection({ onTurnOff }: { onTurnOff?: () => void } = 
                 )}
                 {plugin && device.identity?.canResetSession && (device.identity.version ?? 'omemo2') === protocol && (
                   <ResetSessionButton
+                    detail={`${accountJid} · #${device.identity!.id}`}
                     disabled={removing || deciding}
                     onReset={() => plugin.resetSession(accountJid, device.identity!.id)}
                   />

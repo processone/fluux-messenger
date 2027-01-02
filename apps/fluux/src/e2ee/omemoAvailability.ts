@@ -7,6 +7,11 @@ export function supportsOmemoEndpoint(): boolean {
   return shell === 'desktop' || (shell === 'mobile' && (os === 'android' || os === 'ios'))
 }
 
+/** Private room text is qualified on desktop only; phones use OMEMO for one-to-one chats. */
+export function roomOmemoOffered(): boolean {
+  return platform().shell === 'desktop'
+}
+
 export function isOmemoNamespace(namespace: string): boolean {
   return namespace === 'urn:xmpp:omemo:2' || namespace === 'eu.siacs.conversations.axolotl'
 }

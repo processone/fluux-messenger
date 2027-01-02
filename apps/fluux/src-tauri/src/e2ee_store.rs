@@ -18,6 +18,10 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 pub mod commands;
+mod omemo_refusals;
+// OpenPGP is a desktop feature: the Android and iPhone command lists never register its trust commands.
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
+mod openpgp_trust;
 #[cfg(any(target_os = "linux", test))]
 mod storage_mode;
 #[cfg(target_os = "linux")]
@@ -84,6 +88,7 @@ struct Store {
 
 struct Account {
     stem: PathBuf,
+    marker: PathBuf,
     secret: String,
     #[cfg(any(target_os = "linux", test))]
     jid: String,
@@ -91,6 +96,15 @@ struct Account {
 }
 
 impl Account {
+    // Stored beside the protocol directory. Its name must survive replacement
+    // of that directory, unlike the credential identifier bound to its inode.
+    fn mark_initialized(&self) -> Result<()> {
+        if !self.marker.try_exists()? {
+            atomic_write(&self.marker, b"1")?;
+        }
+        Ok(())
+    }
+
     fn snapshot(&self) -> PathBuf {
         self.stem.with_extension("json")
     }
@@ -145,7 +159,10 @@ impl Store {
         hash.update(b"\0");
         hash.update(jid.as_bytes());
         let id = store_hex(&hash.finalize());
-        let stem = root.join(store_hex(&Sha256::digest(jid.as_bytes())));
+        let digest = store_hex(&Sha256::digest(jid.as_bytes()));
+        let stem = root.join(&digest);
+        let mut marker = self.root.as_os_str().to_owned();
+        marker.push(format!(".{digest}.initialized"));
         // All namespaces share the key and erase boundary. Keep this inode
         // even after erasure so old waiters cannot lock a different file.
         let lock = private_file()
@@ -157,6 +174,7 @@ impl Store {
         lock.lock().context("Lock sealed store account")?;
         Ok(Account {
             stem,
+            marker: PathBuf::from(marker),
             secret: format!("e2ee-store-v1:{id}"),
             #[cfg(any(target_os = "linux", test))]
             jid: jid.to_owned(),
@@ -165,12 +183,24 @@ impl Store {
     }
 
     fn load(&self, account: &Account, create: bool) -> Result<Option<(Aes256Gcm, Records)>> {
-        let loaded = self.load_snapshot(account, create);
+        let loaded = self.load_guarded(account, create);
         #[cfg(any(target_os = "linux", test))]
         if !matches!(&loaded, Ok(Some(_))) {
             self.storage_modes.forget(&account.jid);
         }
         loaded
+    }
+
+    fn load_guarded(&self, account: &Account, create: bool) -> Result<Option<(Aes256Gcm, Records)>> {
+        if account.marker.try_exists()? && !account.snapshot().try_exists()? {
+            bail!("{TAMPERED}: missing-initialized-store");
+        }
+        let loaded = self.load_snapshot(account, create)?;
+        // Adopt existing installations after a successful authenticated read.
+        if loaded.as_ref().is_some_and(|(_, records)| !records.is_empty()) {
+            account.mark_initialized()?;
+        }
+        Ok(loaded)
     }
 
     fn load_snapshot(&self, account: &Account, create: bool) -> Result<Option<(Aes256Gcm, Records)>> {
@@ -278,14 +308,15 @@ impl Store {
     fn get(&self, jid: &str, namespace: &str, key: &str) -> Result<Option<Vec<u8>>> {
         validate_namespace(namespace)?;
         let account = self.account(jid)?;
-        let Some((cipher, records)) = self.load(&account, false)? else {
-            return Ok(None);
+        let stored = match self.load(&account, false)? {
+            Some((cipher, records)) => records
+                .get(namespace)
+                .and_then(|values| values.get(key))
+                .map(|value| open(&cipher, &record_aad(&account, namespace, key)?, value))
+                .transpose()?,
+            None => None,
         };
-        records
-            .get(namespace)
-            .and_then(|values| values.get(key))
-            .map(|value| open(&cipher, &record_aad(&account, namespace, key)?, value))
-            .transpose()
+        self.recover_refusals(&account, namespace, key, stored)
     }
 
     fn put(&self, jid: &str, namespace: &str, key: String, value: &[u8]) -> Result<()> {
@@ -295,11 +326,16 @@ impl Store {
             .load(&account, true)?
             .context("Missing initialized store")?;
         let sealed = seal(&cipher, &record_aad(&account, namespace, &key)?, value)?;
+        let update = self.prepare_refusals(&account, namespace, &key, value)?;
         records
             .entry(namespace.into())
             .or_default()
             .insert(key, sealed);
-        save(&account, &cipher, &records)
+        save(&account, &cipher, &records)?;
+        if let Some(update) = update {
+            update.write(self, &account)?;
+        }
+        Ok(())
     }
 
     fn delete(&self, jid: &str, namespace: &str, key: &str) -> Result<()> {
@@ -321,12 +357,16 @@ impl Store {
     fn list(&self, jid: &str, namespace: &str, prefix: &str) -> Result<Vec<String>> {
         validate_namespace(namespace)?;
         let account = self.account(jid)?;
-        Ok(self
-            .load(&account, false)?
-            .and_then(|(_, mut records)| records.remove(namespace))
+        let Some((cipher, records)) = self.load(&account, false)? else {
+            return Ok(Vec::new());
+        };
+        self.backfill_refusals(&account, namespace, prefix, &cipher, &records)?;
+        Ok(records
+            .get(namespace)
             .into_iter()
-            .flatten()
-            .filter_map(|(name, _)| name.starts_with(prefix).then_some(name))
+            .flat_map(|values| values.keys())
+            .filter(|name| name.starts_with(prefix))
+            .cloned()
             .collect())
     }
 
@@ -355,6 +395,18 @@ impl Store {
         let account = self.account(jid)?;
         #[cfg(any(target_os = "linux", test))]
         self.storage_modes.forget(&account.jid);
+        let fallback = self.no_provider.is_some() && account.fallback().try_exists()?;
+        self.erase_files(&account)?;
+        if let Err(error) = self.erase_refusals(&account) {
+            if !fallback || !self.no_provider.is_some_and(|absent| absent()) {
+                return Err(error);
+            }
+        }
+        remove_optional(&account.marker)?;
+        sync_dir(account.marker.parent().context("No sealed store parent")?)
+    }
+
+    fn erase_files(&self, account: &Account) -> Result<()> {
         // Keep evidence of the initialized account if key removal fails. A
         // retry can finish an interrupted erase without needing to decrypt it.
         if let Err(error) = self.secrets.delete_key(&account.secret) {
@@ -754,6 +806,7 @@ fn save(account: &Account, cipher: &Aes256Gcm, records: &Records) -> Result<()> 
         records,
         tag,
     })?;
+    account.mark_initialized()?;
     atomic_write(&account.snapshot(), &bytes)
 }
 
