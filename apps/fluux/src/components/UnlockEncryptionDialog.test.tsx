@@ -111,7 +111,6 @@ describe('inconclusive backup probe', () => {
     expect(
       await screen.findByText('settings.encryption.unlockDialogSetupTitle'),
     ).toBeInTheDocument()
-    // A new key has no backup yet: neither field asks for one's passphrase.
     expect(screen.getAllByPlaceholderText('settings.encryption.unlockPassphrasePlaceholder')).toHaveLength(2)
   })
 })

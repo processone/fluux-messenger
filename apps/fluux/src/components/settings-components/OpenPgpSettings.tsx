@@ -100,6 +100,12 @@ type BackupConfirmVariant = keyof typeof BACKUP_CONFIRM_KEYS
  */
 type BackupProbeState = 'checking' | BackupProbeResult
 
+/** This device's key fingerprint once the key is open, else null. */
+function readOwnFingerprint(manager: E2EEManager | null): string | null {
+  const plugin = manager?.getPlugin('openpgp') as { getOwnFingerprint?: () => string | null } | null | undefined
+  return plugin?.getOwnFingerprint?.() ?? null
+}
+
 /**
  * Settings → Encryption panel.
  *
@@ -179,8 +185,16 @@ export function OpenPgpSettings() {
   const [showImportFileDialog, setShowImportFileDialog] = useState(false)
   const [pendingImportFileArmored, setPendingImportFileArmored] = useState<string | null>(null)
   const openWebUnlockDialog = useWebUnlockDialogStore((s) => s.openWebUnlockDialog)
-  const unlockDialogOpen = useWebUnlockDialogStore((s) => s.isOpen)
   const keyLocked = useWebKeyLocked()
+  // The plugin holds a passphrase, typed or saved, before trying it, so the key
+  // stays locked until it opens. Turning OpenPGP on with a passphrase already
+  // held waits for no unlock: that key may be a new one being generated.
+  const [awaitingUnlock, setAwaitingUnlock] = useState(
+    () => openpgpEnabled && platform().keyNeedsSessionPassphrase && !readOwnFingerprint(client.e2ee),
+  )
+  // The plugin announces a key that opened, whichever screen or startup path opened it.
+  const [unlockCount, setUnlockCount] = useState(0)
+  useEffect(() => client.subscribe('e2ee:key-unlocked', () => setUnlockCount((n) => n + 1)), [client])
   const [pendingKeyPicker, setPendingKeyPicker] = useState<{
     candidates: KeyBundle[]
     backupMessage: string
@@ -192,10 +206,8 @@ export function OpenPgpSettings() {
   // A typed registration failure means no plugin got registered at all —
   // it outranks the web "locked" state, whose unlock flow needs a
   // registered plugin to act on.
-  // The unlock dialog sets the passphrase before trying it and clears a wrong
-  // one, so until the key opens, an attempt in the dialog is still locked.
   const webLocked =
-    openpgpEnabled && !registrationError && (keyLocked || (unlockDialogOpen && !fingerprint))
+    openpgpEnabled && !registrationError && (keyLocked || (awaitingUnlock && !fingerprint))
   const pluginStatus: PluginStatus = !openpgpEnabled
     ? 'disabled'
     : !online
@@ -270,11 +282,12 @@ export function OpenPgpSettings() {
       // polling early (edge case — UI rendered before handler ran), wait
       // one more tick rather than racing to a false-negative.
       const plugin = client.e2ee?.getPlugin('openpgp') as
-        | { getOwnFingerprint?: () => string | null; isKeyRecoveryNeeded?: () => boolean }
+        | { isKeyRecoveryNeeded?: () => boolean }
         | null
-      const fp = plugin?.getOwnFingerprint?.() ?? null
+      const fp = readOwnFingerprint(client.e2ee)
       if (fp) {
         setFingerprint(fp)
+        setAwaitingUnlock(false)
         setGenerationFailed(false)
         return
       }
@@ -286,6 +299,7 @@ export function OpenPgpSettings() {
       // A locked key has no fingerprint until its passphrase arrives, however
       // long that takes; the unlock runs this effect again.
       if (keyLocked) {
+        setAwaitingUnlock(true)
         setGenerationFailed(false)
         return
       }
@@ -304,7 +318,7 @@ export function OpenPgpSettings() {
     return () => {
       cancelled = true
     }
-  }, [openpgpEnabled, online, client, registrationError, jid, pluginRegisteredAt, keyLocked, unlockDialogOpen])
+  }, [openpgpEnabled, online, client, registrationError, jid, pluginRegisteredAt, keyLocked, unlockCount])
 
   // Other platforms keep their existing Settings recovery prompt. macOS
   // uses the explicit entry below instead. A local key can exist but fail to
@@ -1050,7 +1064,7 @@ export function OpenPgpSettings() {
         {openpgpEnabled && <OwnKeyConflictBanner />}
         {openpgpEnabled && <TrustStateCompromisedBanner />}
 
-        {/* Web locked banner — shown when key exists but no session passphrase */}
+        {/* Web locked banner — shown until this session's passphrase has opened the key */}
         {webLocked && (
           <div className="flex items-center justify-between gap-3 p-3 fluux-card">
             <p className="text-xs text-fluux-text leading-snug flex-1">

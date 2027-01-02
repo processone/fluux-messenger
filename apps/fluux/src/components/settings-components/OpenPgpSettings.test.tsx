@@ -24,7 +24,6 @@ import { useToastStore } from '@/stores/toastStore'
 import fixtureMeta from '../../../../../packages/openpgp-plugin/src/fixtures/sequoia_meta.json'
 import migrationMeta from '../../../../../packages/openpgp-plugin/src/fixtures/migration_meta.json'
 import { clearSessionPassphrase, setSessionPassphrase, withPassphraseFormatHeader } from '@fluux/openpgp-plugin'
-import { useWebUnlockDialogStore } from '@/stores/webUnlockDialogStore'
 
 const ALICE_FP = fixtureMeta.aliceFingerprint
 const BOB_FP = fixtureMeta.bobFingerprint
@@ -37,11 +36,16 @@ let mockStatus = 'online'
 // tests (which never reach a registered plugin); a stub for the import tests.
 let mockPlugin: Record<string, unknown> | null = null
 let lifecycleManager: E2EEManager | undefined
+const keyUnlockedListeners = new Set<() => void>()
 const mockE2EE = { getDiagnosticLogger: () => ({ info: vi.fn() }), getAccountJid: () => 'me@example.com', getPlugin: (name: string) => (name === 'openpgp' ? mockPlugin : null) }
 const mockClient = {
   server: { checkPepSupport: mockCheckPepSupport },
   get e2ee() { return lifecycleManager ?? mockE2EE },
   setE2EEStorageBackend: vi.fn(),
+  subscribe: (event: string, listener: () => void) => {
+    if (event === 'e2ee:key-unlocked') keyUnlockedListeners.add(listener)
+    return () => { keyUnlockedListeners.delete(listener) }
+  },
 }
 
 vi.mock('@fluux/sdk', async (importOriginal) => {
@@ -1152,50 +1156,64 @@ describe('macOS keychain retry panel', () => {
   })
 })
 
-// FLM-411: the backup status follows the identity of the file this device confirmed.
-describe('web key unlocked from the dialog while the panel stays open', () => {
-  afterEach(() => {
-    vi.useRealTimers()
-    act(() => {
-      clearSessionPassphrase()
-      useWebUnlockDialogStore.setState({ isOpen: false })
-    })
-  })
+// Settings can be open before, during or long after an unlock that the dialog or a saved passphrase runs.
+describe('web key unlocked while the panel is open', () => {
+  let openKey: string | null
 
-  it('stays Locked through a wrong passphrase, then reads Ready, even long after the panel opened', () => {
+  beforeEach(() => {
     vi.useFakeTimers()
     usePlatform('web')
     clearSessionPassphrase()
     mockStatus = 'online'
     mockCheckPepSupport.mockResolvedValue(true)
-    let openKey: string | null = null
+    openKey = null
     mockPlugin = { getOwnFingerprint: () => openKey }
     useEncryptionSettingsStore.setState({ openpgpEnabled: true, pluginRegisteredAt: 1, registrationError: null })
-    const expectLocked = () => {
-      expect(screen.getByText('settings.encryption.statusLocked')).toBeInTheDocument()
-      expect(screen.getByText('settings.encryption.lockedBannerBody')).toBeInTheDocument()
-    }
+  })
 
+  afterEach(() => {
+    vi.useRealTimers()
+    act(() => clearSessionPassphrase())
+  })
+
+  const expectLocked = () => {
+    expect(screen.getByText('settings.encryption.statusLocked')).toBeInTheDocument()
+    expect(screen.getByText('settings.encryption.lockedBannerBody')).toBeInTheDocument()
+  }
+  const openTheKey = () => {
+    openKey = ALICE_FP
+    act(() => keyUnlockedListeners.forEach((listener) => listener()))
+    expect(screen.getByText('settings.encryption.statusReady')).toBeInTheDocument()
+    expect(screen.queryByText('settings.encryption.lockedBannerBody')).not.toBeInTheDocument()
+  }
+
+  it('stays Locked until a passphrase opens the key, even long after the panel opened', () => {
     render(<OpenPgpSettings />)
     // Longer than the panel waits for a key that is being generated.
     act(() => { vi.advanceTimersByTime(61_000) })
     expectLocked()
 
     // The plugin sets the passphrase, fails to open the key with it, and clears it.
-    fireEvent.click(screen.getByRole('button', { name: 'settings.encryption.unlockAction' }))
     act(() => setSessionPassphrase('wrong'))
     expectLocked()
     act(() => clearSessionPassphrase())
     expectLocked()
 
     act(() => setSessionPassphrase('right'))
-    openKey = ALICE_FP
-    act(() => useWebUnlockDialogStore.getState().closeWebUnlockDialog())
-    expect(screen.getByText('settings.encryption.statusReady')).toBeInTheDocument()
-    expect(screen.queryByText('settings.encryption.lockedBannerBody')).not.toBeInTheDocument()
+    act(() => { vi.advanceTimersByTime(61_000) })
+    expectLocked()
+    openTheKey()
+  })
+
+  it('reads Locked, then Ready, when opened while a saved passphrase is being tried', () => {
+    setSessionPassphrase('saved')
+    render(<OpenPgpSettings />)
+    expectLocked()
+    openTheKey()
   })
 })
 
+// FLM-411: the backup status follows the identity of the file this device confirmed.
 describe('backup identity states', () => {
   const FP = ALICE_FP
   const inspect = vi.fn<() => Promise<string>>()
