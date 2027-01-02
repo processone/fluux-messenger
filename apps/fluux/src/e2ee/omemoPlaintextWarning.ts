@@ -2,7 +2,6 @@ import { chatStore, getStorageScopeJid } from '@fluux/sdk'
 import type { Message } from '@fluux/sdk'
 import type { XMPPClient } from '@fluux/sdk/core'
 import { platform } from '@/platform'
-import { wouldSendPlaintext } from './encryptionSendPolicy'
 import { isOmemoNamespace } from './omemoAvailability'
 
 const RECENT_MESSAGES = 50
@@ -17,6 +16,21 @@ export function acceptOmemoPlaintext(account: string | null, peer: string): void
 
 const isUnreadableOmemo = (message: Pick<Message, 'unsupportedEncryption'> | undefined): boolean =>
   !!message?.unsupportedEncryption && isOmemoNamespace(message.unsupportedEncryption.namespace)
+
+/** The SDK's own decision for this contact: false when it would encrypt or refuse. */
+async function wouldSendPlaintext(manager: XMPPClient['e2ee'], peer: string): Promise<boolean> {
+  if (!manager) return true
+  const target = { kind: 'direct' as const, peer }
+  // Turning encryption off for this chat already was the user's decision.
+  if (manager.isForcedPlaintext(target)) return false
+  try {
+    if (await manager.canEncryptTo(target)) return false
+    await manager.assertPlaintextPermitted(target)
+    return true
+  } catch {
+    return false
+  }
+}
 
 /**
  * Whether to ask before sending: the chat holds OMEMO messages this device cannot read, and the

@@ -38,9 +38,6 @@ function fakeManager(security: ConversationSecurity | (() => Promise<Conversatio
     listPeerIdentities: vi.fn(async (): Promise<PeerIdentityGroup[]> => [
       { protocolId: 'openpgp', displayName: 'OpenPGP', inUse: true, identities },
     ]),
-    isForcedPlaintext: vi.fn(() => false),
-    canEncryptTo: vi.fn(async () => false),
-    assertPlaintextPermitted: vi.fn(async () => {}),
     onConversationSecurityChanged: vi.fn((cb: (peer: string | null) => void) => {
       listener = cb
       return () => { listener = null }
@@ -232,15 +229,34 @@ describe('useConversationEncryptionState', () => {
 
   it('maps keys that cannot receive messages to rejected, with each reason', async () => {
     const problems = [{ id: 'FPX', code: 'no_encryption_subkey', detail: 'no subkey' }]
-    expect(await stateFor({ kind: 'unusable', protocolId: 'openpgp', displayName: 'OpenPGP', problems }))
-      .toEqual({ kind: 'rejected', reasons: problems, groups: [group()] })
+    const { manager } = fakeManager({ kind: 'unusable', protocolId: 'openpgp', displayName: 'OpenPGP', problems })
+    const unused = { ...group(), inUse: false }
+    manager.listPeerIdentities.mockResolvedValue([unused])
+    wire({ manager })
+    const { result } = renderHook(() => useConversationEncryptionState(PEER, 'chat'))
+    await waitFor(() => expect(result.current).toEqual({ kind: 'rejected', reasons: problems, groups: [unused] }))
   })
 
-  it.each<[string, ConversationSecurity]>([
-    ['no protocol is usable', { kind: 'unsupported' }],
-    ['unusable keys give no reason', { kind: 'unusable', protocolId: 'openpgp', displayName: 'OpenPGP', problems: [] }],
-  ])('maps %s to unsupported', async (_name, security) => {
-    expect(await stateFor(security)).toEqual({ kind: 'unsupported' })
+  it('maps no usable protocol to unsupported', async () => {
+    expect(await stateFor({ kind: 'unsupported' })).toEqual({ kind: 'unsupported' })
+  })
+
+  const invalid = [{ id: 'FPX', code: 'invalid-key', detail: '' }]
+  it.each<[string, ConversationSecurity, () => boolean]>([
+    ['the contact’s history cannot be read', { kind: 'unsupported' }, () => { throw new Error('unreadable') }],
+    ['the chosen method lists no key', { kind: 'unusable', protocolId: 'openpgp', displayName: 'OpenPGP', problems: [] }, () => true],
+    ['OpenPGP stays chosen beside a rejected certificate', { kind: 'unusable', protocolId: 'openpgp', displayName: 'OpenPGP', problems: invalid }, () => true],
+  ])('offers a retry, not a confirmed block, when %s', async (_name, security, hasPriorTrust) => {
+    const { manager } = fakeManager(security)
+    manager.getPlugin.mockReturnValue({ hasPriorTrust })
+    wire({ manager })
+    const { result } = renderHook(() => useConversationEncryptionState(PEER, 'chat'))
+    await waitFor(() => expect(result.current).toEqual({ kind: 'unsupported', listError: { retry: expect.any(Function) } }))
+  })
+
+  it('never promises plaintext while OMEMO is chosen and every device key is invalid', async () => {
+    const security: ConversationSecurity = { kind: 'unusable', protocolId: 'omemo:2', displayName: 'OMEMO 2', problems: invalid }
+    expect(await stateFor(security)).toMatchObject({ kind: 'rejected', plaintextBlocked: true })
   })
 
   it('reports plaintext immediately, then loads saved identities and retries an unavailable list', async () => {

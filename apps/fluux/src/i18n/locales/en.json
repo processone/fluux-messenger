@@ -248,7 +248,7 @@
             "unavailableNowDescription": "Reconnect or enable encryption in settings.",
             "rejectedTitle": "Invalid certificate",
             "rejectedDescription": "This contact has published an OpenPGP key, but it failed validation. Messages will be sent in plaintext.",
-            "plaintextBlockedDescription": "Messages can't be sent to this contact because they have no usable encryption key now. Fluux won't send messages unencrypted: it knew a key for this contact before, or can't check whether it did. Ask them to publish a valid key.",
+            "plaintextBlockedDescription": "Messages can't be sent to this contact because they have no usable encryption key now. Fluux won't send messages unencrypted: it knew a key for this contact before. Ask them to publish a valid key.",
             "glanceVerified": "Verified and encrypted",
             "glanceEncrypted": "Encrypted, not verified",
             "glanceNotEncrypted": "Not encrypted",

@@ -248,7 +248,7 @@
             "unavailableNowDescription": "Reconnectez-vous ou activez le chiffrement dans les paramètres.",
             "rejectedTitle": "Certificat invalide",
             "rejectedDescription": "Ce contact a publié une clé OpenPGP, mais la validation a échoué. Les messages seront envoyés en clair.",
-            "plaintextBlockedDescription": "Les messages à ce contact ne peuvent pas être envoyés, car il n'a actuellement aucune clé de chiffrement utilisable. Fluux n'enverra pas de messages en clair : il connaissait déjà une clé de ce contact, ou ne peut pas le vérifier. Demandez à ce contact de publier une clé valide.",
+            "plaintextBlockedDescription": "Les messages à ce contact ne peuvent pas être envoyés, car il n'a actuellement aucune clé de chiffrement utilisable. Fluux n'enverra pas de messages en clair : il connaissait déjà une clé de ce contact. Demandez à ce contact de publier une clé valide.",
             "glanceVerified": "Vérifié et chiffré",
             "glanceEncrypted": "Chiffré, non vérifié",
             "glanceNotEncrypted": "Non chiffré",

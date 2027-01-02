@@ -96,9 +96,6 @@ class OpenPgpStandIn extends DummyPlaintextPlugin implements E2EEPlugin {
   override async probePeer() {
     return { supported: world.announced.length > 0, fingerprint: world.announced[0], ttl: 60 }
   }
-  override async getPeerTrust() {
-    return world.announced.length > 0 ? 'tofu' as const : 'unknown' as const
-  }
   hasPriorTrust(peer: string) {
     return Object.keys(records.decisionsView(peer)).length > 0
   }

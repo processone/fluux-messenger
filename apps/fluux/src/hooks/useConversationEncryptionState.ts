@@ -2,7 +2,6 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { isE2EEPluginError, useConnectionStatus, useXMPPContext } from '@fluux/sdk'
 import type { ConversationSecurity, E2EEManager, PeerIdentity, PeerIdentityGroup, TrustState } from '@fluux/sdk'
 import type { EncryptionUnavailableReason } from '@/e2ee/encryptionSendError'
-import { wouldSendPlaintext } from '@/e2ee/encryptionSendPolicy'
 import { OMEMO_ID } from '@/e2ee/omemoProtocolPreference'
 import { platform } from '@/platform'
 import { useEncryptionSettingsStore } from '@/stores/encryptionSettingsStore'
@@ -145,9 +144,19 @@ async function resolveState(manager: E2EEManager, peer: string, retry: () => voi
       if (!group.listUnavailable || group.identities.length > 0) return [group]
       return group.protocolId === chosen ? [] : [{ ...group, retry }]
     })
-  /** Marks a contact no method can encrypt to now, whose messages would be refused rather than sent in plaintext. */
-  const plaintextPolicy = async (): Promise<{ plaintextBlocked?: true }> =>
-    await wouldSendPlaintext(manager, peer) ? {} : { plaintextBlocked: true }
+  /**
+   * For a contact no method can encrypt to: whether OpenPGP remembers a key of theirs, so the send
+   * policy refuses plaintext. Reads local records only. A history that cannot be read is a failed read.
+   */
+  const withHistory = async (
+    state: Extract<ConversationEncryptionState, { kind: 'unsupported' | 'rejected' }>,
+  ): Promise<ConversationEncryptionState> => {
+    try {
+      return await manager.getPlugin('openpgp')?.hasPriorTrust?.(peer) ? { ...state, plaintextBlocked: true } : state
+    } catch {
+      return listFailed
+    }
+  }
   const security: ConversationSecurity = await manager.getConversationSecurity({ kind: 'direct', peer })
   switch (security.kind) {
     case 'plaintextForced': {
@@ -160,7 +169,7 @@ async function resolveState(manager: E2EEManager, peer: string, retry: () => voi
       }
     }
     case 'unsupported':
-      return security.listUnavailable ? listFailed : { kind: 'unsupported', ...await plaintextPolicy() }
+      return security.listUnavailable ? listFailed : withHistory({ kind: 'unsupported' })
     case 'needsDecision': {
       // Nothing can receive messages yet, but the person can still decide on each key.
       const groups = await readGroups(security.protocolId)
@@ -187,22 +196,19 @@ async function resolveState(manager: E2EEManager, peer: string, retry: () => voi
       if (security.problems.some((p) => p.code === 'listing-failed')) {
         return { kind: 'encrypted', protocolId: security.protocolId, displayName: security.displayName, trust: 'unknown', groups: [], listError: { retry } }
       }
-      if (security.problems.length === 0) {
-        // The chosen method lists no key, but another may have keys that could not be read.
-        const groups = await readGroups().catch((): ContactKeyGroup[] => [])
-        return groups.some((group) => group.listUnavailable) ? listFailed : { kind: 'unsupported', ...await plaintextPolicy() }
-      }
+      // The chosen method lists no key: it could not read one, and refuses to send meanwhile.
+      if (security.problems.length === 0) return listFailed
       // The reasons are known already; the rows are a bonus if the listing fails.
       const groups = await readGroups(security.protocolId).catch((): ContactKeyGroup[] => [])
       if (groups.some((g) => g.protocolId === security.protocolId && g.listUnavailable)) return listUnavailable(groups)
-      return {
-        kind: 'rejected',
-        reasons: security.problems,
-        ...(groups.length > 0 ? { groups } : {}),
-        // Keys the user refused are still the contact's keys: the protocol stays chosen
-        // and refuses to send, so the conversation never falls back to plaintext.
-        ...(security.problems.some((p) => p.code === 'distrusted') ? { distrusted: true as const } : await plaintextPolicy()),
-      }
+      const rejected = { kind: 'rejected' as const, reasons: security.problems, ...(groups.length > 0 ? { groups } : {}) }
+      // Keys the user refused are still the contact's keys: the protocol stays chosen
+      // and refuses to send, so the conversation never falls back to plaintext.
+      if (security.problems.some((p) => p.code === 'distrusted')) return { ...rejected, distrusted: true }
+      if (!groups.some((group) => group.inUse)) return withHistory(rejected)
+      // OpenPGP stays chosen beside rejected certificates only while another key could not be read.
+      // Any other chosen method refuses to send to keys it cannot use.
+      return security.protocolId === 'openpgp' ? listFailed : { ...rejected, plaintextBlocked: true }
     }
     case 'locked': {
       // The conversation is locked whatever the listing says; a missing group only adds a list error.

@@ -39,7 +39,7 @@ Once encryption is on for both sides, you don't have to think about it:
 - For a new contact with no known keys, the default policy allows messages protected only by transport encryption.
 - Encrypted messages include a small plain-text fallback body for clients that don't understand OX, so those clients at least see a hint that an encrypted message was sent.
 
-If a contact withdraws their last key and no other encryption method is available, Fluux sends them nothing; it never falls back to unencrypted messages. It does the same when it cannot check whether it knew a key for the contact before. Both depend on the trust decisions and keys stored on this device. Your text stays in the message field, and the contact's Security details say why. Neither the chat header nor Security details offers to turn encryption off then: that control appears only while Fluux is ready to send encrypted messages. Ask your contact to publish a valid key; you may have to trust or verify it before sending resumes. If you had already turned encryption off for that conversation, your messages keep going out unencrypted.
+Fluux may not notice right away that a contact has withdrawn their last key. Once it does, and no other encryption method is available, it sends them nothing if this device remembers a key for them or cannot check whether it did; it does not fall back to unencrypted messages. Your text stays in the message field. The contact's Security details say why, or offer **Try again** when the check failed. Neither the chat header nor Security details offers to turn encryption off then: that control appears only while Fluux is ready to send encrypted messages. Ask your contact to publish a valid key; you may have to trust or verify it before sending resumes. If you had already turned encryption off for that conversation, your messages keep going out unencrypted.
 
 If a contact you verified announces a new key, Fluux does not use it until you decide. Messages keep going only to the keys you already trust, and the conversation explains that the new key receives nothing until you trust or verify it. **Review keys** opens the contact's Security details. If every key the contact announces is new, Fluux sends them nothing until you decide; it never falls back to unencrypted messages. A contact you never verified keeps the simpler rule: their new keys are used right away.
 
@@ -200,7 +200,7 @@ messages as read; if archive coverage is incomplete, the unread count remains
 conservative until synchronization establishes it.
 
 **My contact's lock icon is not showing.**
-Their client either doesn't support OpenPGP for XMPP, or they haven't enabled it. Nothing you can do from your side. Ask them.
+Their client doesn't support OpenPGP for XMPP, they haven't enabled it, or they have withdrawn their key. Nothing you can do from your side. Ask them. If the icon was there before, open the contact's **Security details**: they say whether your messages go out unencrypted or can't be sent.
 
 **I see "OpenPGP" above a fingerprint in tooltips. What is that?**
 It's just a label so the fingerprint's purpose is clear. The number below it is the actual fingerprint you compare.

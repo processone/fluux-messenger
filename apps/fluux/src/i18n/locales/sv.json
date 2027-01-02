@@ -247,7 +247,7 @@
             "unavailableNowDescription": "Återanslut eller aktivera kryptering i inställningarna.",
             "rejectedTitle": "Ogiltigt certifikat",
             "rejectedDescription": "Den här kontakten har publicerat en OpenPGP-nyckel, men valideringen misslyckades. Meddelanden skickas i klartext.",
-            "plaintextBlockedDescription": "Meddelanden kan inte skickas till den här kontakten eftersom kontakten inte har någon användbar krypteringsnyckel just nu. Fluux skickar inte meddelanden okrypterat: Fluux kände redan till en nyckel för kontakten eller kan inte kontrollera det. Be kontakten publicera en giltig nyckel.",
+            "plaintextBlockedDescription": "Meddelanden kan inte skickas till den här kontakten eftersom kontakten inte har någon användbar krypteringsnyckel just nu. Fluux skickar inte meddelanden okrypterat: Fluux kände redan till en nyckel för kontakten. Be kontakten publicera en giltig nyckel.",
             "glanceVerified": "Verifierat och krypterat",
             "glanceEncrypted": "Krypterat, ej verifierat",
             "glanceNotEncrypted": "Inte krypterat",

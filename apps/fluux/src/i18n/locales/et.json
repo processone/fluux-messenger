@@ -249,7 +249,7 @@
             "unavailableNowDescription": "Loo uuesti ühendus või luba krüpteerimine seadetes.",
             "rejectedTitle": "Kehtetu sertifikaat",
             "rejectedDescription": "See kontakt on avaldanud OpenPGP võtme, kuid selle valideerimine ebaõnnestus. Sõnumid saadetakse selgelt loetavana.",
-            "plaintextBlockedDescription": "Sellele kontaktile ei saa sõnumeid saata, sest tal pole praegu kasutatavat krüpteerimisvõtit. Fluux ei saada sõnumeid krüpteerimata: ta teadis varem selle kontakti võtit või ei saa seda kontrollida. Palu kontaktil avaldada kehtiv võti.",
+            "plaintextBlockedDescription": "Sellele kontaktile ei saa sõnumeid saata, sest tal pole praegu kasutatavat krüpteerimisvõtit. Fluux ei saada sõnumeid krüpteerimata: ta teadis varem selle kontakti võtit. Palu kontaktil avaldada kehtiv võti.",
             "glanceVerified": "Kontrollitud ja krüptitud",
             "glanceEncrypted": "Krüptitud, kontrollimata",
             "glanceNotEncrypted": "Krüptimata",

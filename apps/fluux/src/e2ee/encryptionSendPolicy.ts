@@ -1,5 +1,4 @@
 import { E2EEEncryptionRequiredError, E2EEPluginError } from '@fluux/sdk'
-import type { XMPPClient } from '@fluux/sdk/core'
 import { loadConversationPlaintextOverrides } from '@/stores/conversationPlaintextOverrideStore'
 import { loadOmemoEnabled, requiresOpenpgpCheck } from '@/stores/encryptionSettingsStore'
 import { supportsOmemoEndpoint } from './omemoAvailability'
@@ -44,19 +43,4 @@ export function assertPlaintextWithoutE2EE(account: string, peer: string): void 
     throw new E2EEPluginError('transient', 'omemo-not-ready', 'OMEMO protection is not ready')
   }
   assertOpenpgpNotRequired(account, peer)
-}
-
-/** The SDK's own decision for this contact: false when it would encrypt or refuse. */
-export async function wouldSendPlaintext(manager: XMPPClient['e2ee'], peer: string): Promise<boolean> {
-  if (!manager) return true
-  const target = { kind: 'direct' as const, peer }
-  // Turning encryption off for this chat already was the user's decision.
-  if (manager.isForcedPlaintext(target)) return false
-  try {
-    if (await manager.canEncryptTo(target)) return false
-    await manager.assertPlaintextPermitted(target)
-    return true
-  } catch {
-    return false
-  }
 }

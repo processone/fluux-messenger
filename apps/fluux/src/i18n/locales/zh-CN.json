@@ -247,7 +247,7 @@
             "unavailableNowDescription": "请重新连接或在设置中启用加密。",
             "rejectedTitle": "证书无效",
             "rejectedDescription": "此联系人已发布 OpenPGP 密钥，但验证失败。消息将以明文形式发送。",
-            "plaintextBlockedDescription": "此联系人目前没有可用的加密密钥，因此无法向其发送消息。Fluux 不会改为发送未加密的消息，因为它之前已知此联系人的密钥，或无法确认是否如此。请让对方发布有效的密钥。",
+            "plaintextBlockedDescription": "此联系人目前没有可用的加密密钥，因此无法向其发送消息。Fluux 不会改为发送未加密的消息，因为它之前已知此联系人的密钥。请让对方发布有效的密钥。",
             "glanceVerified": "已验证且已加密",
             "glanceEncrypted": "已加密，未验证",
             "glanceNotEncrypted": "未加密",

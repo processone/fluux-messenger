@@ -247,7 +247,7 @@
             "unavailableNowDescription": "Kapcsolódj újra, vagy engedélyezd a titkosítást a beállításokban.",
             "rejectedTitle": "Érvénytelen tanúsítvány",
             "rejectedDescription": "Ez a partner közzétett egy OpenPGP kulcsot, de az érvényesítés sikertelen volt. Az üzenetek titkosítatlanul kerülnek elküldésre.",
-            "plaintextBlockedDescription": "Ennek a partnernek nem küldhető üzenet, mert jelenleg nincs használható titkosítási kulcsa. A Fluux nem küld titkosítatlan üzeneteket: korábban már ismerte a partner egyik kulcsát, vagy ezt nem tudja ellenőrizni. Kérje meg a partnert, hogy tegyen közzé érvényes kulcsot.",
+            "plaintextBlockedDescription": "Ennek a partnernek nem küldhető üzenet, mert jelenleg nincs használható titkosítási kulcsa. A Fluux nem küld titkosítatlan üzeneteket: korábban már ismerte a partner egyik kulcsát. Kérje meg a partnert, hogy tegyen közzé érvényes kulcsot.",
             "glanceVerified": "Ellenőrzött és titkosított",
             "glanceEncrypted": "Titkosított, nem ellenőrzött",
             "glanceNotEncrypted": "Nem titkosított",

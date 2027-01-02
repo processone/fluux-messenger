@@ -250,7 +250,7 @@
             "unavailableNowDescription": "Volta a ligar-te ou ativa a encriptação nas definições.",
             "rejectedTitle": "Certificado inválido",
             "rejectedDescription": "Este contacto publicou uma chave OpenPGP, mas a validação falhou. As mensagens serão enviadas em texto simples.",
-            "plaintextBlockedDescription": "Não é possível enviar mensagens a este contacto porque, neste momento, não tem uma chave de encriptação utilizável. O Fluux não envia mensagens sem encriptação: já conhecia uma chave deste contacto ou não consegue verificá-lo. Peça ao contacto que publique uma chave válida.",
+            "plaintextBlockedDescription": "Não é possível enviar mensagens a este contacto porque, neste momento, não tem uma chave de encriptação utilizável. O Fluux não envia mensagens sem encriptação: já conhecia uma chave deste contacto. Peça ao contacto que publique uma chave válida.",
             "glanceVerified": "Verificado e cifrado",
             "glanceEncrypted": "Cifrado, não verificado",
             "glanceNotEncrypted": "Não cifrado",

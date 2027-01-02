@@ -247,7 +247,7 @@
             "unavailableNowDescription": "Athcheangail nó cumasaigh criptiú sna socruithe.",
             "rejectedTitle": "Teastas neamhbhailí",
             "rejectedDescription": "D'fhoilsigh an teagmháil seo eochair OpenPGP, ach theip ar a bhailíochtú. Seolfar teachtaireachtaí i ngnáth-théacs.",
-            "plaintextBlockedDescription": "Ní féidir teachtaireachtaí a sheoladh chuig an teagmhálaí seo mar níl eochair chriptithe inúsáidte aige faoi láthair. Ní sheolfaidh Fluux teachtaireachtaí gan chriptiú: bhí eochair don teagmhálaí seo ar eolas aige cheana, nó ní féidir leis é sin a sheiceáil. Iarr ar an teagmhálaí eochair bhailí a fhoilsiú.",
+            "plaintextBlockedDescription": "Ní féidir teachtaireachtaí a sheoladh chuig an teagmhálaí seo mar níl eochair chriptithe inúsáidte aige faoi láthair. Ní sheolfaidh Fluux teachtaireachtaí gan chriptiú: bhí eochair don teagmhálaí seo ar eolas aige cheana. Iarr ar an teagmhálaí eochair bhailí a fhoilsiú.",
             "glanceVerified": "Fíoraithe agus criptithe",
             "glanceEncrypted": "Criptithe, gan fíorú",
             "glanceNotEncrypted": "Gan criptiú",

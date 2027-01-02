@@ -247,7 +247,7 @@
             "unavailableNowDescription": "Koble til på nytt eller aktiver kryptering i innstillinger.",
             "rejectedTitle": "Ugyldig sertifikat",
             "rejectedDescription": "Denne kontakten har publisert en OpenPGP-nøkkel, men valideringen mislyktes. Meldinger sendes i klartekst.",
-            "plaintextBlockedDescription": "Meldinger kan ikke sendes til denne kontakten fordi kontakten ikke har en brukbar krypteringsnøkkel nå. Fluux sender ikke meldinger ukryptert: Fluux har tidligere kjent en nøkkel for kontakten, eller kan ikke kontrollere det. Be kontakten om å publisere en gyldig nøkkel.",
+            "plaintextBlockedDescription": "Meldinger kan ikke sendes til denne kontakten fordi kontakten ikke har en brukbar krypteringsnøkkel nå. Fluux sender ikke meldinger ukryptert: Fluux har tidligere kjent en nøkkel for kontakten. Be kontakten om å publisere en gyldig nøkkel.",
             "glanceVerified": "Bekreftet og kryptert",
             "glanceEncrypted": "Kryptert, ikke bekreftet",
             "glanceNotEncrypted": "Ikke kryptert",

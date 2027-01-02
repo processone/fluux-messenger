@@ -247,7 +247,7 @@
             "unavailableNowDescription": "Ponovo se povežite ili omogućite šifriranje u postavkama.",
             "rejectedTitle": "Nevažeći certifikat",
             "rejectedDescription": "Ovaj kontakt je objavio OpenPGP ključ, ali provjera valjanosti nije uspjela. Poruke će se slati u običnom tekstu.",
-            "plaintextBlockedDescription": "Ovom kontaktu ne mogu se slati poruke jer trenutačno nema upotrebljiv ključ za šifriranje. Fluux neće slati nešifrirane poruke: već je poznavao ključ ovog kontakta ili to ne može provjeriti. Zamolite kontakt da objavi valjani ključ.",
+            "plaintextBlockedDescription": "Ovom kontaktu ne mogu se slati poruke jer trenutačno nema upotrebljiv ključ za šifriranje. Fluux neće slati nešifrirane poruke: već je poznavao ključ ovog kontakta. Zamolite kontakt da objavi valjani ključ.",
             "glanceVerified": "Potvrđeno i šifrirano",
             "glanceEncrypted": "Šifrirano, nije potvrđeno",
             "glanceNotEncrypted": "Nije šifrirano",

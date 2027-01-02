@@ -247,7 +247,7 @@
             "unavailableNowDescription": "Yhdistä uudelleen tai ota salaus käyttöön asetuksista.",
             "rejectedTitle": "Virheellinen varmenne",
             "rejectedDescription": "Tämä yhteystieto on julkaissut OpenPGP-avaimen, mutta sen vahvistus epäonnistui. Viestit lähetetään selkokielisinä.",
-            "plaintextBlockedDescription": "Tälle yhteystiedolle ei voi lähettää viestejä, koska sillä ei ole nyt käytettävissä olevaa salausavainta. Fluux ei lähetä viestejä salaamattomina: se on aiemmin tuntenut yhteystiedon avaimen tai ei voi tarkistaa asiaa. Pyydä yhteystietoa julkaisemaan kelvollinen avain.",
+            "plaintextBlockedDescription": "Tälle yhteystiedolle ei voi lähettää viestejä, koska sillä ei ole nyt käytettävissä olevaa salausavainta. Fluux ei lähetä viestejä salaamattomina: se on aiemmin tuntenut yhteystiedon avaimen. Pyydä yhteystietoa julkaisemaan kelvollinen avain.",
             "glanceVerified": "Vahvistettu ja salattu",
             "glanceEncrypted": "Salattu, ei vahvistettu",
             "glanceNotEncrypted": "Ei salattu",

@@ -248,7 +248,7 @@
             "unavailableNowDescription": "다시 연결하거나 설정에서 암호화를 활성화하세요.",
             "rejectedTitle": "잘못된 인증서",
             "rejectedDescription": "이 연락처가 OpenPGP 키를 게시했지만 유효성 검사에 실패했습니다. 메시지가 평문으로 전송됩니다.",
-            "plaintextBlockedDescription": "이 연락처에 현재 사용할 수 있는 암호화 키가 없어 메시지를 보낼 수 없습니다. Fluux는 메시지를 암호화하지 않은 채 보내지 않습니다. 이전에 이 연락처의 키를 알고 있었거나, 그랬는지 확인할 수 없기 때문입니다. 연락처에 유효한 키를 게시해 달라고 요청하세요.",
+            "plaintextBlockedDescription": "이 연락처에 현재 사용할 수 있는 암호화 키가 없어 메시지를 보낼 수 없습니다. Fluux는 메시지를 암호화하지 않은 채 보내지 않습니다. 이전에 이 연락처의 키를 알고 있었기 때문입니다. 연락처에 유효한 키를 게시해 달라고 요청하세요.",
             "glanceVerified": "확인됨 및 암호화됨",
             "glanceEncrypted": "암호화됨, 미확인",
             "glanceNotEncrypted": "암호화되지 않음",
