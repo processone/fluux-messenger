@@ -122,6 +122,24 @@ describe('useConversationEncryptionState', () => {
     expect(result.current).toMatchObject({ kind: 'encrypted', protocolId: protocol })
   })
 
+  it.each([
+    ['openpgp', 'e2ee-profile-busy', 'profile-busy'], ['omemo:2', 'e2ee-profile-busy', 'profile-busy'],
+    ['openpgp', 'e2ee-keys-unconfirmed', 'keys-unconfirmed'], ['omemo:2', 'e2ee-keys-unconfirmed', 'keys-unconfirmed'],
+  ])('says %s is off for %s', async (protocol, code, reason) => {
+    const { manager } = fakeManager({ kind: 'unsupported' })
+    const pgp = protocol === 'openpgp'
+    manager.getPlugin.mockReturnValue(undefined)
+    wire({ manager, enabled: pgp, omemo: !pgp })
+    useEncryptionSettingsStore.setState({ omemoRegistered: false })
+    const { result } = renderHook(() => useConversationEncryptionState(PEER, 'chat'))
+    const failure = { kind: 'transient' as const, code }
+    await act(async () => {
+      if (pgp) useEncryptionSettingsStore.getState().notifyPluginRegistrationFailed(failure)
+      else useEncryptionSettingsStore.getState().setOmemoRegistration(false, failure)
+    })
+    expect(result.current).toMatchObject({ kind: 'listUnavailable', reason })
+  })
+
   it('hides the previous security verdict until a fresh peer lookup settles', async () => {
     const { manager, emit } = fakeManager({ kind: 'unsupported' })
     wire({ manager })

@@ -19,6 +19,10 @@ use std::path::{Path, PathBuf};
 
 pub mod commands;
 mod omemo_refusals;
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
+mod profile_lock;
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
+pub use profile_lock::ProfileLock;
 // OpenPGP is a desktop feature: the Android and iPhone command lists never register its trust commands.
 #[cfg(not(any(target_os = "ios", target_os = "android")))]
 mod openpgp_trust;
@@ -44,6 +48,10 @@ pub(super) trait MasterKeys: Send + Sync {
     fn refused_access(&self, account: &str) -> Result<crate::keychain_refusal::RefusalState, String>;
     #[cfg(target_os = "macos")]
     fn retry_refused_access(&self, account: &str) -> Result<crate::keychain_refusal::RefusedRetry, String>;
+    /// Whether keys this process already cached are still the latest; never asks the OS.
+    fn verify_cached_current(&self) -> Result<(), String> {
+        Ok(())
+    }
 }
 
 #[cfg(not(target_os = "android"))]
@@ -64,6 +72,9 @@ impl<T: SecretStore + Send + Sync> MasterKeys for T {
     #[cfg(target_os = "macos")]
     fn retry_refused_access(&self, account: &str) -> Result<crate::keychain_refusal::RefusedRetry, String> {
         SecretStore::retry_refused_access(self, account)
+    }
+    fn verify_cached_current(&self) -> Result<(), String> {
+        SecretStore::verify_cached_current(self)
     }
 }
 
@@ -894,6 +905,9 @@ impl SecretStore for SystemSecrets {
         _account: &str,
     ) -> Result<crate::keychain_refusal::RefusedRetry, String> {
         crate::macos_secrets::secrets().retry_bundled_refusal()
+    }
+    fn verify_cached_current(&self) -> Result<(), String> {
+        crate::macos_secrets::secrets().verify_cached_bundle()
     }
 }
 

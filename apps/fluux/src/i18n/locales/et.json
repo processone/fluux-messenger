@@ -1380,6 +1380,8 @@
             "recoveryErrorDetails": "Tehnilised üksikasjad",
             "recoveryFailed": "Varukoopiat ei saanud taastada.",
             "storeMissing": "Kohalikud usaldusandmed puuduvad. Taasta need ja proovi uuesti.",
+            "profileBusy": "Fluux on selles profiilis juba avatud, seega on krüpteerimine siin välja lülitatud. Kasuta juba avatud Fluuxi või sulge see ja käivita see uuesti.",
+            "keysUnconfirmed": "Fluux ei suutnud kinnitada, et laaditud krüpteerimisvõtmed on endiselt ajakohased, seega on krüpteerimine siin välja lülitatud. Ava Seaded → Krüpteerimine, seejärel OMEMO või OpenPGP, ja vali „Proovi uuesti”; kui see kordub, sulge Fluux ja ava see uuesti.",
             "resetTrust": "Lähtesta kohalik usaldus",
             "resetTrustWarning": "Tagasilükatud võtmed võivad taas sinu sõnumeid saada. Sinu privaatvõti ei muutu.",
             "keychainRetry": {

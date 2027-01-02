@@ -100,6 +100,11 @@ pub trait SecretStore {
     /// Recovery values already loaded with the combined item; never an OS read.
     #[cfg(any(target_os = "macos", test))]
     fn recovery_candidates(&self, _account: &str) -> Result<Vec<String>, String> { Ok(Vec::new()) }
+    /// Whether what this launch cached is still the latest saved version, so it
+    /// may be laid over data another process wrote since. Never asks the OS.
+    fn verify_cached_current(&self) -> Result<(), String> {
+        Ok(())
+    }
 }
 
 /// Whether an item holds credentials: it is named by a bare JID. The other

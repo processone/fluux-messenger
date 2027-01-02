@@ -6,7 +6,18 @@ export function nativeStorageFailure(error: unknown) {
   if (message === 'e2ee-store-tampered: missing-initialized-store') {
     return { kind: 'transient' as const, code: 'e2ee-store-missing' }
   }
+  // The OpenPGP plugin wraps a refused unlock; the native answer is its cause.
+  const cause = error instanceof Error && error.cause !== undefined ? String(error.cause instanceof Error ? error.cause.message : error.cause) : ''
+  for (const code of ['e2ee-profile-busy', 'e2ee-keys-unconfirmed'] as const) {
+    if (message.startsWith(code + ':') || cause.startsWith(code + ':')) return { kind: 'transient' as const, code }
+  }
   return keychainFailure(error)
+}
+
+/** Why the native store admits no sealed access for this profile, or undefined for other failures. */
+export function profileAccessMessage(code: string | undefined) {
+  if (code === 'e2ee-profile-busy') return 'settings.encryption.profileBusy'
+  if (code === 'e2ee-keys-unconfirmed') return 'settings.encryption.keysUnconfirmed'
 }
 
 export function keychainFailure(error: unknown) {

@@ -4,7 +4,7 @@ import { E2EEPluginError, getBareJid, getStorageScopeJid, useConnectionStatus, u
 import { ConfirmDialog } from '@/components/ConfirmDialog'
 import { SettingsSection } from '@/components/ui/SettingsSection'
 import { Toggle } from '@/components/ui/Toggle'
-import { retryKeychainAccess } from '@/e2ee/keychainAccess'
+import { nativeStorageFailure, profileAccessMessage, retryKeychainAccess } from '@/e2ee/keychainAccess'
 import { resolveOmemoSendPolicy } from '@/e2ee/encryptionSendPolicy'
 import { getOmemoAvailability, supportsOmemoEndpoint, type OmemoAvailability } from '@/e2ee/omemoAvailability'
 import { eraseSealedAccount, watchLinuxOmemoStorageMode, type LinuxOmemoStorageMode } from '@/e2ee/TauriKeychainStorageBackend'
@@ -110,6 +110,8 @@ export function OmemoSettings() {
         try {
           await turnOffOmemo(client)
         } catch (error) {
+          // The native store admits nothing for this profile: keep the opt-in, so no send falls back to plaintext.
+          if (profileAccessMessage(nativeStorageFailure(error)?.code)) throw error
           const code = error instanceof E2EEPluginError ? error.code : undefined
           addToast('error', t(`${key}.failure.${code}`, { defaultValue: t(`${key}.failure.omemo-withdraw-list`) }))
           checkAccount()
@@ -119,8 +121,9 @@ export function OmemoSettings() {
       await eraseSealedAccount(confirmAccount, checkAccount)
       addToast('success', t(`${key}.erased`))
       setConfirmAccount(null)
-    } catch {
-      addToast('error', t(`${key}.eraseFailed`))
+    } catch (error) {
+      const access = profileAccessMessage(nativeStorageFailure(error)?.code)
+      addToast('error', access ? { text: t(access), wrap: true } : t(`${key}.eraseFailed`))
     } finally {
       releasePublication?.()
       resumeOmemoMaintenance(client)
@@ -144,9 +147,10 @@ export function OmemoSettings() {
           {enabled && !registered && failure && availability === 'available' && (
             <div className="mt-2 text-sm text-fluux-error" role="status">
               {failure.code === 'e2ee-store-missing' ? t('settings.encryption.storeMissing')
+                : profileAccessMessage(failure.code) ? t(profileAccessMessage(failure.code)!)
                 : refused ? t('settings.encryption.keychainRetry.failed') : t(`${key}.failure.${failure.code}`, { defaultValue: t(`${key}.activateFailed`) })}{' '}
               <button type="button" className="underline" disabled={busy || !online} onClick={() => void setEnabled(true)}>
-                {refused ? t('settings.encryption.keychainRetry.action') : t('settings.encryption.omemoDevices.retry')}
+                {refused ? t('settings.encryption.keychainRetry.action') : t('contacts.encryption.tryAgain')}
               </button>
             </div>
           )}

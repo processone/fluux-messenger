@@ -252,6 +252,24 @@ describe('OpenPgpSettings PEP support', () => {
       }
     })
 
+    it.each(['e2ee-profile-busy', 'e2ee-keys-unconfirmed'])('offers to register again after %s, keeping OpenPGP on', async code => {
+      usePlatform('desktop')
+      setStorageScopeJid('me@example.com')
+      const register = vi.fn(async () => {})
+      lifecycleManager = { ...mockE2EE, register, onConversationSecurityChanged: () => () => {} } as unknown as E2EEManager
+      try {
+        useEncryptionSettingsStore.setState({ openpgpEnabled: true, registrationError: { kind: 'transient', code } })
+        render(<OpenPgpSettings />)
+        fireEvent.click(screen.getByRole('button', { name: 'contacts.encryption.tryAgain' }))
+        await waitFor(() => expect(register).toHaveBeenCalled())
+        expect(invoke).not.toHaveBeenCalled()
+        expect(useEncryptionSettingsStore.getState().openpgpEnabled).toBe(true)
+      } finally {
+        lifecycleManager = undefined
+        setStorageScopeJid(null)
+      }
+    })
+
     // Nothing tells yet whether this device holds a key, so the wait while OpenPGP registers again
     // after a trust reset never says one is being generated, also once Settings is left and reopened.
     it('says it is checking for the key, not generating one, while a trust reset registers again, also after reopening', async () => {
@@ -384,6 +402,19 @@ describe('OpenPgpSettings PEP support', () => {
       expect(
         screen.queryByText('settings.encryption.statusGenerating'),
       ).not.toBeInTheDocument()
+    })
+
+    it.each([
+      ['e2ee-profile-busy', 'profileBusy'], ['e2ee-keys-unconfirmed', 'keysUnconfirmed'],
+    ])('explains %s', async (code, message) => {
+      useEncryptionSettingsStore.setState({
+        openpgpEnabled: true,
+        registrationError: { kind: 'transient', code },
+      })
+
+      render(<OpenPgpSettings />)
+
+      expect(await screen.findByText(`settings.encryption.${message}`)).toBeInTheDocument()
     })
 
     it('surfaces other registration failures with a generic message and code', async () => {

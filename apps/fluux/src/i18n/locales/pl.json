@@ -1384,6 +1384,8 @@
             "recoveryErrorDetails": "Szczegóły techniczne",
             "recoveryFailed": "Nie udało się przywrócić kopii zapasowej.",
             "storeMissing": "Brak lokalnych danych zaufania. Przywróć je i spróbuj ponownie.",
+            "profileBusy": "Fluux jest już otwarty w tym profilu, więc szyfrowanie jest tu wyłączone. Użyj już otwartego Fluux albo zamknij go i uruchom ponownie ten.",
+            "keysUnconfirmed": "Fluux nie mógł potwierdzić, że wczytane klucze szyfrowania są nadal aktualne, więc szyfrowanie jest tutaj wyłączone. Otwórz Ustawienia → Szyfrowanie, potem OMEMO lub OpenPGP, i wybierz „Spróbuj ponownie”; jeśli to się powtarza, zamknij Fluux i otwórz go ponownie.",
             "resetTrust": "Wyzeruj lokalne zaufanie",
             "resetTrustWarning": "Odrzucone klucze mogą ponownie otrzymywać Twoje wiadomości. Twój klucz prywatny pozostanie bez zmian.",
             "keychainRetry": {

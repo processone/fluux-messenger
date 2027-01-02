@@ -9,7 +9,7 @@ import { fetchDeviceList, legacyBundleNode } from '../../../../../packages/omemo
 import { useE2EEPluginRegistration } from '@/hooks/useE2EEPluginRegistration'
 import { useToastStore } from '@/stores/toastStore'
 import { resetPlatformDetection, setPlatformForTesting } from '@/platform'
-import { useEncryptionSettingsStore } from '@/stores/encryptionSettingsStore'
+import { loadOmemoEnabled, useEncryptionSettingsStore } from '@/stores/encryptionSettingsStore'
 import { prepareAccountEncryption } from '@/e2ee/sealedAccountIdentity'
 import { setStorageScopeJid } from '../../../../../packages/fluux-sdk/src/utils/storageScope'
 import { OmemoSettings } from './OmemoSettings'
@@ -215,6 +215,30 @@ it('erases an unreadable sealed store and reports failed server withdrawal separ
   expect(useEncryptionSettingsStore.getState().omemoEnabled).toBe(false)
 })
 
+it.each([
+  ['e2ee-profile-busy: Fluux is already open on this profile', 'profileBusy'],
+  ['e2ee-keys-unconfirmed: Secrets changed; quit and reopen this app', 'keysUnconfirmed'],
+])('keeps OMEMO on when the native store refuses erasure with %s', async (busy, message) => {
+  useEncryptionSettingsStore.getState().setOmemoEnabled(true)
+  withdrawIdentity.mockRejectedValueOnce(busy)
+  invoke.mockImplementation(async (command, args) => {
+    if (command === 'e2ee_store_account_key') return args.account
+    if (command === 'e2ee_omemo_availability') return 'available'
+    throw busy
+  })
+  render(<OmemoSettings />)
+  fireEvent.click(await screen.findByRole('button', { name: `${label}.eraseAction` }))
+  const [, confirm] = screen.getAllByRole('button', { name: `${label}.eraseAction` })
+  fireEvent.click(confirm)
+  await waitFor(() => expect(useToastStore.getState().toasts).toEqual([
+    // The whole explanation stays readable rather than cut to three lines.
+    expect.objectContaining({ type: 'error', message: `settings.encryption.${message}`, wrap: true }),
+  ]))
+  expect(unregister).not.toHaveBeenCalled()
+  expect(invoke).not.toHaveBeenCalledWith('e2ee_store_erase_account', expect.anything())
+  expect(loadOmemoEnabled(account)).toBe(true)
+})
+
 it('withdraws without publishing when canonical identity first resolves during confirmed erasure (FLM-1201 part 3)', async () => {
   owner = 'robin@example.org'
   const { ctx, publishes } = createMockPluginContext(owner)
@@ -259,6 +283,17 @@ it('withdraws without publishing when canonical identity first resolves during c
     registration.unmount()
     localStorage.removeItem(optIn)
   }
+})
+
+it.each([
+  ['e2ee-profile-busy', 'profileBusy'], ['e2ee-keys-unconfirmed', 'keysUnconfirmed'],
+])('explains %s', async (code, message) => {
+  useEncryptionSettingsStore.getState().setOmemoEnabled(true)
+  useEncryptionSettingsStore.getState().setOmemoRegistration(false, { kind: 'transient', code })
+  render(<OmemoSettings />)
+  expect(await screen.findByText(new RegExp(`settings\\.encryption\\.${message}`))).toBeInTheDocument()
+  // Unconfirmed keys advise choosing this label, as in OpenPGP Settings.
+  expect(screen.getByRole('button', { name: 'contacts.encryption.tryAgain' })).toBeInTheDocument()
 })
 
 it('retries held macOS access only on an explicit OMEMO retry', async () => {

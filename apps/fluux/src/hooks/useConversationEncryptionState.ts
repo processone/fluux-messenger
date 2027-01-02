@@ -329,6 +329,8 @@ export function useConversationEncryptionState(
     if (!errors.some(Boolean)) return { kind: 'checking', ...listError }
     const keychain = platform().os === 'macos' && errors.some(code =>
       code === 'e2ee-keychain-refused' || code === 'e2ee-keychain-unavailable')
+    if (errors.includes('e2ee-profile-busy')) return { kind: 'listUnavailable', reason: 'profile-busy', ...listError }
+    if (errors.includes('e2ee-keys-unconfirmed')) return { kind: 'listUnavailable', reason: 'keys-unconfirmed', ...listError }
     return { kind: 'listUnavailable', reason: keychain ? 'keychain' : 'registration', ...listError }
   }
   return state

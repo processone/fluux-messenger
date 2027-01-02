@@ -369,12 +369,44 @@ impl OpenpgpState {
     /// can overlap the Argon2id KDF with Tauri window creation / React
     /// boot without speculatively generating a key for a user who
     /// hasn't actually enabled E2EE. No-op when there's no persisted
-    /// key for `account_jid`.
-    pub fn prewarm_if_persisted(self: &Arc<Self>, account_jid: String, user_id: String) {
+    /// key for `account_jid`, or when `claim` cannot take the profile lock.
+    pub fn prewarm_if_persisted(
+        self: &Arc<Self>,
+        account_jid: String,
+        user_id: String,
+        claim: impl FnOnce() -> Result<(), String>,
+    ) -> bool {
         if !self.storage.has_persisted_key(&account_jid) {
-            return;
+            return false;
+        }
+        if let Err(error) = claim() {
+            tracing::info!("openpgp prewarm skipped for {account_jid}: {error}");
+            return false;
+        }
+        // The previous owner may have forgotten the key before this process
+        // took the lock; unlocking then would generate a new one.
+        if !self.storage.has_persisted_key(&account_jid) {
+            return false;
         }
         self.prewarm(account_jid, user_id);
+        true
+    }
+
+    /// Desktop startup prewarm for the last signed-in account, once this
+    /// process holds the profile lock. Whether it started the unlock.
+    #[cfg(not(any(target_os = "ios", target_os = "android")))]
+    pub fn prewarm_for_profile<R: tauri::Runtime>(
+        self: &Arc<Self>,
+        app: &tauri::AppHandle<R>,
+        account_jid: String,
+    ) -> bool {
+        // Mirrors the canonical XEP-0373 §8.5 trust-anchor UID defined
+        // in TS at `packages/openpgp-plugin/src/openpgpUserId.ts` (`accountUserId`). Keep in
+        // sync — generation and verification key off this exact form.
+        let user_id = format!("xmpp:{account_jid}");
+        self.prewarm_if_persisted(account_jid, user_id, || {
+            crate::e2ee_store::commands::claim_profile(app)
+        })
     }
 
     /// Fire-and-forget unlock: starts the KDF on a background task if no
@@ -876,6 +908,13 @@ impl OpenpgpState {
         bundle_from_cert(&persisted.cert, persisted.backing).map_err(anyhow_to_string)
     }
 
+    /// Test-only: the key this process has unlocked for `account_jid`.
+    #[cfg(test)]
+    pub fn unlocked_key(&self, account_jid: &str) -> Option<KeyBundle> {
+        let entries = self.entries.lock().unwrap();
+        entries.get(account_jid)?.get()?.as_ref().ok().cloned()
+    }
+
     /// Test helper — number of times the blocking KDF path executed
     /// for this state. Used by the concurrency test to prove that
     /// simultaneous `ensure_key` calls for the same JID coalesce.
@@ -1011,11 +1050,13 @@ pub fn validate_cert(public_armored: &str) -> Result<CertValidation> {
 /// Returns the [`PublicKeyInfo`] DTO — the secret key block stays in
 /// the Rust process. See [`PublicKeyInfo`] for the rationale.
 #[tauri::command]
-pub async fn openpgp_ensure_key(
+pub async fn openpgp_ensure_key<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
     account_jid: String,
     user_id: String,
     state: State<'_, Arc<OpenpgpState>>,
 ) -> Result<PublicKeyInfo, String> {
+    claim_profile(app).await?;
     let state = Arc::clone(&state);
     state
         .ensure_key(account_jid, user_id)
@@ -1031,13 +1072,29 @@ pub async fn openpgp_ensure_key(
 /// `OpenpgpState::prewarm` schedules work through Tauri's async
 /// runtime so callers do not need to be inside a current Tokio reactor.
 #[tauri::command]
-pub async fn openpgp_prewarm(
+pub async fn openpgp_prewarm<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
     account_jid: String,
     user_id: String,
     state: State<'_, Arc<OpenpgpState>>,
 ) -> Result<(), String> {
+    claim_profile(app).await?;
     Arc::clone(&state).prewarm(account_jid, user_id);
     Ok(())
+}
+
+/// A desktop key unlock or change needs the profile lock first; see
+/// `e2ee_store::commands::claim_profile`. Mobile has one process per profile.
+async fn claim_profile<R: tauri::Runtime>(app: tauri::AppHandle<R>) -> Result<(), String> {
+    #[cfg(not(any(target_os = "ios", target_os = "android")))]
+    return tauri::async_runtime::spawn_blocking(move || crate::e2ee_store::commands::claim_profile(&app))
+        .await
+        .map_err(|error| format!("Profile lock task failed: {error}"))?;
+    #[cfg(any(target_os = "ios", target_os = "android"))]
+    {
+        let _ = app;
+        Ok(())
+    }
 }
 
 #[tauri::command]
@@ -1071,10 +1128,12 @@ pub fn openpgp_validate_cert(public_armored: String) -> Result<CertValidation, S
 }
 
 #[tauri::command]
-pub async fn openpgp_forget_account(
+pub async fn openpgp_forget_account<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
     account_jid: String,
     state: State<'_, Arc<OpenpgpState>>,
 ) -> Result<(), String> {
+    claim_profile(app).await?;
     state.inner().forget_account(&account_jid).await
 }
 
@@ -1102,10 +1161,12 @@ pub fn openpgp_keychain_retry_available(
 /// The user's explicit keychain retry from the recovery panel. Unlocks the
 /// existing key and returns its public projection; never generates one.
 #[tauri::command]
-pub async fn openpgp_retry_keychain_access(
+pub async fn openpgp_retry_keychain_access<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
     account_jid: String,
     state: State<'_, Arc<OpenpgpState>>,
 ) -> Result<PublicKeyInfo, String> {
+    claim_profile(app).await?;
     Arc::clone(&state)
         .retry_keychain_access(account_jid)
         .await
@@ -1131,13 +1192,15 @@ pub async fn openpgp_backup_encrypt(
 /// our at-rest Argon2id passphrase), and returns the [`PublicKeyInfo`]
 /// projection of the imported bundle. The secret key stays in Rust.
 #[tauri::command]
-pub async fn openpgp_backup_import(
+pub async fn openpgp_backup_import<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
     account_jid: String,
     backup_message: String,
     passphrase: String,
     without_migration: Option<bool>,
     state: State<'_, Arc<OpenpgpState>>,
 ) -> Result<PublicKeyInfo, String> {
+    claim_profile(app).await?;
     Arc::clone(&state)
         .import_backup(
             account_jid,
@@ -1166,7 +1229,8 @@ pub async fn openpgp_backup_import_all(
 /// Decrypt a backup, find the TSK matching `selected_fingerprint`,
 /// persist it, and populate the in-memory cache.
 #[tauri::command]
-pub async fn openpgp_backup_import_selected(
+pub async fn openpgp_backup_import_selected<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
     account_jid: String,
     backup_message: String,
     passphrase: String,
@@ -1174,6 +1238,7 @@ pub async fn openpgp_backup_import_selected(
     without_migration: Option<bool>,
     state: State<'_, Arc<OpenpgpState>>,
 ) -> Result<PublicKeyInfo, String> {
+    claim_profile(app).await?;
     Arc::clone(&state)
         .import_backup_selected(
             account_jid,
@@ -1195,10 +1260,12 @@ pub async fn openpgp_backup_import_selected(
 /// Async because the heavy lifting (key generation, Argon2id re-wrap
 /// on persist) runs on a blocking worker thread.
 #[tauri::command]
-pub async fn openpgp_rotate_encryption_subkey(
+pub async fn openpgp_rotate_encryption_subkey<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
     account_jid: String,
     state: State<'_, Arc<OpenpgpState>>,
 ) -> Result<PublicKeyInfo, String> {
+    claim_profile(app).await?;
     Arc::clone(&state)
         .rotate_encryption_subkey(account_jid)
         .await
@@ -2817,6 +2884,35 @@ mod tests {
         );
     }
 
+    /// Startup prewarm unlocks nothing when the profile lock is refused.
+    #[test]
+    fn boot_prewarm_needs_the_profile_lock() {
+        let dir = fresh_tmp_dir();
+        let jid = "alice@example.com";
+        Arc::new(OpenpgpState::for_testing(dir.clone())).ensure_key_sync(jid, "Alice").unwrap();
+        let state = Arc::new(OpenpgpState::for_testing(dir));
+        assert!(!state.prewarm_if_persisted(jid.into(), "Alice".into(), || Err("e2ee-profile-busy: held".into())));
+        assert_eq!(state.blocking_run_count(), 0);
+        assert!(state.entries.lock().unwrap().is_empty());
+    }
+
+    /// Startup prewarm unlocks nothing when the key was forgotten while it
+    /// waited for the profile lock, so it never generates a new one.
+    #[test]
+    fn boot_prewarm_skips_a_key_forgotten_before_the_lock() {
+        let dir = fresh_tmp_dir();
+        let jid = "alice@example.com";
+        let previous = Arc::new(OpenpgpState::for_testing(dir.clone()));
+        previous.ensure_key_sync(jid, "Alice").unwrap();
+        let state = Arc::new(OpenpgpState::for_testing(dir));
+        assert!(!state.prewarm_if_persisted(jid.into(), "Alice".into(), || {
+            tauri::async_runtime::block_on(previous.forget_account(jid))
+        }));
+        assert_eq!(state.blocking_run_count(), 0);
+        assert!(state.entries.lock().unwrap().is_empty());
+        assert!(!state.storage.has_persisted_key(jid));
+    }
+
     /// Boot setup can call prewarm from a blocking thread, where there
     /// is no current Tokio reactor. The state should still schedule on
     /// Tauri's global async runtime instead of panicking.
@@ -3232,7 +3328,7 @@ mod tests {
             let rt = tokio::runtime::Builder::new_current_thread()
                 .build()
                 .unwrap();
-            state.prewarm_if_persisted(credentials.jid.clone(), "Alice".into());
+            state.prewarm_if_persisted(credentials.jid.clone(), "Alice".into(), || Ok(()));
             while state.blocking_run_count() == 0 {
                 std::thread::yield_now();
             }

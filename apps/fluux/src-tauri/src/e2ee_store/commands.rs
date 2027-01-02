@@ -76,6 +76,40 @@ fn omemo_availability_requires_known_non_btrfs_for_flatpak() {
     );
 }
 
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
+fn desktop_store<R: Runtime>(app: &AppHandle<R>) -> anyhow::Result<Store> {
+    #[cfg(test)]
+    {
+        use anyhow::Context as _;
+        Ok(app.try_state::<Store>().context("No disposable sealed store configured")?.inner().clone())
+    }
+    #[cfg(not(test))]
+    Ok(Store::system(app.path().app_data_dir()?))
+}
+
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
+fn admit<R: Runtime>(app: &AppHandle<R>, store: &Store) -> anyhow::Result<()> {
+    use anyhow::Context as _;
+    let lock = app.try_state::<super::ProfileLock>().context("No sealed store profile lock configured")?;
+    // Keychain items cached before this process took over may predate
+    // what the last holder saved, and must not be laid over its rows.
+    lock.hold(&store.root, || {
+        store.secrets.verify_cached_current().map_err(|error| {
+            anyhow::anyhow!("{}: {error}", super::profile_lock::UNCONFIRMED)
+        })
+    })
+}
+
+/// Takes the profile lock for work outside the sealed store that a second
+/// process must not do either, such as unlocking the OpenPGP key: a key
+/// unlocked before the lock may predate what the holder saved.
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
+pub fn claim_profile<R: Runtime>(app: &AppHandle<R>) -> Result<(), String> {
+    desktop_store(app)
+        .and_then(|store| admit(app, &store))
+        .map_err(|error| error.to_string())
+}
+
 async fn run<R: Runtime, T: Send + 'static>(
     window: WebviewWindow<R>,
     operation: impl FnOnce(&Store) -> anyhow::Result<T> + Send + 'static,
@@ -86,16 +120,8 @@ async fn run<R: Runtime, T: Send + 'static>(
     }
     let app = window.app_handle().clone();
     tokio::task::spawn_blocking(move || {
-        #[cfg(test)]
-        let store = {
-            use anyhow::Context as _;
-            app.try_state::<Store>()
-                .context("No disposable sealed store configured")?
-                .inner()
-                .clone()
-        };
-        #[cfg(all(not(test), not(any(target_os = "ios", target_os = "android"))))]
-        let store = Store::system(app.path().app_data_dir()?);
+        #[cfg(not(any(target_os = "ios", target_os = "android")))]
+        let store = desktop_store(&app)?;
         #[cfg(all(not(test), target_os = "ios"))]
         let store = Store::mobile(app.path().app_data_dir()?, crate::ios_keychain::IosOmemoKeys);
         #[cfg(all(not(test), target_os = "android"))]
@@ -105,6 +131,8 @@ async fn run<R: Runtime, T: Send + 'static>(
                 .context("No Android OMEMO key store configured")?;
             Store::mobile(keys.profile()?, keys.inner().clone())
         };
+        #[cfg(not(any(target_os = "ios", target_os = "android")))]
+        admit(&app, &store)?;
         #[cfg(any(target_os = "linux", test))]
         let store = {
             use super::storage_mode::CHANGED_EVENT;

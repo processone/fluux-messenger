@@ -95,7 +95,7 @@ fn setup_openpgp(app: &mut tauri::App) {
             // The XEP-0373 trust-anchor UID, as `accountUserId` builds it in
             // `packages/openpgp-plugin/src/openpgpUserId.ts`.
             let user_id = format!("xmpp:{jid}");
-            state.prewarm_if_persisted(jid, user_id);
+            state.prewarm_if_persisted(jid, user_id, || Ok(()));
         }
     });
 }

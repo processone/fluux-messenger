@@ -163,8 +163,11 @@ tauri-plugin-updater = "2"
 # per-app lock (D-Bus name on Linux, named mutex on Windows) and forwards the new
 # process's argv to the live instance's callback. The `deep-link` feature routes
 # an `xmpp:` URL opened while Fluux is running into the existing window rather
-# than starting a second copy. macOS already enforces single-instance for the
-# app bundle natively, so the plugin is effectively a no-op there.
+# than starting a second copy. On macOS it uses a socket in the temporary folder.
+# It is not a guarantee: in 2.5.3 two launches in the same instant, a removed
+# socket or an unexpected connect error still let a second process start. The
+# sealed store's profile lock (src/e2ee_store/profile_lock.rs) keeps such a
+# process from using encryption.
 # 2.5.4 requires the broken deep-link 2.6.2; lift this with the pins above.
 tauri-plugin-single-instance = { version = "=2.5.3", features = ["deep-link"] }
 
