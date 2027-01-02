@@ -325,6 +325,14 @@ describe('i18n', () => {
   })
 
   describe('translation content', () => {
+    it.each(languageCodes)('%s: the unconfirmed-keys advice leads to the Try again button of both settings pages', async (code) => {
+      await testI18n.changeLanguage(code)
+      const advice = testI18n.t('settings.encryption.keysUnconfirmed')
+      for (const label of ['settings.title', 'settings.categories.encryption', 'settings.encryption.omemoName', 'settings.encryption.openpgpName', 'contacts.encryption.tryAgain']) {
+        expect(advice).toContain(testI18n.t(label))
+      }
+    })
+
     it('should have correct English translations for key UI elements', async () => {
       await testI18n.changeLanguage('en')
       expect(testI18n.t('sidebar.messages')).toBe('Messages')
