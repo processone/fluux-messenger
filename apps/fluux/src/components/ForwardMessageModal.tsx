@@ -65,7 +65,7 @@ export function ForwardMessageModal({ link, source, attachment, onClose }: Forwa
   const destinationNote = !destination ? null
     : !validDestination ? 'chat.forwardUnavailable' : omemoRoom ? 'chat.forwardOmemoRoom' : null
   // A failed send's reason holds only for the destination, and the room's OMEMO setting, it was sent with.
-  const failureScope = `${destination}\n${omemoRoom}`
+  const failureScope = `${destination}\n${roomPolicy}`
   const [failedScope, setFailedScope] = useState(failureScope)
   if (failedScope !== failureScope) {
     setFailedScope(failureScope)

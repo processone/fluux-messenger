@@ -391,6 +391,20 @@ describe('ForwardMessageModal', () => {
       expect(fixture.forward).toHaveBeenCalledExactlyOnceWith(roomJid, source, sent({ comment: 'For the team' }))
     })
 
+    it('drops a refused quote’s reason once the room’s OMEMO setting changes', async () => {
+      const { E2EEEncryptionRequiredError } = await vi.importActual<typeof import('@fluux/sdk')>('@fluux/sdk')
+      setRoomOmemo('you@fluux.chat', roomJid, true, 'omemo2')
+      fixture.forward.mockRejectedValueOnce(new E2EEEncryptionRequiredError({ kind: 'muc', room: roomJid, participants: ['bob@example.org'] }))
+      render(<ForwardMessageModal source={fromBob('Lunch at noon?')} onClose={vi.fn()} />)
+      choose('des')
+      send()
+      expect(await screen.findByRole('alert')).toHaveTextContent('chat.encryption.sendBlockedEncryptionRequired')
+      act(() => setRoomOmemo('you@fluux.chat', roomJid, false))
+      expect(screen.queryByRole('alert')).toBeNull()
+      expect(screen.getByRole('button', { name: 'chat.forwardSend' })).toBeEnabled()
+      expect(fixture.forward).toHaveBeenCalledOnce()
+    })
+
     it('gives the reason once when OMEMO is turned on after the room was picked, and not for the next destination', async () => {
       const { E2EEEncryptionRequiredError } = await vi.importActual<typeof import('@fluux/sdk')>('@fluux/sdk')
       fixture.forward.mockImplementation(async () => {
