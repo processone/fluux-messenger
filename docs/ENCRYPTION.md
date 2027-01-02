@@ -36,7 +36,8 @@ That is the full setup. You don't need to do anything per-conversation: as soon 
 Once encryption is on for both sides, you don't have to think about it:
 
 - A **🔒 lock icon** appears above the message composer when Fluux can send encrypted to the person you are chatting with. The tooltip shows their OpenPGP fingerprint.
-- If the contact has not published a key (they are on a client that doesn't support OX, or haven't turned it on), the lock is not shown and messages are sent using the server's transport encryption only.
+- For a new contact with no known keys, the default policy allows messages protected only by transport encryption.
+- If a contact withdraws their last key, Fluux still checks the account's stored trust decisions and known keys. When it finds a prior protected relationship or cannot check trust, it blocks automatic fallback to unencrypted messages. You can still explicitly turn encryption off for that conversation. This protection depends on the records available on this device.
 - Encrypted messages include a small plain-text fallback body for clients that don't understand OX, so those clients at least see a hint that an encrypted message was sent.
 
 If a contact you verified announces a new key, Fluux does not use it until you decide. Messages keep going only to the keys you already trust, and the conversation explains that the new key receives nothing until you trust or verify it. **Review keys** opens the contact's Security details. If every key the contact announces is new, Fluux sends them nothing until you decide; it never falls back to unencrypted messages. A contact you never verified keeps the simpler rule: their new keys are used right away.
@@ -210,7 +211,17 @@ Not currently. Encryption is enabled per account. If your contact's client suppo
 If you had published a backup, restore it: open Settings → Encryption → OpenPGP and enter the backup code. If you had not, generate a new key and your old encrypted messages will no longer be readable.
 
 **Will this work with OMEMO?**
-On supported desktops, Android and iPhone, Fluux can send and receive [OMEMO 2](https://xmpp.org/extensions/xep-0384.html) and legacy OMEMO in one-to-one chats. To try it, turn it on under **Settings → Encryption → OMEMO**. It is experimental and off by default. OMEMO is not available in a browser or in rooms. In a browser or on a phone with OMEMO off, Fluux asks once per one-to-one chat, until the app reloads, before sending an unencrypted message in a chat that contains OMEMO messages it cannot read. Flatpak cannot enable it with Btrfs app storage because the sandbox hides the mount records needed to protect the original key.
+On supported desktops, Android and iPhone, Fluux can send and receive [OMEMO 2](https://xmpp.org/extensions/xep-0384.html) and legacy OMEMO in one-to-one chats. To try it, turn it on under **Settings → Encryption → OMEMO**. It is experimental and off by default. On supported desktops, room encryption requires a separate opt-in. OMEMO is not available in a browser or in rooms on Android and iPhone. There, an encrypted room message shows a note that this device does not support its encryption method, in place of the sender's fallback text. In a browser or on a phone with OMEMO off, Fluux asks once per one-to-one chat, until the app reloads, before sending an unencrypted message in a chat that contains OMEMO messages it cannot read. Flatpak cannot enable it with Btrfs app storage because the sandbox hides the mount records needed to protect the original key.
+
+For text in a hidden, non-anonymous, members-only room, open the OMEMO control above the composer. The sending protocol applies to this account and room on this device. Other participants choose their own settings. Changing it leaves incoming messages and history readable in either version.
+
+- **Automatic** prefers OMEMO 2 for each device. If that would require two versions in one message, sending pauses.
+- **OMEMO 2** or **Legacy OMEMO** requires that version for every allowed device, including your other devices. A device advertising both versions can receive legacy text only when its legacy bundle matches its identity. If the check fails, Fluux keeps the draft. It never switches to another version or to plaintext on its own.
+
+A room with both dual-version and legacy-only devices may therefore work with **Legacy OMEMO**. A room with an OMEMO 2-only device and a legacy-only device has no common version. See [private room interoperability](OMEMO_INTEROP.md#private-room-interoperability).
+
+An encrypted room message is never sent again as it was prepared, because the room's members or devices may have changed. If the connection drops before the server confirms one, Fluux says delivery is unconfirmed and keeps its text above that room's message field, apart from your draft; select the text to read all of it. Retry sends it again encrypted only, after checking the members and devices afresh; if the room's protection is off or a check fails, the text stays for a later try. A retry goes to the whole room, so the text waits while you whisper to one member. Dismiss discards it. The text is kept in memory only, so it is lost if the app reloads or you sign out.
+
 
 On Linux, this screen shows **Key storage** for the selected account when OMEMO is on. **OS keyring** means Fluux confirmed the key is stored in the system keyring. **Local file** means Linux file permissions protect the key instead. **Unknown** means Fluux could not confirm the backing through ordinary storage use. The label updates if ordinary OMEMO use confirms the backing or can no longer confirm it. Opening Settings does not unlock or change storage.
 

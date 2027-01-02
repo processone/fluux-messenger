@@ -1,6 +1,6 @@
-import { E2EEPluginError } from '@fluux/sdk'
+import { E2EEEncryptionRequiredError, E2EEPluginError } from '@fluux/sdk'
 import { loadConversationPlaintextOverrides } from '@/stores/conversationPlaintextOverrideStore'
-import { loadOmemoEnabled } from '@/stores/encryptionSettingsStore'
+import { loadOmemoEnabled, requiresOpenpgpCheck } from '@/stores/encryptionSettingsStore'
 import { supportsOmemoEndpoint } from './omemoAvailability'
 import { knownSealedAccountIdentity, resolveSealedAccountIdentity } from './sealedAccountIdentity'
 
@@ -27,8 +27,20 @@ export async function resolveOmemoSendPolicy(account: string | null): Promise<bo
   return omemoEnabledForAccount(account)
 }
 
+/** Called only when no OpenPGP plugin can check this contact's history. */
+export function assertOpenpgpNotRequired(account: string, peer: string): void {
+  try {
+    if (!requiresOpenpgpCheck(account)) return
+  } catch {
+    // An inaccessible preference is not evidence that the account opted out.
+  }
+  throw new E2EEEncryptionRequiredError({ kind: 'direct', peer })
+}
+
 export function assertPlaintextWithoutE2EE(account: string, peer: string): void {
-  if (omemoEnabledForAccount(account) && loadConversationPlaintextOverrides(account)[peer] !== true) {
+  if (loadConversationPlaintextOverrides(account)[peer] === true) return
+  if (omemoEnabledForAccount(account)) {
     throw new E2EEPluginError('transient', 'omemo-not-ready', 'OMEMO protection is not ready')
   }
+  assertOpenpgpNotRequired(account, peer)
 }

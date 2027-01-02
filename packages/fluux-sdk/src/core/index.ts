@@ -57,6 +57,11 @@ export type {
   RoomEntity,
   RoomMetadata,
   RoomRuntime,
+  OmemoRoomRecipients,
+  OmemoRoomDevice,
+  OmemoRoomDeviceIssue,
+  OmemoRoomDevices,
+  OmemoRoomBlockReason,
   // Storage types
   StorageAdapter,
   SessionState,

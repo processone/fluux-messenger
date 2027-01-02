@@ -1,3 +1,8 @@
+import { SessionRepairNotice } from './SessionRepairNotice'
+import { RoomOmemoControl } from './RoomOmemoControl'
+import { requiresRoomOmemo, useRoomOmemoPolicy } from '@/e2ee/roomOmemoPolicy'
+import { roomOmemoOffered } from '@/e2ee/omemoAvailability'
+import { encryptionSendErrorKey, encryptionSendErrorMessage } from '@/e2ee/encryptionSendError'
 import { iosHaptic } from '@/platform/ios/haptics'
 import { isSpamModerated } from '@/utils/spamModeration'
 import { SpamModerationOption } from './SpamModerationOption'
@@ -9,7 +14,7 @@ import { flushSync } from 'react-dom'
 import { shallow } from 'zustand/shallow'
 import { useTranslation } from 'react-i18next'
 import { detectRenderLoop } from '@/utils/renderLoopDetector'
-import { findMentionRanges, getRoomModerationId, archiveReference, senderReference, useRoomActive, usePolls, useRoomModeration, useRoomManagement, useRoomEntity, useContactIdentities, getBareJid, getResource, generateConsistentColorHexSync, createMessageLookup, useReferencedMessage, useRoomMessageSnapshots, resolveRoomMessageSnapshot, isMessageFromIgnoredUser, isReplyToIgnoredUser, filterIgnoredReactions, canKick, canBan, getAvailableAffiliations, getAvailableRoles, getMyReactions, WhisperCounterpartGoneError, getStorageScopeJid, editableForward, type RoomMessage, type QuotedMessage, type Room, type RoomOccupant, type MentionReference, type ChatStateNotification, type ContactIdentity, type FileAttachment, type RoomAffiliation, type RoomRole, type PollData } from '@fluux/sdk'
+import { findMentionRanges, getRoomModerationId, archiveReference, useRoomActive, usePolls, useRoomModeration, useRoomManagement, useRoomEntity, useContactIdentities, getBareJid, getResource, generateConsistentColorHexSync, createMessageLookup, useReferencedMessage, useRoomMessageSnapshots, resolveRoomMessageSnapshot, isMessageFromIgnoredUser, isReplyToIgnoredUser, filterIgnoredReactions, canKick, canBan, getAvailableAffiliations, getAvailableRoles, getMyReactions, WhisperCounterpartGoneError, getStorageScopeJid, editableForward, isEncryptedSource, type ChatMessageTarget, type RoomMessage, type QuotedMessage, type Room, type RoomOccupant, type MentionReference, type ChatStateNotification, type ContactIdentity, type FileAttachment, type RoomAffiliation, type RoomRole, type PollData } from '@fluux/sdk'
 import { useConnectionStore, useIgnoreStore, useRoomStore } from '@fluux/sdk/react'
 import { ignoreStore, roomSelectors, roomStore, type IgnoredUser } from '@fluux/sdk/stores'
 import { useMentionAutocomplete, useMessageHoverState, useConversationDraft, useTimeFormat, useContextMenu, useWhisperCounterpartPresent, useRoomOccupantCountBelow, occupantsCoverRoom } from '@/hooks'
@@ -44,6 +49,8 @@ import { PollCreator } from './PollCreator'
 import { MenuButton, MenuDivider } from './sidebar-components/SidebarListMenu'
 import { Tooltip } from './Tooltip'
 import { useToastStore } from '@/stores/toastStore'
+import { useRoomRetryStore, selectRoomRetries, showRoomRetries, type RoomRetry } from '@/stores/roomRetryStore'
+import { RoomRetryNotice } from './RoomRetryNotice'
 import { ConfirmDialog } from './ConfirmDialog'
 import { ModalOverlay } from './ModalOverlay'
 import { useRoomCommandContext } from '@/hooks/useRoomCommandContext'
@@ -166,6 +173,10 @@ const readActiveRoomMessages = () => roomStore.getState().activeMessages()
 const setRoomTargetMessageId = (target: string | MessageRowRef) => roomStore.getState().setTargetMessageId(target)
 const triggerRoomAnimation = (id: string, animation: string, senderName: string) => roomStore.getState().triggerAnimation(id, animation, senderName)
 
+const ProtectedRoom = React.createContext(false)
+// A room correction always goes out in cleartext, so a row that arrived or left encrypted keeps its text as sent.
+const roomRowEditable = (message: RoomMessage) => !isEncryptedSource(message) && !message.forwarded?.fromEncrypted
+
 export function RoomView({ onBack, mainContentRef, composerRef, showOccupants = false, onShowOccupantsChange, onStartChat, onShowProfile, findOnPageRef, onSearchInConversation, onShowSavedInConversation, covered = false, renderMobileOccupants, onCloseMobileOccupants, onRegisterDraftResume }: RoomViewProps) {
   const { t } = useTranslation()
   // Active-room state + messaging/scroll actions. Poll / moderation /
@@ -241,6 +252,9 @@ export function RoomView({ onBack, mainContentRef, composerRef, showOccupants = 
 
   // Poll state — persisted to localStorage via roomStore
   const activeRoomJid = activeRoom?.jid ?? ''
+  const account = getStorageScopeJid()
+  const protection = useRoomOmemoPolicy(account, activeRoomJid)
+  const protectedRoom = protection !== 'off'
   const votedPollIds = useRoomStore((s) => s.getVotedPollIds(activeRoomJid))
   const dismissedPollIds = useRoomStore((s) => s.getDismissedPollIds(activeRoomJid))
   const handleDismissPoll = useCallback((messageId: string) => {
@@ -250,11 +264,13 @@ export function RoomView({ onBack, mainContentRef, composerRef, showOccupants = 
 
   const thread = useConversationThread<RoomMessage>({
     kind: 'room',
+    disableAttachments: protectedRoom,
     id: activeRoom?.jid,
     // The list, find, selection and last row skip ignored and spam rows; the last editable message does not
     displayMessages,
     allMessages: activeMessages,
     readAllMessages: readActiveRoomMessages,
+    canEdit: roomRowEditable,
     fetchOlderHistory,
     isLoadingOlder: activeHistoryState?.isLoading,
     historyGaps: activeHistoryState?.gaps,
@@ -454,6 +470,9 @@ export function RoomView({ onBack, mainContentRef, composerRef, showOccupants = 
         }
         aboveList={
           <>
+          {membershipPhase === 'joined' && roomOmemoOffered() && activeRoom.omemoEligible && account && (
+            <SessionRepairNotice account={account} conversation={activeRoom.jid} />
+          )}
           {bulkModerationRoomJid === activeRoom.jid && (
             <RoomBulkModerationModal
               key={`bulk-moderation:${activeRoom.jid}`}
@@ -478,6 +497,7 @@ export function RoomView({ onBack, mainContentRef, composerRef, showOccupants = 
           </>
         }
         list={
+          <ProtectedRoom.Provider value={protectedRoom}>
               <RoomMessageList
                 {...thread.listProps}
                 peerReadMarkers={peerReadMarkers}
@@ -524,6 +544,7 @@ export function RoomView({ onBack, mainContentRef, composerRef, showOccupants = 
               onCatchUpHistory={continueRoomCatchUp}
               isCatchingUp={activeHistoryState?.isLoading}
               />
+          </ProtectedRoom.Provider>
         }
         composer={
           <>
@@ -532,6 +553,9 @@ export function RoomView({ onBack, mainContentRef, composerRef, showOccupants = 
               <RoomVoiceControls room={activeRoom} isConnected={thread.isConnected} allowWhisper={!!whisperTarget}>
                 <RoomMessageInput
                   {...thread.composerProps}
+                  protectionAccount={roomOmemoOffered() && (activeRoom.omemoEligible || protectedRoom) ? account : null}
+                  protection={protection}
+                  onShowProfile={onShowProfile}
                   key={activeRoom.jid}
                   onRegisterDraftResume={onRegisterDraftResume}
                   ref={composerHandleRef}
@@ -592,7 +616,7 @@ export function RoomView({ onBack, mainContentRef, composerRef, showOccupants = 
                 ownAvatar={ownAvatar}
                 onClose={handleCloseMembersPanel}
                 onStartChat={onStartChat}
-                onWhisper={enterWhisperMode}
+                onWhisper={protectedRoom ? undefined : enterWhisperMode}
                 onShowProfile={onShowProfile}
               />
             </RegionErrorBoundary>
@@ -641,7 +665,7 @@ export function RoomView({ onBack, mainContentRef, composerRef, showOccupants = 
                 label={t('rooms.sendPrivateMessage')}
               />
             )}
-            {nickMenuTarget !== activeRoom.nickname && (
+            {!protectedRoom && nickMenuTarget !== activeRoom.nickname && (
               <MenuButton
                 onClick={() => { enterWhisperMode(nickMenuTarget!); nickMenu.close() }}
                 icon={<Ear className="size-4" />}
@@ -755,7 +779,7 @@ export function RoomView({ onBack, mainContentRef, composerRef, showOccupants = 
           onClose={onCloseMobileOccupants ?? handleCloseOccupants}
           onStartChat={onStartChat}
           onShowProfile={onShowProfile}
-          onWhisper={(nick) => {
+          onWhisper={protectedRoom ? undefined : (nick) => {
             // iOS focus must stay in the click gesture, after the room is no longer inert.
             flushSync(() => {
               enterWhisperMode(nick)
@@ -1367,6 +1391,7 @@ const RoomMessageBubbleWrapper = memo(function RoomMessageBubbleWrapper({
   highlightTerms,
   isCurrentMatch,
 }: RoomMessageBubbleWrapperProps) {
+  const protectedRoom = React.useContext(ProtectedRoom)
   const { t } = useTranslation()
   const addToast = useToastStore((s) => s.addToast)
 
@@ -1602,7 +1627,11 @@ const RoomMessageBubbleWrapper = memo(function RoomMessageBubbleWrapper({
 
   return (
     <>
+      {protectedRoom && !message.isOutgoing && !message.isPrivate && !message.isRetracted &&
+        !message.securityContext && !message.encryptedPayload && !message.unsupportedEncryption && !message.contentAvailability &&
+        <p className="mx-4 text-xs text-amber-600 dark:text-amber-400">{t('contacts.encryption.glanceNotEncrypted')}</p>}
       <MessageBubble
+        disableMutations={protectedRoom}
         message={message}
         showAvatar={showAvatar}
         isGroupEnd={isGroupEnd}
@@ -1612,7 +1641,7 @@ const RoomMessageBubbleWrapper = memo(function RoomMessageBubbleWrapper({
         showToolbarForSelection={showToolbarForSelection}
         hideToolbar={hideToolbar}
         isLastOutgoing={isLastOutgoing}
-        replyDisabled={replyDisabled}
+        replyDisabled={protectedRoom || replyDisabled}
         isDarkMode={isDarkMode}
         isHovered={isHovered}
         onMouseEnter={() => onMouseEnter?.(rowId)}
@@ -1631,7 +1660,7 @@ const RoomMessageBubbleWrapper = memo(function RoomMessageBubbleWrapper({
         nickExtras={nickExtras}
         readMarkerBadge={readMarkerBadge}
         myReactions={myReactions}
-        onReaction={supportsReactions ? handleReaction : undefined}
+        onReaction={!protectedRoom && supportsReactions ? handleReaction : undefined}
         getReactorName={getReactorName}
         getReactorDetails={(reactorId) => reactorDetails[reactorId]}
         canModerate={canModerateMsg}
@@ -1660,8 +1689,8 @@ const RoomMessageBubbleWrapper = memo(function RoomMessageBubbleWrapper({
         onNickTouchStart={!message.isOutgoing ? handleNickTouchStart : undefined}
         onNickTouchEnd={!message.isOutgoing ? onNickTouchEnd : undefined}
         onReactionPickerChange={(isOpen) => onReactionPickerChange?.(rowId, isOpen)}
-        onPollVote={handlePollVote}
-        onClosePoll={canClosePoll(message, isPollClosed) ? () => closePoll(roomJid, archiveReference(message)) : undefined}
+        onPollVote={protectedRoom ? undefined : handlePollVote}
+        onClosePoll={!protectedRoom && canClosePoll(message, isPollClosed) ? () => closePoll(roomJid, archiveReference(message)) : undefined}
 
         formatTime={formatTime}
         timeFormat={timeFormat}
@@ -1772,11 +1801,14 @@ const RoomMessageBubbleWrapper = memo(function RoomMessageBubbleWrapper({
 })
 
 interface RoomMessageInputProps {
+  protectionAccount?: string | null
+  protection?: ReturnType<typeof useRoomOmemoPolicy>
+  onShowProfile?: (jid: string) => void
   onRegisterDraftResume?: RegisterDraftResume
   roomJid: string
   textareaRef?: React.RefObject<ComposerInputElement | null>
-  sendMessage: (roomJid: string, body: string, options?: { replyTo?: { message: QuotedMessage }; references?: MentionReference[]; attachment?: FileAttachment }) => Promise<string>
-  sendCorrection: (roomJid: string, messageId: string, newBody: string, attachment?: FileAttachment) => Promise<void>
+  sendMessage: (roomJid: string, body: string, options?: { requireOmemoRoom?: boolean; replyTo?: { message: QuotedMessage }; references?: MentionReference[]; attachment?: FileAttachment }) => Promise<string>
+  sendCorrection: (roomJid: string, target: ChatMessageTarget, newBody: string, attachment?: FileAttachment) => Promise<void>
   retractMessage: (roomJid: string, messageId: string) => Promise<void>
   sendChatState: (roomJid: string, state: ChatStateNotification, onWritten?: () => void) => Promise<void>
   sendWhisperChatState: (roomJid: string, nick: string, state: ChatStateNotification) => Promise<void>
@@ -1815,6 +1847,9 @@ export const RoomMessageInput = memo(function RoomMessageInput(props: RoomMessag
 })
 
 const RoomMessageInputContent = memo(function RoomMessageInputContent({
+  protectionAccount,
+  protection = 'off',
+  onShowProfile,
   onRegisterDraftResume,
   roomJid,
   textareaRef,
@@ -1848,7 +1883,20 @@ const RoomMessageInputContent = memo(function RoomMessageInputContent({
   ref,
 }: RoomMessageInputProps & { ref?: React.Ref<MessageComposerHandle> }) {
   detectRenderLoop('RoomMessageInput')
+  const protectedRoom = protection !== 'off'
+  const [roomReady, setRoomReady] = useState(false)
+  const [revision, recheck] = useState(0)
+  const protectionBlocked = protectedRoom && (!roomReady || !!editingMessage || !!replyingTo || !!pendingAttachment || !!whisperTarget)
   const { t, i18n } = useTranslation()
+  const retryAccount = getStorageScopeJid()
+  const retries = useRoomRetryStore(selectRoomRetries(retryAccount, roomJid))
+  const removeRetry = useRoomRetryStore((s) => s.remove)
+  const beginRetry = useRoomRetryStore((s) => s.begin)
+  const settleRetry = useRoomRetryStore((s) => s.settle)
+  const showsRetries = !!retryAccount && !whisperTarget
+  const [retryPlace, setRetryPlace] = useState<HTMLDivElement | null>(null)
+  useEffect(() => showsRetries && retryPlace ? showRoomRetries(retryAccount, roomJid, retryPlace) : undefined,
+    [showsRetries, retryAccount, roomJid, retryPlace])
   // Narrow, reference-stable subscriptions: the composer re-renders on entity
   // changes (name/nickname) and occupant COUNT changes (join/leave), but NOT on
   // message churn nor on occupant metadata churn (show/avatar/presence flapping).
@@ -2021,7 +2069,7 @@ const RoomMessageInputContent = memo(function RoomMessageInputContent({
     sendEasterEgg,
   })
   const { resolveInput, classifyInput } = useSlashCommands(commandContext)
-  const commandMenu = useCommandMenu(text, cursorPosition, 'room', commandSelf)
+  const commandMenu = useCommandMenu(protectedRoom ? '' : text, cursorPosition, 'room', commandSelf)
 
   // Collect mention-candidate nicks (occupants + history authors + affiliated
   // members). Read NON-reactively from the store on each render: subscribing to
@@ -2090,8 +2138,10 @@ const RoomMessageInputContent = memo(function RoomMessageInputContent({
 
   // Handle correction
   const handleCorrection = async (messageId: string, newBody: string, attachment?: import('@fluux/sdk').FileAttachment): Promise<boolean> => {
+    if (protectedRoom) return false
     try {
-      await sendCorrection(roomJid, editingMessage ? senderReference(editingMessage) : messageId, newBody, attachment)
+      // The selected row lets the SDK find it after it left the resident window, under the nickname it was sent with.
+      await sendCorrection(roomJid, editingMessage ?? messageId, newBody, attachment)
       return true
     } catch (e) {
       if (e instanceof WhisperCounterpartGoneError) {
@@ -2104,6 +2154,7 @@ const RoomMessageInputContent = memo(function RoomMessageInputContent({
 
   // Handle retraction (when edit removes all content)
   const handleRetract = async (messageId: string): Promise<void> => {
+    if (protectedRoom) return
     try {
       await retractMessage(roomJid, editingMessage ? archiveReference(editingMessage) : messageId)
     } catch (e) {
@@ -2115,9 +2166,49 @@ const RoomMessageInputContent = memo(function RoomMessageInputContent({
     }
   }
 
+  // A protected text an interruption left unconfirmed goes out again only through the send that
+  // requires room encryption; if that send is refused, the text stays for a later try. The store
+  // holds the text while it is sent, so leaving and reopening the room cannot send it twice.
+  const handleRetry = async (retry: RoomRetry): Promise<void> => {
+    const sendingAccount = getStorageScopeJid()
+    if (!sendingAccount || sendingAccount !== retryAccount || !beginRetry(sendingAccount, roomJid, retry.id)) return
+    let sent = false
+    try {
+      const id = await sendMessage(roomJid, retry.body, { requireOmemoRoom: true })
+      sent = true
+      onMessageIdSent?.(id)
+      clearFirstNewMessageId(roomJid)
+    } catch (err) {
+      const key = encryptionSendErrorKey(err) ?? 'chat.encryption.omemoNotReady'
+      addToast('error', encryptionSendErrorMessage(key, t(key)))
+    } finally {
+      settleRetry(sendingAccount, roomJid, retry.id, sent)
+      setRoomReady(false)
+      recheck(n => n + 1)
+    }
+  }
+
   // Handle send
   const handleSend = async (sendText: string): Promise<boolean> => {
     const sendingAccount = getStorageScopeJid()
+    if (protectedRoom) {
+      if (protectionBlocked || !sendingAccount || sendingAccount !== protectionAccount) return false
+      let id: string
+      try {
+        // Never send mention metadata, upload a file or fetch a link preview for protected text.
+        id = await sendMessage(roomJid, sendText, { requireOmemoRoom: true })
+      } catch {
+        addToast('error', t('chat.encryption.omemoNotReady'))
+        return false
+      } finally {
+        setRoomReady(false)
+        recheck(n => n + 1)
+      }
+      onMessageIdSent?.(id)
+      clearFirstNewMessageId(roomJid)
+      return true
+    }
+    if (sendingAccount && requiresRoomOmemo(sendingAccount, roomJid)) return false
     const sendingGeneration = whisperSendGeneration.current
     // Private sends preserve the room/nick route and skip public link previews.
     if (whisperTarget) {
@@ -2226,7 +2317,7 @@ const RoomMessageInputContent = memo(function RoomMessageInputContent({
 
     // Whisper sends return early above, so a private URL never reaches link-preview generation (no room broadcast).
     // Process link preview in background (don't block on it)
-    if (processLinkPreview && sendText) {
+    if (processLinkPreview && sendText && (!sendingAccount || !requiresRoomOmemo(sendingAccount, roomJid))) {
       processLinkPreview(messageId, sendText, roomJid, 'groupchat').catch(console.error)
     }
 
@@ -2237,6 +2328,7 @@ const RoomMessageInputContent = memo(function RoomMessageInputContent({
   }
 
   const handleTypingState = async (state: 'composing' | 'paused') => {
+    if (protectedRoom) return false
     const rooms = roomStore.getState()
     const eligible = state === 'paused' || roomSelectors.runtimeOccupantCountFor(roomJid)(rooms) < MAX_ROOM_SIZE_FOR_TYPING
     const route = decideChatStateRoute(whisperTarget ?? null, eligible)
@@ -2415,6 +2507,7 @@ const RoomMessageInputContent = memo(function RoomMessageInputContent({
 
   return (
     <div
+      ref={setRetryPlace}
       onKeyDownCapture={(e) => {
         if (whisperTarget && e.key === 'Escape' && !attachmentWarning) {
           e.preventDefault()
@@ -2423,7 +2516,13 @@ const RoomMessageInputContent = memo(function RoomMessageInputContent({
         }
       }}
     >
-      {showPollCreator && (
+      {protectionAccount && <RoomOmemoControl key={protectionAccount} account={protectionAccount}
+        room={roomJid} policy={protection} connected={isConnected} revision={revision}
+        onReady={setRoomReady} onShowProfile={onShowProfile} />}
+      {/* Like a public reply, a retry goes to the whole room, so it waits until whispering ends. */}
+      {showsRetries && <RoomRetryNotice retries={retries} blocked={protectedRoom && !roomReady} onRetry={handleRetry}
+        onDismiss={retry => removeRetry(retryAccount, roomJid, retry.id)} />}
+      {!protectedRoom && showPollCreator && (
         <PollCreator
           onClose={() => setShowPollCreator(false)}
           onCreatePoll={async (title, options, settings, description, deadline, customEmojis) => {
@@ -2485,32 +2584,33 @@ const RoomMessageInputContent = memo(function RoomMessageInputContent({
           return consumeDraft(() => !whisperTarget || whisperDraftGeneration.current === privateGeneration)
         }}
         onSend={(sendText) => trackSend(handleSend(sendText))}
-        onCreatePoll={() => setShowPollCreator(true)}
+        onCreatePoll={protectedRoom ? undefined : () => setShowPollCreator(true)}
         typingConversationId={whisperTarget?.nick}
         onSendTypingState={handleTypingState}
-        typingNotificationsEnabled={shouldSendTypingNotifications}
+        typingNotificationsEnabled={!protectedRoom && shouldSendTypingNotifications}
         renderInput={renderMentionInput}
         aboveInput={aboveInputNode}
         hasExternalOverlay={aboveInputNode !== null}
         resolveInput={resolveInput}
         classifyInput={classifyInput}
-        commandsEnabled={!whisperTarget}
+        commandsEnabled={!protectedRoom && !whisperTarget}
         privateDraft={whisperTarget !== null}
         value={text}
         onValueChange={handleValueChange}
         onSelectionChange={setCursorPosition}
-        onFileSelect={onFileSelect}
+        onFileSelect={protectedRoom ? undefined : onFileSelect}
+        attachmentDisabledReason={protectedRoom ? t('rooms.omemoInfo') : undefined}
         uploadState={uploadState}
-        isUploadSupported={isUploadSupported}
+        isUploadSupported={!protectedRoom && isUploadSupported}
         pendingAttachment={pendingAttachment}
         onRemovePendingAttachment={onRemovePendingAttachment}
-        onChoosePhoto={onChoosePhoto}
+        onChoosePhoto={protectedRoom ? undefined : onChoosePhoto}
         disabled={!isConnected}
-        sendDisabled={whisperCounterpartGone}
+        sendDisabled={whisperCounterpartGone || protectionBlocked}
         sendBadge={whisperTarget
           ? <Ear className={`absolute bottom-2 end-2 size-2.5 ${whisperCounterpartGone ? 'text-fluux-muted' : 'text-fluux-private'}`} />
           : undefined}
-        onEditLastMessage={onEditLastMessage}
+        onEditLastMessage={protectedRoom ? undefined : onEditLastMessage}
       />
     </div>
   )

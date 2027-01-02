@@ -26,6 +26,15 @@ function renderTab(state: ConversationEncryptionState, onDecide = noop, onResetS
 }
 
 describe('SecurityTab key list', () => {
+  it('explains a replacement key in the device list', () => {
+    renderTab(encrypted([{
+      protocolId: 'omemo:2', displayName: 'OMEMO', inUse: true,
+      identities: [identity({ id: '7', usedForEncryption: false, trust: 'unknown',
+        notUsedReason: 'awaiting-decision', decisionReason: 'changed-key' })],
+    }]))
+    expect(screen.getByTestId('identity-row')).toHaveTextContent('contacts.encryption.notUsedReason.changed-key')
+  })
+
   it('lists one row per key with its trust tag and whether it receives messages', () => {
     renderTab(encrypted([{
       protocolId: 'openpgp', displayName: 'OpenPGP', inUse: true,
@@ -67,6 +76,8 @@ describe('SecurityTab key list', () => {
       renderTab(encrypted([{ protocolId: 'omemo:2', displayName: 'OMEMO', inUse: true, identities: [device, identity({ id: '8' })] }]), noop, onResetSession)
       const button = screen.getByRole('button', { name: 'contacts.encryption.resetSession' })
       fireEvent.click(button)
+      expect(onResetSession).not.toHaveBeenCalled()
+      fireEvent.click(screen.getByText('contacts.encryption.confirmRepair'))
       expect(button).toBeDisabled()
       fireEvent.click(button)
       expect(onResetSession.mock.calls).toEqual([['omemo:2', device]])

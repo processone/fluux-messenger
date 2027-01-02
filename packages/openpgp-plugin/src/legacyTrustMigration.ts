@@ -36,7 +36,7 @@
  */
 
 import { buildScopedStorageKey } from '@fluux/sdk'
-import { canonicalFingerprint, emptyTrustRecords, type KeyDecisionChange, type TrustRecordsData } from './trustRecords'
+import { canonicalFingerprint, emptyTrustRecords, parseKeyLists, type KeyDecisionChange, type TrustRecordsData } from './trustRecords'
 import { canonicalJson, withoutHoldsAddedSince, type TrustStateReading } from './trustStateIntegrity'
 import type { CertRejection, KeyDecision, TrustStateVerdict } from './trustTypes'
 import { fingerprintsEqual } from './fingerprintCompare'
@@ -53,33 +53,31 @@ export const LEGACY_SEAL_CHECK_STORAGE_KEY = 'legacy-seal-check'
 export const DEFERRED_HOLDS_STORAGE_KEY = 'deferred-holds'
 
 /** The held keys among `decisions`, as kept under {@link DEFERRED_HOLDS_STORAGE_KEY}. */
-export function serializeDeferredHolds(decisions: Record<string, Record<string, KeyDecision>>): Uint8Array {
+export function serializeDeferredHolds(decisions: Record<string, Record<string, KeyDecision>>, pendingReturns: Record<string, string[]>): Uint8Array {
   const holds: Record<string, string[]> = {}
   for (const [peer, keys] of Object.entries(decisions)) {
     const held = Object.keys(keys).filter((fp) => keys[fp] === 'held').sort()
     if (held.length > 0) holds[peer] = held
   }
-  return new TextEncoder().encode(canonicalJson(holds))
+  // The legacy format is a flat map of JIDs to arrays. Older readers
+  // ignore the extra object and still recover ordinary holds.
+  return new TextEncoder().encode(canonicalJson({ ...holds, '$returns': pendingReturns }))
 }
 
 /** The holds {@link serializeDeferredHolds} kept; what cannot be read is left out. */
-export function parseDeferredHolds(bytes: Uint8Array): KeyDecisionChange[] {
+export function parseDeferredHolds(bytes: Uint8Array): { holds: KeyDecisionChange[]; pendingReturns: Record<string, string[]> } {
   let parsed: unknown
   try {
     parsed = JSON.parse(new TextDecoder().decode(bytes))
   } catch {
-    return []
+    return { holds: [], pendingReturns: {} }
   }
-  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return []
   const holds: KeyDecisionChange[] = []
-  for (const [peer, fingerprints] of Object.entries(parsed)) {
-    if (!Array.isArray(fingerprints)) continue
-    for (const value of fingerprints) {
-      const fingerprint = typeof value === 'string' ? canonicalFingerprint(value) : null
-      if (fingerprint) holds.push({ peer, fingerprint, decision: 'held' })
-    }
+  for (const [peer, fingerprints] of Object.entries(parseKeyLists(parsed))) {
+    for (const fingerprint of fingerprints) holds.push({ peer, fingerprint, decision: 'held' })
   }
-  return holds
+  const pendingReturns = parseKeyLists((parsed as Record<string, unknown> | null)?.['$returns'])
+  return { holds, pendingReturns }
 }
 
 const LEGACY_KEYS = {

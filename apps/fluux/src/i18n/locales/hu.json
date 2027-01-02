@@ -274,6 +274,9 @@
                 "untrusted": "Nem megbízott"
             },
             "notUsedReason": {
+                "new-key": "Új eszközkulcs",
+                "changed-key": "Az eszköz azonosítókulcsa megváltozott",
+                "returning-device": "Egy eltávolított eszköz újra szerepel a listán. Visszatérése nincs megerősítve",
                 "awaiting-decision": "az Ön döntésére vár",
                 "distrusted": "Ön nem bízik benne",
                 "no-key": "a partner már nem teszi közzé",
@@ -284,6 +287,8 @@
             },
             "trustButton": "Megbízás ebben a kulcsban",
             "resetSession": "Munkamenet visszaállítása",
+            "confirmRepair": "Munkamenet javítása",
+            "repairPrompt": "Közvetlenül kulcsot cserél ezzel az eszközzel egy új munkamenet indításához? Az olvashatatlan üzenetek továbbra is olvashatatlanok maradnak.",
             "resetSessionDone": "Új munkamenet indult. A korábban megnyithatatlan üzenetek olvashatatlanok maradnak.",
             "resetSessionFailed": "Nem sikerült visszaállítani a munkamenetet. Ellenőrizze a kapcsolatot, és próbálja újra.",
             "acceptDowngradeButton": "Az OMEMO régebbi verziójának engedélyezése",
@@ -293,6 +298,15 @@
         "requestsHeading": "Kérések"
     },
     "rooms": {
+        "omemoInfo": "Csak szöveg. A kiszolgáló látja a tagokat és a küldés időpontját.",
+        "omemoDisable": "Kikapcsolja az OMEMO-t ehhez a szobához ezen az eszközön? Az új üzenetek titkosítás nélkül lesznek elküldve.",
+        "omemoProtocol": "Küldési protokoll ezen az eszközön",
+        "omemoAuto": "Automatikus",
+        "omemoMismatch": "Ez az eszköz nem támogatja a kiválasztott verziót.",
+        "omemoMixed": "A küldés szünetel, mert az eszközök eltérő OMEMO-verziókat igényelnek.",
+        "omemoIncomplete": "Nem sikerült megerősíteni, hogy minden tag tud titkosított üzeneteket fogadni.",
+        "omemoRetryKept": "{{room}}: A kézbesítés nincs megerősítve. A szobából újrapróbálhatja.",
+        "deliveryUnconfirmed": "{{room}}: A kézbesítés nincs megerősítve",
         "moderationSpam": "Spam: elrejtés a beszélgetésből",
         "moderationSpamHint": "A Spam indok teljesen elrejti az üzeneteket a Fluuxban. Más indok esetén vagy indok nélkül megmarad az üzenet törléséről szóló értesítés.",
         "bulkModerationSender": "{{nick}} több üzenetének törlése…",
@@ -711,6 +725,7 @@
         "forwardDestination": "Csevegés vagy szoba",
         "forwardChoose": "Válassz csevegést vagy szobát",
         "forwardUnavailable": "A célhely nem érhető el",
+        "forwardOmemoRoom": "Hivatkozások és fájlok nem továbbíthatók olyan szobába, amelyben be van kapcsolva az OMEMO.",
         "forwardComment": "Megjegyzés (nem kötelező)",
         "forwardSend": "Küldés",
         "forwardSending": "Küldés…",
@@ -1234,7 +1249,7 @@
                     "localFileExplanation": "A kulcsot nem a rendszerkulcstartó, hanem egy Linux-fájlengedélyekkel védett fájl tárolja."
                 },
                 "eraseAction": "Helyi OMEMO-adatok törlése",
-                "eraseWarning": "A fiók OMEMO-kulcsai, munkamenetei és bizalmi döntései végleg törlődnek erről az eszközről. Az olvasatlan üzenetek elérhetetlenné válhatnak.",
+                "eraseWarning": "A fiók OMEMO-kulcsai, munkamenetei és bizalmi döntései végleg törlődnek erről az eszközről. A csak ehhez az eszközhöz titkosított üzenetek végleg olvashatatlanná válhatnak.",
                 "erased": "A fiók helyi OMEMO-adatai törlődtek.",
                 "eraseFailed": "Nem sikerült törölni a fiók helyi OMEMO-adatait."
             },
@@ -1281,6 +1296,7 @@
             "statusLabel": "Állapot",
             "statusWaitingOnline": "Várakozás a kapcsolatra...",
             "statusGenerating": "A kulcsa generálása...",
+            "statusChecking": "A kulcsa keresése...",
             "statusReady": "A kulcsa elkészült és közzé lett téve.",
             "unlockDialogRestoreTitle": "Végponttól végpontig tartó titkosítás visszaállítása",
             "unlockDialogRestoreBody": "Adja meg meglévő jelszavát, hogy visszaállítsa kulcsát ezen az eszközön a szerver biztonsági másolatából.",
@@ -1360,7 +1376,11 @@
             "recoveryPreviewInvalid": "A biztonsági másolat előnézete nem ellenőrizhető. Egyetlen kulcs sem lett megerősítve.",
             "recoveryErrorDetails": "Technikai részletek",
             "recoveryFailed": "A biztonsági másolatot nem sikerült visszaállítani.",
+            "storeMissing": "Hiányoznak a helyi megbízhatósági adatok. Állítsa vissza őket, és próbálja újra.",
+            "resetTrust": "Helyi bizalom alaphelyzetbe állítása",
+            "resetTrustWarning": "A korábban elutasított kulcsok ismét megkaphatják az üzeneteit. A privát kulcsa nem változik.",
             "keychainRetry": {
+                "locked": "A Fluux nem fér hozzá a macOS kulcskarikájához. Oldja fel, majd próbálja újra.",
                 "title": "Speciális: kulcskarika ismételt megkérdezése",
                 "body": "A macOS megtagadta a hozzáférést ehhez a kulcshoz a kulcskarikában, ezért a kulcs zárolva marad. Ha nincs biztonsági mentésed, még egyszer megkérdezheted a macOS-t. A macOS kérheti a bejelentkezési kulcskarika jelszavát, amely lehet ennek a Macnek egy korábbi jelszava.",
                 "backupHint": "Ha van biztonsági mentési kódod vagy mentési fájlod, inkább ezt használd: „{{action}}”.",
@@ -1593,6 +1613,9 @@
         "logOut": "Kijelentkezés",
         "logoutConfirm": "Biztosan szeretne lecsatlakozni?",
         "disconnect": "Lecsatlakozás",
+        "omemoCacheWarning": "A gyorsítótár törlése után egyes titkosított üzenetek végleg olvashatatlanná válhatnak ezen az eszközön. Az OMEMO-kulcsok megmaradnak.",
+        "removeOmemoDevice": "Az eszköz eltávolítása a kiszolgáló OMEMO-listáiról és a kulcsainak törlése is",
+        "omemoLogoutFailed": "Az OMEMO-adatok eltávolítása nem fejeződött be. Ellenőrizd a kapcsolatot és próbáld újra.",
         "cleanLocalData": "Helyi adatok törlése (üzenetek, gyorsítótár)"
     },
     "changelog": {

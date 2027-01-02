@@ -763,6 +763,7 @@ export class DeferredDecryptEngine {
       const pending = decryptStanzaInPlace(
         stanza, manager, peer, 'archive',
         { isSelfOutgoing, presenceHidden: isPresenceHiddenFrom({ peer, isSelfOutgoing }, ownBareJid, this.deps.getStores()?.roster),
+          roomStore: stores?.room, archiveId: diagnosticMessage?.stanzaId,
           entityKind: messageContext, onDecryptStart: () => {
           if (diagnosticMessage && scope.isCurrent()) endActivity = beginDecryptionActivity(peer, diagnosticMessage)
         } },

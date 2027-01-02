@@ -72,6 +72,18 @@ describe('createPluginStorage', () => {
     expect(await b.list('')).toEqual(['shared'])
   })
 
+  it('scopes every update and deletion in a single native transaction', async () => {
+    const batches: ReadonlyMap<string, Uint8Array | null>[] = []
+    const backend = Object.assign(new InMemoryStorageBackend(), {
+      applyBatch: async (batch: ReadonlyMap<string, Uint8Array | null>) => { batches.push(batch) },
+    })
+    const storage = createPluginStorage(backend, 'p')
+    const value = new Uint8Array([5])
+    await storage.applyBatch!(new Map([['data', value], ['old', null]]))
+    expect(batches).toEqual([new Map([['p\0data', value], ['p\0old', null]])])
+    expect(createPluginStorage(new InMemoryStorageBackend(), 'p').applyBatch).toBeUndefined()
+  })
+
   it('rejects invalid namespaces', () => {
     const backend = new InMemoryStorageBackend()
     expect(() => createPluginStorage(backend, '')).toThrow()

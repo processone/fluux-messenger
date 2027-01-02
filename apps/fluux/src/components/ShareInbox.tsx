@@ -14,6 +14,7 @@ import { nativeShareInbox, deliverShare, resolveShareDestination, type ShareInbo
 import { ModalShell } from './ModalShell'
 import { ContactSelector } from './ContactSelector'
 import { MessageComposer } from './MessageComposer'
+import { requiresRoomOmemo, useRoomOmemoPolicy } from '@/e2ee/roomOmemoPolicy'
 import { donateIOSConversation } from '@/platform/ios/shareSuggestions'
 import { trackSend } from '@/utils/pendingSends'
 
@@ -85,6 +86,8 @@ function SharedItemDialog({ item, api, onRemoved }: {
   const { pendingAttachment, stageShared, choosePhoto, clear } = usePendingAttachment(upload.maxFileSize)
   const file = pendingAttachment?.file
   const encryption = useConversationEncryptionState(target?.jid ?? null, target?.type ?? 'chat')
+  const roomPolicy = useRoomOmemoPolicy(getStorageScopeJid(), target?.type === 'groupchat' ? target.jid : undefined)
+  const protectedRoom = roomPolicy !== 'off'
   const current = useRef({ jid, isConnected, encryption, target })
   current.current = { jid, isConnected, encryption, target }
   const { client } = useXMPPContext()
@@ -97,7 +100,7 @@ function SharedItemDialog({ item, api, onRemoved }: {
   }, [api, item, stageShared])
   useEffect(() => { void load() }, [load])
   // A contact whose keys all wait for a decision would otherwise receive the file unencrypted.
-  const blocked = ['checking', 'blocked', 'rejected', 'keyLocked'].includes(encryption.kind) || encryptionSendBlock(encryption) !== null
+  const blocked = roomPolicy === 'unknown' || (protectedRoom && !!pendingAttachment) || ['checking', 'blocked', 'rejected', 'keyLocked'].includes(encryption.kind) || encryptionSendBlock(encryption) !== null
   const remove = async () => { await api.remove(item.id); await onRemoved() }
   const cancel = () => {
     if (busyRef.current) return
@@ -127,6 +130,8 @@ function SharedItemDialog({ item, api, onRemoved }: {
             if (!roster.isLoaded || !resolveShareDestination(item.suggestedDestination, live.jid ?? null, roster.accountJid, roster.contacts, roomStore.getState().rooms)) throw new Error('Suggested destination unavailable')
           }
           if (target.type === 'groupchat') {
+            const scope = getStorageScopeJid()
+            if (!scope || (file && requiresRoomOmemo(scope, target.jid))) throw new Error('Room attachment unavailable')
             const room = roomStore.getState().rooms.get(target.jid)
             if (!room?.joined || room.selfOccupant?.role === 'visitor') throw new Error('Room unavailable')
           }
@@ -135,7 +140,7 @@ function SharedItemDialog({ item, api, onRemoved }: {
           encrypt: encryption.kind === 'encrypted',
           ...(target.type === 'chat' && { directRecipient: target.jid }),
         }),
-        send: (value, attachment) => sendMessage(target.jid, value, { attachment }),
+        send: (value, attachment) => sendMessage(target.jid, value, protectedRoom ? { requireOmemoRoom: true } : { attachment }),
         sent: () => {
           setSent(true)
           void donateIOSConversation(account.current.jid?.split('/')[0] ?? null, target.jid, target.type)
@@ -174,7 +179,8 @@ function SharedItemDialog({ item, api, onRemoved }: {
         onRemovePendingAttachment={clear}
         onChoosePhoto={mode => { choosePhoto(mode).catch(() => setError(true)) }}
         pendingAttachment={pendingAttachment}
-        isUploadSupported={upload.isSupported}
+        isUploadSupported={!protectedRoom && upload.isSupported}
+        attachmentDisabledReason={protectedRoom ? t('rooms.omemoInfo') : undefined}
         uploadState={{ isUploading: upload.isUploading, progress: upload.progress, file: upload.file, error: upload.error, clearError: upload.clearError, cancel: upload.cancelUpload }}
         encryptionState={encryption} onEncryptionClick={encryption.kind === 'keyLocked' ? unlock : undefined}
         disabled={(!loaded && !pendingAttachment?.photo) || busy || !isConnected || sent}

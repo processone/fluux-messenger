@@ -4,8 +4,9 @@ import { Copy, Check, Lock, AlertTriangle, Trash2, CloudUpload, CloudDownload, R
 import { Toggle } from '@/components/ui/Toggle'
 import { SettingsSection } from '@/components/ui/SettingsSection'
 import { SettingsDisclosure } from '@/components/ui/SettingsDisclosure'
-import { useConnection, useXMPPContext, getBareJid, isE2EEPluginError } from '@fluux/sdk'
-import { useEncryptionSettingsStore } from '@/stores/encryptionSettingsStore'
+import { useConnection, useXMPPContext, getBareJid, getStorageScopeJid, isE2EEPluginError } from '@fluux/sdk'
+import { useEncryptionSettingsStore, type KeyRetry } from '@/stores/encryptionSettingsStore'
+import { retryKeychainAccess, keychainFailure } from '@/e2ee/keychainAccess'
 import { registerE2EEPlugins, unregisterE2EEPlugins } from '@/e2ee/registerPlugins'
 import {
   deleteOwnKey,
@@ -42,6 +43,7 @@ type PluginStatus =
   | 'disabled'
   | 'locked'
   | 'generating'
+  | 'checking'
   | 'ready'
   | 'waiting-online'
   | 'generation-failed'
@@ -196,6 +198,54 @@ export function OpenPgpSettings() {
   } | null>(null)
 
   const online = status === 'online'
+  const keychainBlocked = platform().shell === 'desktop' && platform().os === 'macos' &&
+    (registrationError?.code === 'e2ee-keychain-refused' || registrationError?.code === 'e2ee-keychain-unavailable')
+  const missingStore = platform().shell === 'desktop' && registrationError?.code === 'e2ee-store-missing'
+  const [resetManager, setResetManager] = useState<E2EEManager | null>(null)
+  const keyRetry = useEncryptionSettingsStore((s) => s.keyRetry)
+  const ownRetry = jid && keyRetry?.manager === client.e2ee && keyRetry?.account === getBareJid(jid) ? keyRetry : null
+  const retrying = !!ownRetry && !ownRetry.failed
+  const retryError = ownRetry?.failed ?? null
+  const retryBusy = keychainRetryBusy || retrying
+  async function retryRegistration(reset = false) {
+    const manager = client.e2ee
+    if (!online || !jid || !manager || (!keychainBlocked && !missingStore) || retryBusy) return
+    if (reset && (!missingStore || resetManager !== manager)) return
+    const account = getBareJid(jid)
+    const enabled = () => useEncryptionSettingsStore.getState().openpgpEnabled
+    let attempt: KeyRetry | null = { account, manager, registering: false }
+    // A newer attempt's mark is never this one's to change.
+    const mark = (next: KeyRetry | null) => {
+      if (useEncryptionSettingsStore.getState().keyRetry !== attempt) return
+      attempt = next
+      useEncryptionSettingsStore.setState({ keyRetry: next })
+    }
+    useEncryptionSettingsStore.setState({ keyRetry: attempt })
+    let failed: string | undefined
+    try {
+      if (missingStore) {
+        const current = () => client.e2ee === manager && manager.getAccountJid() === account &&
+          getStorageScopeJid() === account && enabled()
+        if (!current()) return
+        if (reset) {
+          const { invoke } = await import('@tauri-apps/api/core')
+          if (!current() || useEncryptionSettingsStore.getState().registrationError?.code !== 'e2ee-store-missing') return
+          await invoke('openpgp_trust_reset_missing', { account, confirmed: true })
+          if (!current()) return
+        }
+      } else if (!await retryKeychainAccess(client, account, enabled)) return
+      mark({ account, manager, registering: true })
+      await registerE2EEPlugins(client)
+      if (client.e2ee === manager && enabled() && manager.getPlugin('openpgp')) client.notifyE2EEKeyUnlocked()
+    } catch (error) {
+      failed = missingStore ? 'contacts.encryption.unavailableNowTitle'
+        : keychainFailure(error)?.code === 'e2ee-keychain-refused'
+          ? 'settings.encryption.keychainRetry.refusedAgain' : 'settings.encryption.keychainRetry.failed'
+    } finally {
+      mark(failed ? { account, manager, registering: false, failed } : null)
+      setResetManager(null)
+    }
+  }
   // A typed registration failure means no plugin got registered at all —
   // it outranks the web "locked" state, whose unlock flow needs a
   // registered plugin to act on.
@@ -214,7 +264,9 @@ export function OpenPgpSettings() {
               ? 'locked'
               : generationFailed
                 ? 'generation-failed'
-                : 'generating'
+                : retrying && keyRetry?.registering
+                  ? 'checking'
+                  : 'generating'
 
   // Proactive PEP probe (XEP-0163): OpenPGP (XEP-0373) publishes keys to
   // PEP nodes on the account bare JID, so a server without PEP can never
@@ -1112,10 +1164,33 @@ export function OpenPgpSettings() {
                   t('settings.encryption.statusLocked')}
                 {pluginStatus === 'generating' &&
                   t('settings.encryption.statusGenerating')}
+                {pluginStatus === 'checking' && t('settings.encryption.statusChecking')}
                 {pluginStatus === 'ready' && t('settings.encryption.statusReady')}
                 {pluginStatus === 'generation-failed' &&
                   t('settings.encryption.statusGenerationFailed')}
-                {pluginStatus === 'registration-failed' &&
+                {pluginStatus === 'registration-failed' && missingStore && (
+                  <div className="space-y-2">
+                    <p>{t('settings.encryption.storeMissing')}</p>
+                    {retryError && <p role="alert">{t(retryError)}</p>}
+                    <div className="flex flex-wrap gap-4">
+                      <button type="button" className="underline" disabled={retryBusy}
+                        onClick={() => void retryRegistration()}>{t('contacts.encryption.tryAgain')}</button>
+                      <button type="button" className="underline" disabled={retryBusy}
+                        onClick={() => setResetManager(client.e2ee ?? null)}>{t('settings.encryption.resetTrust')}</button>
+                    </div>
+                  </div>
+                )}
+                {pluginStatus === 'registration-failed' && keychainBlocked && (
+                  <div className="space-y-2">
+                    <p>{t('settings.encryption.keychainRetry.locked')}</p>
+                    {retryError && <p role="alert">{t(retryError)}</p>}
+                    <button type="button" disabled={retryBusy} onClick={() => void retryRegistration()}
+                      className="px-3 py-2 text-sm rounded-lg bg-fluux-hover text-fluux-text hover:bg-fluux-active disabled:opacity-60">
+                      {t(retryBusy ? 'settings.encryption.keychainRetry.busy' : 'settings.encryption.keychainRetry.action')}
+                    </button>
+                  </div>
+                )}
+                {pluginStatus === 'registration-failed' && !keychainBlocked && !missingStore &&
                   (registrationError?.code === 'pep-unsupported'
                     ? t('settings.encryption.statusPepUnsupported')
                     : t('settings.encryption.statusRegistrationFailed', {
@@ -1141,7 +1216,7 @@ export function OpenPgpSettings() {
 
         {platform().shell === 'desktop' && platform().os === 'macos' && (
           <button type="button" className="px-3 py-2 text-sm rounded-lg bg-fluux-hover text-fluux-text hover:bg-fluux-active disabled:opacity-60"
-            disabled={!online || !client.e2ee?.getPlugin('openpgp') || keychainRetryBusy}
+            disabled={!online || !client.e2ee?.getPlugin('openpgp') || retryBusy}
             onClick={() => setRecoveryManager(client.e2ee ?? null)}>
             {t('settings.encryption.recoveryTitle')}
           </button>
@@ -1416,6 +1491,12 @@ export function OpenPgpSettings() {
             if (!isDeleting) setShowDeleteConfirm(false)
           }}
         />
+      )}
+
+      {missingStore && resetManager && resetManager === client.e2ee && online && openpgpEnabled && (
+        <ConfirmDialog title={t('settings.encryption.resetTrust')} message={t('settings.encryption.resetTrustWarning')}
+          confirmLabel={t('settings.encryption.resetTrust')} busy={retryBusy}
+          onConfirm={() => void retryRegistration(true)} onCancel={() => setResetManager(null)} />
       )}
 
       {backupConfirmVariant && (

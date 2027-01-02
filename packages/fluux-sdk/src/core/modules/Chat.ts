@@ -1,3 +1,4 @@
+import { isRoomOmemo, rememberQueuedRoomText, rememberRoomSend, roomOutgoing } from '../e2ee/roomOmemo'
 import { saveOutboxBytes } from './pendingTexts'
 import { withBurstClaim } from './burstRecovery'
 import { badgeMessageKey } from '../../diagnostics/badgeIdentity'
@@ -49,7 +50,7 @@ import type { E2EEManager, EncryptedPayload } from '../e2ee'
 import { E2EEEncryptionRequiredError } from '../e2ee'
 import { WhisperCounterpartGoneError } from '../errors'
 import {
-  decryptStanzaInPlace,
+  decryptStanzaInPlace, deferRoomOmemo,
   dropUnauthenticatedLegacyExtensions,
   deriveConversationContext,
   isPresenceHiddenFrom,
@@ -93,7 +94,7 @@ import { checkForMention, mentionsAll } from '../mentionDetection'
 import { parsePollElement, parsePollClosedElement } from '../poll'
 import { logWarn } from '../logger'
 import { parseXMPPError, formatXMPPError, UNCONFIRMED_DELIVERY_ERROR } from '../../utils/xmppError'
-import { archiveReference, chatMessageAuthor, senderReference } from '../../utils/messageIdentity'
+import { archiveIdentityConflict, archiveReference, chatMessageAuthor, messageReferences, resolveMessageReference, roomMessageAuthor, roomScope, sameLogicalMessage, selectRoomReference, senderReference } from '../../utils/messageIdentity'
 import { signalAuthentication } from '../../utils/signalAuthentication'
 import type { MAM } from './MAM'
 import type { CorrectionReceipts } from './CorrectionReceipts'
@@ -180,6 +181,11 @@ interface E2EEOutboundOptions {
   outerBody?: 'fallback' | 'remove'
   /** Hint appended after the encrypted element on success. Default 'store'; 'none' appends nothing. */
   storeHint?: 'store' | 'no-store' | 'none'
+}
+
+interface PreparedChat {
+  securityContext: MessageSecurityContext
+  assertCurrent: () => void
 }
 
 function appendEncryptedPayload(children: Element[], payload: EncryptedPayload, options?: E2EEOutboundOptions): void {
@@ -665,8 +671,14 @@ export class Chat extends BaseModule {
     context: MessageEnvelopeContext,
   ): boolean {
     const manager = this.deps.getE2EEManager?.()
-    if (!manager) return false
-    if (!stanzaHasE2EEClaim(stanza, manager)) return false
+    if (!manager || !stanzaHasE2EEClaim(stanza, manager)) {
+      if (isRoomOmemo(stanza) && this.deps.requiresRoomOmemo) {
+        const room = getBareJid(stanza.attrs.from ?? '')
+        this.deps.flushRoomOccupants?.(room)
+        deferRoomOmemo(stanza, room, 'live', { roomStore: this.deps.stores?.room, historicalDelivery: !!context.delayEl }, manager)
+      }
+      return false
+    }
     const pending = this.decryptAndReprocess(manager, stanza, context)
     this.liveDecrypts.add(pending)
     const settle = () => { this.liveDecrypts.delete(pending) }
@@ -713,10 +725,21 @@ export class Chat extends BaseModule {
     const finish = this.correctionReceipts.begin(stanza)
     const recover = holdInboundRecovery(stanza)
     try {
+      const current = () => scope.isCurrent() && jid === this.deps.getCurrentJid() && manager === this.deps.getE2EEManager?.()
+      const nick = getResource(stanza.attrs.from ?? '')
+      if (isRoomOmemo(stanza) && manager.roomOmemo) this.deps.flushRoomOccupants?.(peer)
       await decryptStanzaInPlace(stanza, manager, peer, 'live', {
+        roomStore: this.deps.stores?.room,
         isSelfOutgoing, historicalDelivery: !!delayed, presenceHidden, entityKind: this.badgeEntityKind(stanza),
+        canRepairDirectSession: () => current() &&
+          !isPresenceHiddenFrom({ peer, isSelfOutgoing }, ownBareJid, this.deps.stores?.roster),
+        canRepairRoomSession: author => {
+          const joined = this.deps.stores?.room.getRoom(peer)
+          return current() && !!joined?.joined && !!nick && getBareJid(joined.occupants.get(nick)?.jid ?? '') === author &&
+            !isPresenceHiddenFrom({ peer: author, isSelfOutgoing: false }, ownBareJid, this.deps.stores?.roster)
+        },
       })
-      if (!scope.isCurrent() || jid !== this.deps.getCurrentJid() || manager !== this.deps.getE2EEManager?.()) return
+      if (!current()) return
       this.handleMessageInternal(stanza, context)
       if (room && delayed) await this.deps.stores?.room.waitForMessageArrivals?.(peer)
       recover?.()
@@ -732,9 +755,8 @@ export class Chat extends BaseModule {
    * is replaced with the plugin-supplied fallback string, and the encrypted
    * element + EME (XEP-0380) + MAM `<store>` hint (XEP-0334) are appended.
    *
-   * Returns the {@link MessageSecurityContext} when encryption succeeded so
-   * the caller can stamp it on the local store entry; returns `undefined`
-   * when no manager is registered or no plugin matches the peer.
+   * Keep the transient authorization check separate from the security context
+   * that is persisted with the local echo. Plaintext has neither.
    *
    * Strict-mode contract: when a manager exists but no plugin can reach the
    * peer, throws {@link E2EEEncryptionRequiredError} instead of silently
@@ -771,7 +793,7 @@ export class Chat extends BaseModule {
     children: Element[],
     protectedChildKeys?: ReadonlySet<string>,
     options?: E2EEOutboundOptions,
-  ): Promise<MessageSecurityContext | undefined> {
+  ): Promise<PreparedChat | undefined> {
     const manager = this.deps.getE2EEManager?.()
     if (!manager) {
       this.deps.assertPlaintextWithoutE2EE?.(recipient)
@@ -821,6 +843,7 @@ export class Chat extends BaseModule {
       }
       const plaintext = serializePayloadEnvelope(protectedChildren)
 
+      const session = this.captureQuery()
       const result = await manager.encryptOutbound(
         { kind: 'direct', peer: recipient },
         new TextEncoder().encode(plaintext),
@@ -865,9 +888,15 @@ export class Chat extends BaseModule {
         if (correction && result.payload.needsOuterCorrection) children.push(correction)
         appendEncryptedPayload(children, result.payload, options)
         return {
-          protocolId: result.plugin.descriptor.id,
-          trust: 'verified',
-          ...(result.payload.cleartextSignalsFrom && { cleartextSignalsFrom: result.payload.cleartextSignalsFrom }),
+          assertCurrent: () => {
+            if (!session.isCurrent()) throw new DOMException('Encrypted send cancelled', 'AbortError')
+            result.assertCurrent()
+          },
+          securityContext: {
+            protocolId: result.plugin.descriptor.id,
+            trust: 'verified',
+            ...(result.payload.cleartextSignalsFrom && { cleartextSignalsFrom: result.payload.cleartextSignalsFrom }),
+          },
         }
       }
       // No plugin matched — delegate the policy decision to the manager so
@@ -892,6 +921,16 @@ export class Chat extends BaseModule {
       throw err
     }
     return undefined
+  }
+
+  /** Recheck after transport preflight, before any receipt or write side effect. */
+  private sendPreparedChat(stanza: Element, prepared?: PreparedChat, beforeWrite?: () => void): Promise<void> {
+    if (!prepared) return beforeWrite ? this.deps.sendStanza(stanza, beforeWrite) : this.deps.sendStanza(stanza)
+    prepared.assertCurrent()
+    return this.deps.sendStanza(stanza, () => {
+      prepared.assertCurrent()
+      beforeWrite?.()
+    })
   }
 
   /**
@@ -1062,10 +1101,155 @@ export class Chat extends BaseModule {
    * ```
    */
   async sendMessage(to: string, body: string, options?: SendMessageOptions): Promise<string> {
+    if (options?.requireOmemoRoom || this.isOmemoRoom(to)) {
+      if (options?.attachment || options?.replyTo || options?.forwarded || options?.references?.length) {
+        throw new E2EEEncryptionRequiredError(this.roomTarget(to))
+      }
+      return this.sendRoomText(to, body, generateUUID(), options?.onSent)
+    }
     if (options?.attachment || options?.replyTo || options?.forwarded || options?.references?.length) {
       return this.sendChatMessage(to, body, options)
     }
     return this.queueDesktopText(to, check => this.sendChatMessage(to, body, options, undefined, check))
+  }
+
+  private notifySent(onSent: SendMessageOptions['onSent'], encrypted: boolean): void {
+    // The stanza has left: a failing observer must not make the send look retryable. A void
+    // callback may still be async, and the log sink may throw, so neither is awaited or trusted.
+    const reportObserverFailure = (err: unknown) => {
+      try {
+        logWarn(`onSent observer failed after the message was written: ${err instanceof Error ? err.message : String(err)}`)
+      } catch { /* diagnostics must not reject a written send */ }
+    }
+    try {
+      const pending: unknown = onSent?.({ encrypted })
+      Promise.resolve(pending).catch(reportObserverFailure)
+    } catch (err) {
+      reportObserverFailure(err)
+    }
+  }
+
+  private readonly roomWrites = new Map<string, Promise<string>>()
+
+  private roomTarget(to: string) {
+    return { kind: 'muc' as const, room: getBareJid(to), participants: [] }
+  }
+
+  /**
+   * The one outgoing room row a correction names. It is looked up by the strongest identity the
+   * selected row carries, since rows can share a client id, and a client id is qualified by the
+   * sender the row was sent under (the selected row's, else our current nickname). The row must be
+   * ours, carry that archive or origin id itself, and agree with every other identity the selected
+   * row carries. Only such a row on screen is taken without a cache read; a bare client id, or a
+   * row that left the window, is resolved against the saved rows too. Undefined when no single row
+   * qualifies, or when the id other clients find it by also names another row of ours.
+   */
+  private async roomCorrectionOriginal(to: string, reference: string, selected?: Partial<RoomMessage>): Promise<RoomMessage | undefined> {
+    const room = getBareJid(to)
+    const nickname = this.deps.stores?.room.getRoom(room)?.nickname
+    const from = selected?.from ?? (nickname ? `${room}/${nickname}` : '')
+    if (!from) return undefined
+    const strongest = (row: Partial<RoomMessage> & { id: string }) => messageReferences(row, 'archive-first')[0]
+    const resident = this.deps.stores?.room.getAllRoomMessages?.()?.find(entry => entry.jid === room)?.messages ?? []
+    const onScreen = (ref: string, sender: string) => selectRoomReference(resolveMessageReference(resident, ref, 'archive-first'), sender, true)
+    const lookUp = this.deps.stores?.room.getMessageByReference
+    const saved = async (ref: string, sender: string) => await lookUp?.(room, ref, [], sender) ?? undefined
+    const key = strongest({ ...selected, id: reference })
+    // A lookup falls back to weaker tiers, so a selected archive id can match another row's client id.
+    const tier = selected?.stanzaId ? 'stanzaId' as const : selected?.originId ? 'originId' as const : undefined
+    const shown = tier ? onScreen(key, from) : undefined
+    const row = tier && shown?.[tier] === key ? shown : await saved(key, from)
+    const agrees = (field: 'occupantId' | 'originId' | 'stanzaId') => !selected?.[field] || !row?.[field] || selected[field] === row[field]
+    if (!row?.isOutgoing || tier && row[tier] !== key || !agrees('occupantId') || !agrees('originId') || !agrees('stanzaId')) return undefined
+    // Other clients find the original by the id its sender gave it (XEP-0308), some by its client id
+    // and some by its archive id first, so the wire id must resolve to this row at its strongest tier
+    // and no other row of ours may carry it as an origin or client id. Every row of ours counts,
+    // whoever it went to: a whisper's member also reads the room.
+    const wire = senderReference(row)
+    const actor = { actorJid: row.from, actorOccupantId: row.occupantId }
+    const copyOfRow = (other: RoomMessage) => !archiveIdentityConflict(row, other) && sameLogicalMessage(roomScope(room), row, other)
+    const othersOf = (rows: readonly RoomMessage[]) => rows.some(other => roomMessageAuthor(other, actor) && !copyOfRow(other))
+    if (othersOf(resident.filter(other => other.originId === wire || other.id === wire))) return undefined
+    // A lookup stops at the first tier it matches, so the saved rows holding the wire id as an origin
+    // or client id are read on their own too.
+    const bySenderId = this.deps.stores?.room.getMessagesBySenderId
+    const [resolved, sameSenderId] = lookUp && bySenderId
+      ? await Promise.all([saved(wire, row.from), bySenderId(room, wire)]).catch(() => [undefined, null] as const)
+      : [undefined, null]
+    if (sameSenderId === null) {
+      // A row on screen is edited without a readable cache; the window is then all that is known.
+      const inWindow = row === shown ? onScreen(wire, row.from) : undefined
+      return inWindow && copyOfRow(inWindow) ? row : undefined
+    }
+    return resolved && copyOfRow(resolved) && !othersOf(sameSenderId) ? row : undefined
+  }
+
+  private isOmemoRoom(to: string): boolean {
+    return this.deps.getE2EEManager?.()?.getPinnedStrategy?.(this.roomTarget(to)) === 'omemo:2' ||
+      (this.conversationKind(to) === 'groupchat' && !!this.deps.requiresRoomOmemo?.(getBareJid(to)))
+  }
+
+  private async sendRoomText(to: string, body: string, id: string, onSent?: SendMessageOptions['onSent'],
+    beforeWrite?: () => void): Promise<string> {
+    const target = this.roomTarget(to)
+    const blocked = () => new E2EEEncryptionRequiredError(target)
+    const manager = this.deps.getE2EEManager?.()
+    const plugin = manager?.getPlugin('omemo:2')
+    const resolve = this.deps.resolveOmemoRecipients
+    if (!body || !id || to !== target.room || !manager?.roomOmemo || !plugin?.prepareOmemoRoomText || !resolve ||
+        !this.isOmemoRoom(to) || manager.isForcedPlaintext(target)) throw blocked()
+    const session = this.captureQuery()
+    const current = () => session.isCurrent() && manager.getPlugin('omemo:2') === plugin &&
+      this.isOmemoRoom(to) && !manager.isForcedPlaintext(target)
+    const write = async (refresh: boolean): Promise<string> => {
+      if (!current()) throw blocked()
+      const members = await resolve(to)
+      if (!current()) throw blocked()
+      if (members.status === 'blocked') {
+        if (refresh && members.reason === 'stale') return write(false)
+        throw blocked()
+      }
+      if (members.roomJid !== to || members.account !== manager.getAccountJid()) throw blocked()
+      let prepared
+      try {
+        prepared = await plugin.prepareOmemoRoomText!(members, body)
+      } catch (error) {
+        const code = (error as { code?: string } | null)?.code
+        if (refresh && (!members.isCurrent() || code === 'omemo-room-stale' ||
+            code === 'omemo-device-list-changed')) return write(false)
+        throw error
+      }
+      if (!members.isCurrent() || !prepared.isCurrent()) {
+        if (refresh) return write(false)
+        throw blocked()
+      }
+      // Never restart a write once it has been handed to the transport.
+      const children = [createOriginIdElement(id)]
+      appendEncryptedPayload(children, prepared.payload)
+      const message = xml('message', { to, type: 'groupchat', id }, ...children)
+      let cancelEcho: (() => void) | undefined
+      try {
+        await this.deps.sendStanza(message, () => {
+          beforeWrite?.()
+          if (!current() || !members.isCurrent() || !prepared.isCurrent()) throw blocked()
+          cancelEcho = rememberRoomSend(manager, message, body, prepared.localDevice)
+          rememberQueuedRoomText(message, body)
+        })
+      } catch (error) {
+        cancelEcho?.()
+        throw error
+      }
+      this.notifySent(prepared.onWritten, true)
+      this.notifySent(onSent, true)
+      return id
+    }
+    // Reserve the turn before discovery. Each attempt obtains a fresh membership snapshot.
+    const start = () => write(true)
+    const pending = (this.roomWrites.get(to) ?? Promise.resolve()).then(start, start)
+    this.roomWrites.set(to, pending)
+    try { return await pending } finally {
+      if (this.roomWrites.get(to) === pending) this.roomWrites.delete(to)
+    }
   }
 
   private async queueDesktopText<T>(to: string, write: (check?: () => void) => Promise<T>): Promise<T> {
@@ -1210,7 +1394,7 @@ export class Chat extends BaseModule {
     }
 
     // E2EE hook: for 1:1 recipients, attempt to encrypt and rewrite the
-    // outgoing children. MUC encryption is a later phase. Pass the
+    // outgoing children. Pinned rooms use sendRoomText above. Pass the
     // allowlist so XEP-0066 OOB + XEP-0446 file-metadata move inside the
     // encrypted `<payload/>` when E2EE is active (XEP-0420 §9-aligned
     // policy).
@@ -1220,7 +1404,7 @@ export class Chat extends BaseModule {
     const session = caption && this.captureQuery()
     const outbox = !burst && type === 'chat' && !attachment && !reply && !forwarded && !references.length
       ? this.captureOutboxSession() : undefined
-    const outgoingSecurityContext =
+    const prepared =
       type === 'chat'
         ? await this.applyE2EEToOutboundChat(
             recipient,
@@ -1230,6 +1414,8 @@ export class Chat extends BaseModule {
             { caption },
           )
         : undefined
+
+    const outgoingSecurityContext = prepared?.securityContext
 
     // Never let a quote decrypted from an encrypted message ride in a
     // cleartext body, whether it goes to a chat or a room. The source's own
@@ -1278,25 +1464,9 @@ export class Chat extends BaseModule {
     if (burst) {
       await burst.previous
       burst.assertCurrent()
-      await this.deps.sendStanza(message, burst.assertCurrent)
-    } else if (guard && outbox?.storage) {
-      await this.deps.sendStanza(message, guard)
-    } else {
-      await this.deps.sendStanza(message)
     }
-    // The stanza has left: a failing observer must not make the send look retryable. A void
-    // callback may still be async, and the log sink may throw, so neither is awaited or trusted.
-    const reportObserverFailure = (err: unknown) => {
-      try {
-        logWarn(`onSent observer failed after the message was written: ${err instanceof Error ? err.message : String(err)}`)
-      } catch { /* diagnostics must not reject a written send */ }
-    }
-    try {
-      const pending: unknown = options?.onSent?.({ encrypted: !!outgoingSecurityContext })
-      Promise.resolve(pending).catch(reportObserverFailure)
-    } catch (err) {
-      reportObserverFailure(err)
-    }
+    await this.sendPreparedChat(message, prepared, burst?.assertCurrent ?? guard)
+    this.notifySent(options?.onSent, !!outgoingSecurityContext)
     if (followup && !session?.isAccountCurrent()) return id
 
     if (type === 'chat') {
@@ -1330,7 +1500,7 @@ export class Chat extends BaseModule {
         }
         try {
           if (!session.isCurrent()) throw new DOMException('Caption send cancelled', 'AbortError')
-          await this.deps.sendStanza(xml('message', { to: recipient, type, id: captionId }, createOriginIdElement(captionId), ...followup))
+          await this.sendPreparedChat(xml('message', { to: recipient, type, id: captionId }, createOriginIdElement(captionId), ...followup), prepared)
         } catch {
           // The file already left. Retrying the whole draft would send the file twice.
           captionMessage.deliveryError = UNCONFIRMED_DELIVERY_ERROR
@@ -1409,6 +1579,11 @@ export class Chat extends BaseModule {
     beforeWrite?: () => void,
     requestReceipt = false,
   ): Promise<void> {
+    if (this.isOmemoRoom(to) || (wasEncrypted && this.conversationKind(to) === 'groupchat')) {
+      if (attachment || storedReferences?.length || storedForwarded) throw new E2EEEncryptionRequiredError(this.roomTarget(to))
+      await this.sendRoomText(to, body, messageId, undefined, beforeWrite)
+      return
+    }
     // Before the first await: the caller has just cleared the error, so this record now stands for it.
     const finishRetry = this.deps.beginMessageRetry?.(getBareJid(to), messageId)
     let sent = false
@@ -1682,12 +1857,13 @@ export class Chat extends BaseModule {
     // E2EEEncryptionRequiredError so the UI can decide what to do.
     const outbox = !beforeWrite && wasEncrypted && !attachment && !storedForwarded && !storedReferences?.length
       ? this.captureOutboxSession() : undefined
-    const resendSecurityContext = await this.applyE2EEToOutboundChat(
+    const prepared = await this.applyE2EEToOutboundChat(
       recipient,
       fullBody,
       children,
       Chat.E2EE_PROTECTED_CHILD_KEYS,
     )
+    const resendSecurityContext = prepared?.securityContext
     // A forward of an encrypted source is never retried unencrypted, even if encryption was turned off since.
     if (storedForwarded?.fromEncrypted && !resendSecurityContext) {
       throw new E2EEEncryptionRequiredError({ kind: 'direct', peer: recipient })
@@ -1707,13 +1883,12 @@ export class Chat extends BaseModule {
     if (request) children.push(xml('request', { xmlns: NS_RECEIPTS }))
     const message = xml('message', { to: recipient, type: 'chat', id: messageId }, ...children)
     if (request) {
-      await this.deps.sendStanza(message, () => {
+      await this.sendPreparedChat(message, prepared, () => {
         beforeWrite?.()
         guard?.()
         this.burstReceipts.request(getBareJid(this.deps.getCurrentJid() ?? ''), recipient, messageId)
       })
-    } else if (beforeWrite) await this.deps.sendStanza(message, beforeWrite)
-    else await this.deps.sendStanza(message)
+    } else await this.sendPreparedChat(message, prepared, beforeWrite ?? guard)
   }
 
   /**
@@ -1829,7 +2004,7 @@ export class Chat extends BaseModule {
     }
 
     const message = xml('message', { to: recipient, type: wireType, id: reactionStanzaId }, ...children)
-    await this.deps.sendStanza(message)
+    await this.sendPreparedChat(message, security)
 
     // SDK events only - bindings call store methods
     // Use the original messageId for local store updates (store matches by both id and stanzaId)
@@ -1912,30 +2087,38 @@ export class Chat extends BaseModule {
       if (jid !== this.deps.getCurrentJid() || xmpp !== this.deps.getXmpp() || manager !== this.deps.getE2EEManager?.()) throw new DOMException('Correction send cancelled', 'AbortError')
     }
     const type = this.conversationKind(to)
-    // XEP-0045 §7.5: if the target is a whisper, address the correction privately
-    // to the one occupant (type=chat to room/nick + muc#user + no-store) instead of
-    // broadcasting to the room. Throws WhisperCounterpartGoneError if they have left.
-    const whisper = type === 'groupchat' ? this.resolveWhisperRouting(to, originalMessageId) : null
-    const isWhisper = whisper !== null
-    const recipient = isWhisper ? whisper.recipient : (type === 'chat' ? getBareJid(to) : to)
-    const wireType: 'chat' | 'groupchat' = isWhisper ? 'chat' : type
-
+    // A room correction is never encrypted, so a protected room accepts none. Protection can turn on
+    // while the original is looked up, so the write checks again.
+    const refuseProtectedRoom = () => {
+      if (this.isOmemoRoom(to)) throw new E2EEEncryptionRequiredError(this.roomTarget(to))
+    }
+    if (type === 'groupchat') refuseProtectedRoom()
     // XEP-0308 (Last Message Correction) has NO group-chat carve-out — unlike
     // XEP-0461 replies, XEP-0444 reactions and XEP-0424 retractions, which all
     // switch to the server/MUC stanza-id. A correction MUST reference the id the
     // ORIGINAL SENDER assigned: the origin-id (XEP-0359) when present, otherwise
     // the message id. Referencing the stanza-id breaks correction matching on
     // compliant clients (they render the edit as a brand-new message).
-    const original = type === 'groupchat'
-      ? this.deps.stores?.room.getMessage(to, originalMessageId)
-      : this.deps.stores?.chat.getMessage(to, target)
+    // A room correction goes out in cleartext, so its privacy, audience and reference all come
+    // from one identified row of ours; with none, it is refused below.
+    const roomOriginal = type === 'groupchat'
+      ? await this.roomCorrectionOriginal(to, originalMessageId, typeof target !== 'string' ? target as Partial<RoomMessage> : undefined)
+      : undefined
+    const original = type === 'groupchat' ? roomOriginal : this.deps.stores?.chat.getMessage(to, target)
     // An edit opened on a row that has since left the resident window still carries the row it
     // was opened on; read the encryption requirement from it when the store has no row.
     const editedRow = original ?? (type === 'chat' && typeof target !== 'string'
       ? target as Partial<Pick<Message, 'forwarded' | 'securityContext' | 'encryptedPayload' | 'unsupportedEncryption' | 'body' | 'references'>> : undefined)
+    // XEP-0045 §7.5: if the target is a whisper, address the correction privately
+    // to the one occupant (type=chat to room/nick + muc#user + no-store) instead of
+    // broadcasting to the room. Throws WhisperCounterpartGoneError if they have left.
+    const whisper = roomOriginal ? this.resolveWhisperRouting(to, roomOriginal.id, roomOriginal) : null
+    const isWhisper = whisper !== null
+    const recipient = isWhisper ? whisper.recipient : (type === 'chat' ? getBareJid(to) : to)
+    const wireType: 'chat' | 'groupchat' = isWhisper ? 'chat' : type
     const referenceId = isWhisper
       ? whisper.referenceId
-      : senderReference({ originId: original?.originId, id: originalMessageId })
+      : senderReference({ originId: original?.originId, id: roomOriginal?.id ?? originalMessageId })
 
     // Build the body text, preserving user text when there's an attachment
     let bodyText = newBody
@@ -2023,7 +2206,7 @@ export class Chat extends BaseModule {
     // Encrypt the corrected body and the <replace> marker for 1:1 chats: outside the
     // payload, a server could point the marker at another message. MUC encryption is
     // a later phase.
-    const correctionSecurityContext = type === 'chat'
+    const prepared = type === 'chat'
       ? await this.applyE2EEToOutboundChat(
           recipient,
           bodyText,
@@ -2031,21 +2214,26 @@ export class Chat extends BaseModule {
           Chat.E2EE_CORRECTION_KEYS,
         )
       : undefined
+    const correctionSecurityContext = prepared?.securityContext
     // An edit of an encrypted message stays encrypted: in cleartext it would disclose the text to the
     // server, and the recipient could not tell it from a forgery. The comment of an encrypted-source
     // forward sits beside its quote, so it counts as encrypted too.
     const holdsEncrypted = (row: NonNullable<typeof editedRow>) => isEncryptedSource(row) || !!row.forwarded?.fromEncrypted
     // A bare id can also name a message of the contact, or one that left the resident window.
-    const editsEncrypted = type === 'chat' && (!!editedRow && holdsEncrypted(editedRow) ||
-      !correctionSecurityContext && typeof target === 'string' &&
-      !!await this.deps.stores?.chat.resolveReactionTarget?.(recipient, target, row => row.isOutgoing && holdsEncrypted(row)))
+    const editsEncrypted = type === 'chat'
+      ? !!editedRow && holdsEncrypted(editedRow) || !correctionSecurityContext && typeof target === 'string' &&
+        !!await this.deps.stores?.chat.resolveReactionTarget?.(recipient, target, row => row.isOutgoing && holdsEncrypted(row))
+      // A room correction always goes out in cleartext, even after the room's protection is off, so
+      // it needs an original known to be plaintext.
+      : !original || holdsEncrypted(original)
     if ((attachment?.encryption || editsEncrypted) && !correctionSecurityContext) {
-      throw new E2EEEncryptionRequiredError({ kind: 'direct', peer: recipient })
+      throw new E2EEEncryptionRequiredError(type === 'groupchat' ? this.roomTarget(to) : { kind: 'direct', peer: recipient })
     }
 
     assertCurrent()
     const receiveOrder = this.correctionReceipts.nextOrder()
-    await this.deps.sendStanza(xml('message', { to: recipient, type: wireType, id: correctionStanzaId }, ...children))
+    await this.sendPreparedChat(xml('message', { to: recipient, type: wireType, id: correctionStanzaId }, ...children), prepared,
+      type === 'groupchat' ? refuseProtectedRoom : undefined)
     assertCurrent()
 
     // SDK events only - bindings call store methods. Reuses the original
@@ -2060,8 +2248,9 @@ export class Chat extends BaseModule {
         correctionTimestamp: undefined, correctionTimestampSource: undefined, liveCorrection: true,
         correctionRevision: { ids: [`id:${correctionStanzaId}`, `origin:${correctionStanzaId}`], supersedes: [], receiveOrder },
       }
-      if (type === 'groupchat' && original) {
-        this.deps.emitSDK('room:message-updated', { roomJid: to, messageId: originalMessageId, updates, correctionActor: { actorJid: original.from, actorOccupantId: (original as RoomMessage).occupantId } })
+      if (roomOriginal) {
+        // The store updates the row resolved here; an id alone can fall to another row at a weaker tier.
+        this.deps.emitSDK('room:message-updated', { roomJid: to, messageId: messageReferences(roomOriginal, 'archive-first')[0], target: roomOriginal, updates, correctionActor: { actorJid: roomOriginal.from, actorOccupantId: roomOriginal.occupantId } })
       } else {
         this.deps.emitSDK('chat:message-updated', { conversationId: to, messageId: originalMessageId, ...(typeof target !== 'string' && { target }), updates, correctionActor: { actorJid: original?.from ?? getBareJid(jid ?? '') } })
       }
@@ -2127,16 +2316,15 @@ export class Chat extends BaseModule {
     // fallback and the <fallback for=NS_RETRACT> is dropped); on a mid-flight
     // plugin failure it throws, blocking a silent plaintext downgrade. The
     // plaintext path (no plugin reachable, permissive) keeps the notice.
-    if (type === 'chat') {
-      await this.applyE2EEToOutboundChat(recipient, '', children, Chat.E2EE_RETRACT_KEYS, {
-        encryptBody: false,
-        outerBody: 'fallback',
-        storeHint: 'store',
-      })
-    }
+    const prepared = type === 'chat' ? await this.applyE2EEToOutboundChat(recipient, '', children, Chat.E2EE_RETRACT_KEYS, {
+      encryptBody: false,
+      outerBody: 'fallback',
+      storeHint: 'store',
+    }) : undefined
 
-    await this.deps.sendStanza(
+    await this.sendPreparedChat(
       xml('message', { to: recipient, type: wireType, id: retractionStanzaId }, ...children),
+      prepared,
     )
 
     // SDK events only - optimistic update via bindings
@@ -2186,16 +2374,15 @@ export class Chat extends BaseModule {
 
     // Encrypt the animation for 1:1 chats. storeHint:'none' keeps the
     // <no-store> we built; a mid-flight plugin failure throws.
-    if (type === 'chat') {
-      await this.applyE2EEToOutboundChat(recipient, '', children, Chat.E2EE_EASTER_EGG_KEYS, {
-        encryptBody: false,
-        outerBody: 'remove',
-        storeHint: 'none',
-      })
-    }
+    const prepared = type === 'chat' ? await this.applyE2EEToOutboundChat(recipient, '', children, Chat.E2EE_EASTER_EGG_KEYS, {
+      encryptBody: false,
+      outerBody: 'remove',
+      storeHint: 'none',
+    }) : undefined
 
-    await this.deps.sendStanza(
+    await this.sendPreparedChat(
       xml('message', { to: recipient, type, id: generateUUID() }, ...children),
+      prepared,
     )
 
     // SDK event only - binding calls store.triggerAnimation
@@ -2263,16 +2450,15 @@ export class Chat extends BaseModule {
     // don't leak to the server. storeHint:'none' keeps the <no-store> we built
     // (encrypted or not); a mid-flight plugin failure throws, blocking a
     // silent plaintext downgrade.
-    if (type === 'chat') {
-      await this.applyE2EEToOutboundChat(recipient, '', children, Chat.E2EE_FASTEN_KEYS, {
-        encryptBody: false,
-        outerBody: 'remove',
-        storeHint: 'none',
-      })
-    }
+    const prepared = type === 'chat' ? await this.applyE2EEToOutboundChat(recipient, '', children, Chat.E2EE_FASTEN_KEYS, {
+      encryptBody: false,
+      outerBody: 'remove',
+      storeHint: 'none',
+    }) : undefined
 
-    await this.deps.sendStanza(
+    await this.sendPreparedChat(
       xml('message', { to: recipient, type, id: generateUUID() }, ...children),
+      prepared,
     )
 
     // SDK event only - binding calls store.updateMessage
@@ -2571,8 +2757,8 @@ export class Chat extends BaseModule {
   private resolveWhisperRouting(
     roomJid: string,
     messageId: string,
+    msg = this.deps.stores?.room.getMessage(roomJid, messageId),
   ): { recipient: string; referenceId: string; nick: string } | null {
-    const msg = this.deps.stores?.room.getMessage(roomJid, messageId)
     if (!msg?.isPrivate || !msg.whisperWith) return null
 
     const occupants = this.getRoomWithOccupants(roomJid)?.occupants
@@ -2990,7 +3176,7 @@ export class Chat extends BaseModule {
     const room = this.getRoomWithOccupants(roomJid)
     if (!room) return null
 
-    const isOutgoing = isSentCarbon || isOwnRoomMessage(nick, stanza.getChild('occupant-id', NS_OCCUPANT_ID)?.attrs.id, roomSelf(room))
+    const isOutgoing = roomOutgoing(stanza) ?? (isSentCarbon || isOwnRoomMessage(nick, stanza.getChild('occupant-id', NS_OCCUPANT_ID)?.attrs.id, roomSelf(room)))
     const roomAuthoredAt = readStashedAuthoredAt(stanza)
     const replay = this.joinHistoryOrders.get(stanza)
     const joinHistoryOrder: JoinHistoryOrder | undefined = replay && roomAuthoredAt && +roomAuthoredAt !== replay.delayTime

@@ -22,6 +22,8 @@ import { TRUST_SEAL_STORAGE_KEY, TRUST_SEAL_WRITTEN_STORAGE_KEY } from './trustS
 import { DEFERRED_MIGRATION_RETRY_MS } from './OpenPGPPluginBase'
 import {
   createPluginStorage,
+  E2EEEncryptionRequiredError,
+  E2EEManager,
   E2EEPluginError,
   InMemoryStorageBackend,
   isE2EEPluginError,
@@ -1469,6 +1471,62 @@ describe('SequoiaPgpPlugin', () => {
       expect(pep.dataQueries()).toEqual([`${METADATA_NODE}:${A.fingerprint}`])
     })
 
+    it('protects a previously verified contact after withdrawal and restart without an active key', async () => {
+      const built = makeContext('me@example.com')
+      const { ctx } = built
+      const storage = new InMemoryStorageBackend()
+      const manager = new E2EEManager({ storage, xmpp: ctx.xmpp, account: ctx.account })
+      const key = validKey('AAAA000000000000000000000000000000000001')
+      const peer = { kind: 'direct' as const, peer: PEER }
+      const pep = installPeerPep(built, PEER)
+      pep.announce([key])
+      await manager.register(plugin)
+      try {
+        await plugin.probePeer(PEER)
+        await plugin.setIdentityTrust(PEER, key.fingerprint, 'verified')
+        pep.announce([])
+        manager.notifyPeerKeysChanged(PEER, 'openpgp')
+        await vi.waitFor(() => expect(plugin.getPeerFingerprints(PEER)).toEqual([]))
+        expect(await plugin.getPeerTrust(PEER)).toBe('unknown')
+        await expect(manager.assertPlaintextPermitted(peer)).rejects.toBeInstanceOf(E2EEEncryptionRequiredError)
+      } finally { await manager.shutdown() }
+
+      localStorage.clear()
+      const restarted = new E2EEManager({ storage, xmpp: ctx.xmpp, account: ctx.account })
+      await restarted.register(new SequoiaPgpPlugin({ ...desktopHost(), invoke: fake.invoke }))
+      try {
+        await expect(restarted.assertPlaintextPermitted(peer)).rejects.toBeInstanceOf(E2EEEncryptionRequiredError)
+        await expect(restarted.assertPlaintextPermitted({ ...peer, peer: 'new@example.com' })).resolves.toBeUndefined()
+        restarted.setForcedPlaintext(peer, true)
+        await expect(restarted.assertPlaintextPermitted(peer)).resolves.toBeUndefined()
+      } finally { await restarted.shutdown() }
+    })
+
+    it('discards ciphertext if a recipient is refused while the provider encrypts', async () => {
+      const built = makeContext('me@example.com')
+      let release!: () => void
+      const gate = new Promise<void>(resolve => { release = resolve })
+      let started!: () => void
+      const encrypting = new Promise<void>(resolve => { started = resolve })
+      plugin = new SequoiaPgpPlugin({ ...desktopHost(), invoke: async (cmd, args) => {
+        // Stall the outgoing message only. Saving the refusal also encrypts a local seal.
+        if (cmd === 'openpgp_encrypt' && (args?.recipientPublicArmored as string[]).length > 1) {
+          started()
+          await gate
+        }
+        return fake.invoke(cmd, args)
+      } })
+      await plugin.init(built.ctx)
+      const key = validKey('AAAA000000000000000000000000000000000001')
+      installPeerPep(built, PEER).announce([key])
+      const pending = plugin.encrypt(await openBob(), encodeBodyAsPayload('cancelled'))
+      await encrypting
+      try {
+        await plugin.setIdentityTrust(PEER, key.fingerprint, 'untrusted')
+      } finally { release() }
+      await expect(pending).rejects.toMatchObject({ code: 'strategy-unavailable' })
+    })
+
     it('reports changed identities when a PEP update changes the active keyset', async () => {
       const built = makeContext('me@example.com')
       const notified = vi.fn()
@@ -1790,7 +1848,34 @@ describe('SequoiaPgpPlugin', () => {
       expect(plugin.getPeerFingerprints(PEER)).toEqual([A.fingerprint])
     })
 
-    it('reactivates a re-announced inactive key across a transient data-node blip', async () => {
+    it('requires explicit approval before encrypting to a returning verified key', async () => {
+      const built = makeContext('me@example.com')
+      await plugin.init(built.ctx)
+      const pep = installPeerPep(built, PEER)
+      const key = validKey('AAAA000000000000000000000000000000000001')
+      pep.announce([key])
+      await plugin.probePeer(PEER)
+      await plugin.setIdentityTrust(PEER, key.fingerprint, 'verified')
+      pep.setAnnouncedFps([])
+      plugin.onPeerKeysChanged(PEER)
+      await flush()
+      expect(plugin.getPeerFingerprints(PEER)).toEqual([])
+      pep.announce([key])
+      plugin.onPeerKeysChanged(PEER)
+      await flush()
+      const handle = await openBob()
+      await expect(plugin.encrypt(handle, encodeBodyAsPayload('held'))).rejects.toMatchObject({
+        code: 'peer-keys-awaiting-decision',
+      })
+      expect(await plugin.listPeerIdentities(PEER)).toMatchObject([{
+        fingerprint: key.fingerprint, usedForEncryption: false, notUsedReason: 'awaiting-decision',
+        decisionReason: 'returning-device', allowedDecisions: ['verified', 'tofu', 'untrusted'],
+      }])
+      await plugin.setIdentityTrust(PEER, key.fingerprint, 'verified')
+      expect(recipientFpsFromEncrypt(await plugin.encrypt(handle, encodeBodyAsPayload('allowed')))).toContain(key.fingerprint)
+    })
+
+    it('keeps a re-announced cached key out of the recipients during a data-node blip', async () => {
       const built = makeContext('me@example.com')
       await plugin.init(built.ctx)
       const pep = installPeerPep(built, PEER)
@@ -1816,8 +1901,9 @@ describe('SequoiaPgpPlugin', () => {
       expect(fps).toContain(A.fingerprint)
       expect(fps).toContain(B.fingerprint) // reactivated from the retained cert
       const handle = await openBob()
-      const payload = await plugin.encrypt(handle, encodeBodyAsPayload('reactivated'))
-      expect(payload.stanzaElement.name).toBe('openpgp')
+      const payload = await plugin.encrypt(handle, encodeBodyAsPayload('partial'))
+      expect(recipientFpsFromEncrypt(payload)).toContain(A.fingerprint)
+      expect(recipientFpsFromEncrypt(payload)).not.toContain(B.fingerprint)
     })
 
     describe('peer trust over the active keyset', () => {
@@ -2421,9 +2507,10 @@ describe('SequoiaPgpPlugin', () => {
         bobPep.announce(keys)
         await plugin.probePeer(PEER)
         await plugin.setIdentityTrust(PEER, keys[0].fingerprint, 'verified')
-        // The publication of the verified keys that follows changes the sync
-        // state, which postpones the seal.
+        // The decision is sealed immediately. Also wait for its publication
+        // before testing failures of subsequent writes.
         await vi.waitFor(async () => {
+          expect(trustRecordsOf().publicationToken()).toBeUndefined()
           expect(getTrustStateStatus()).toBe('sealed')
           expect(await storage.get(TRUST_SEAL_STORAGE_KEY)).not.toBeNull()
         }, { timeout: 10_000 })
@@ -2663,14 +2750,10 @@ describe('SequoiaPgpPlugin', () => {
       })
     })
 
-    // FLM-157 review, finding R1: the plugin now stays registered through a
-    // network loss. When the server could not resume the session, the PEP
-    // notifications sent while offline are lost, so a key withdrawn meanwhile
-    // must not stay a recipient.
-    describe('a new session after a network loss, with the plugin kept registered', () => {
+    describe('reconnect with the plugin kept registered', () => {
       const ME = 'me@example.com'
 
-      it('re-reads the peer and own key lists before the next send', async () => {
+      it.each([true, false])('re-reads peer and own key lists after missed PEP (resumed=%s)', async resumed => {
         const built = makeContext(ME)
         await plugin.init(built.ctx)
         const mePep = installPeerPep(built, ME)
@@ -2685,15 +2768,32 @@ describe('SequoiaPgpPlugin', () => {
         expect(new Set(first)).toEqual(new Set([A.fingerprint, B.fingerprint, meSelf.fingerprint, meSib.fingerprint]))
 
         // While offline, Bob withdraws B and our other device withdraws its key.
-        // This client never hears of it: the old session is gone.
+        // No PEP notification reaches the client.
         bobPep.setAnnouncedFps([A.fingerprint])
         mePep.setAnnouncedFps([meSelf.fingerprint])
-        plugin.onReconnected({ resumed: false })
+        plugin.onReconnected({ resumed })
         // The keys stay known, to verify what was signed with them.
         expect(plugin.getPeerFingerprints(PEER)).toEqual([A.fingerprint, B.fingerprint])
 
         const after = recipientFpsFromEncrypt(await plugin.encrypt(await openBob(), encodeBodyAsPayload('after')))
         expect(new Set(after)).toEqual(new Set([A.fingerprint, meSelf.fingerprint]))
+      })
+
+      it('excludes a stale sibling when own metadata is unavailable after resume', async () => {
+        const built = makeContext(ME)
+        await plugin.init(built.ctx)
+        const own = installPeerPep(built, ME)
+        const sibling = validKey('SIBLINGKEY0001', ME)
+        own.announce([fake.accounts.get(ME)!, sibling])
+        const peer = validKey('AAAA000000000000000000000000000000000001')
+        installPeerPep(built, PEER).announce([peer])
+        const handle = await openBob()
+        const before = await plugin.encrypt(handle, encodeBodyAsPayload('before'))
+        expect(recipientFpsFromEncrypt(before)).toContain(sibling.fingerprint)
+        own.failMetadata()
+        plugin.onReconnected({ resumed: true })
+        const after = await plugin.encrypt(handle, encodeBodyAsPayload('after'))
+        expect(recipientFpsFromEncrypt(after)).toEqual([peer.fingerprint])
       })
 
       it('does not let a key list read before the reconnect count as fresh after it', async () => {
@@ -6293,7 +6393,7 @@ describe('SequoiaPgpPlugin', () => {
       }
     })
 
-    it('does not publish for an approval or a refusal', async () => {
+    it('does not publish for an approval', async () => {
       vi.useFakeTimers()
       try {
         const { ctx, published } = makeContext('me@example.com')
@@ -6301,13 +6401,94 @@ describe('SequoiaPgpPlugin', () => {
         await vi.advanceTimersByTimeAsync(0)
 
         trustRecordsOf(plugin).setDecision('carol@example.com', CAROL_FP, 'tofu')
-        trustRecordsOf(plugin).setDecision('carol@example.com', DAVE_FP, 'untrusted')
         await vi.advanceTimersByTimeAsync(600)
 
         expect(setsPublishes(published)).toEqual([])
       } finally {
         vi.useRealTimers()
       }
+    })
+
+    it('restores an explicit refusal on a fresh profile with the same private key', async () => {
+      const account = 'me@example.com'
+      const peer = 'dave@example.com'
+      ownKey('3E46E00000000000000000000000000000000023')
+      const first = makeContext(account)
+      const server = serverNodes(first)
+      await plugin.init(first.ctx)
+      installDavePep(first).announce([validDaveKey(DAVE_FP)])
+      await plugin.probePeer(peer)
+      await plugin.setIdentityTrust(peer, DAVE_FP, 'untrusted')
+      await vi.waitFor(() => expect(server.nodes.sets).not.toBeNull(), { timeout: 2000 })
+      await plugin.shutdown()
+
+      const fresh = makeContext(account)
+      serverNodes(fresh).nodes.sets = server.nodes.sets
+      const restored = new SequoiaPgpPlugin({ ...desktopHost(), invoke: fake.invoke })
+      try {
+        await restored.init(fresh.ctx)
+        await vi.waitFor(() => expect(restored.getKeyDecisions(peer)[DAVE_FP]).toBe('untrusted'))
+        installDavePep(fresh).announce([validDaveKey(DAVE_FP)])
+        await restored.probePeer(peer)
+        expect(await restored.listPeerIdentities(peer)).toContainEqual(expect.objectContaining({
+          id: DAVE_FP, usedForEncryption: false, notUsedReason: 'distrusted',
+        }))
+        const handle = await restored.openConversation({ kind: 'direct', peer })
+        await expect(restored.encrypt(handle, encodeBodyAsPayload('blocked'))).rejects.toMatchObject({
+          code: 'peer-keys-distrusted',
+        })
+      } finally {
+        await restored.shutdown()
+      }
+    })
+
+    it('upgrades a local refusal when the server only has a hold for that key', async () => {
+      vi.useFakeTimers()
+      try {
+        const peer = 'dave@example.com'
+        const fp = '3E46E00000000000000000000000000000000023'
+        ownKey(fp)
+        const built = makeContext('me@example.com')
+        const server = serverNodes(built)
+        await plugin.init(built.ctx)
+        await vi.advanceTimersByTimeAsync(1000)
+        // Older profiles have a local refusal without a publication token.
+        trustRecordsOf(plugin).setDecision(peer, DAVE_FP, 'untrusted')
+        await vi.advanceTimersByTimeAsync(600)
+        server.nodes.sets = setsWithHeld(fp, {}, { [peer]: [DAVE_FP] }, 2)
+        server.notify(SETS_NODE)
+        await vi.advanceTimersByTimeAsync(1000)
+        expect(decodePublished(server.nodes.sets!)).toMatchObject({
+          version: 3, refused: { [peer]: [DAVE_FP] },
+        })
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+
+    it('keeps an explicit local refusal when another device verifies the same key', async () => {
+      const built = makeContext('me@example.com')
+      const fp = '3E46E00000000000000000000000000000000023'
+      ownKey(fp)
+      const server = serverNodes(built)
+      await plugin.init(built.ctx)
+      const peer = 'dave@example.com'
+      installDavePep(built).announce([validDaveKey(DAVE_FP)])
+      await plugin.probePeer(peer)
+      await plugin.setIdentityTrust(peer, DAVE_FP, 'untrusted')
+
+      server.nodes.sets = setsItem(fp, { [peer]: [DAVE_FP], 'carol@example.com': [CAROL_FP] }, 2)
+      server.notify(SETS_NODE)
+      await settle()
+
+      expect(plugin.getKeyDecisions('carol@example.com')[CAROL_FP]).toBe('verified')
+      const handle = await plugin.openConversation({ kind: 'direct', peer })
+      await expect(plugin.encrypt(handle, encodeBodyAsPayload('blocked'))).rejects.toMatchObject({
+        code: 'peer-keys-distrusted',
+      })
+      expect(plugin.getKeyDecisions(peer)[DAVE_FP]).toBe('untrusted')
+      await plugin.setIdentityTrust(peer, DAVE_FP, 'verified')
+      expect(recipientFpsFromEncrypt(await plugin.encrypt(handle, encodeBodyAsPayload('allowed')))).toContain(DAVE_FP)
     })
 
     it('applies another device\'s sets when a PEP update arrives, and keeps using the keys it already used', async () => {
@@ -6898,6 +7079,96 @@ describe('SequoiaPgpPlugin', () => {
         expect(trustRecordsOf(plugin).hasVerified('eve@example.com')).toBe(true)
         expect(setsPublishes(built.published).length).toBe(before)
       } finally {
+        vi.useRealTimers()
+      }
+    })
+
+    it('awaits one durable decision and seal before announcing or publishing the verification', async () => {
+      vi.useFakeTimers()
+      try {
+        const peer = 'dave@example.com'
+        const built = makeContext('me@example.com')
+        ownKey('5D0E000000000000000000000000000000000026')
+        serverNodes(built)
+        installDavePep(built).announce([validDaveKey(DAVE_FP)])
+        await plugin.init(built.ctx)
+        await vi.advanceTimersByTimeAsync(1000)
+        await plugin.probePeer(peer)
+
+        const storage = built.ctx.storage
+        const commits: ReadonlyMap<string, Uint8Array | null>[] = []
+        let release!: () => void
+        const gate = new Promise<void>(resolve => { release = resolve })
+        storage.applyBatch = async changes => {
+          commits.push(changes)
+          await gate
+          for (const [key, value] of changes) {
+            if (value) await storage.put(key, value)
+            else await storage.delete(key)
+          }
+        }
+        const notified = vi.fn()
+        trustRecordsOf(plugin).subscribe(notified)
+        const saved = vi.fn()
+        const decision = plugin.setIdentityTrust(peer, DAVE_FP, 'verified').then(saved)
+        await vi.advanceTimersByTimeAsync(1000)
+        expect(commits).toHaveLength(1)
+        const records = parseTrustRecords(commits[0].get(TRUST_RECORDS_STORAGE_KEY)!)
+        expect(records?.peers[peer][DAVE_FP].decision).toBe('verified')
+        expect(records?.pendingPublications).toEqual({ [peer]: [DAVE_FP] })
+        expect(commits[0].get(TRUST_SEAL_STORAGE_KEY)?.length).toBeGreaterThan(0)
+        expect(notified).not.toHaveBeenCalled()
+        expect(saved).not.toHaveBeenCalled()
+        expect(setsPublishes(built.published)).toHaveLength(0)
+        release()
+        await decision
+        expect(notified).toHaveBeenCalledOnce()
+        expect(saved).toHaveBeenCalledOnce()
+        await vi.advanceTimersByTimeAsync(600)
+        expect(setsPublishes(built.published)).toHaveLength(1)
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+
+    it('recovers a saved verification removal before its first publication', async () => {
+      vi.useFakeTimers()
+      const restarted = new SequoiaPgpPlugin({ ...desktopHost(), invoke: fake.invoke })
+      try {
+        const me = 'me@example.com'
+        const peer = 'dave@example.com'
+        const fp = '5D0E000000000000000000000000000000000026'
+        ownKey(fp)
+        const built = makeContext(me)
+        const server = serverNodes(built)
+        server.nodes.sets = setsItem(fp, { [peer]: [DAVE_FP] }, 3)
+        installDavePep(built).announce([validDaveKey(DAVE_FP)])
+        await plugin.init(built.ctx)
+        await vi.advanceTimersByTimeAsync(1000)
+        await plugin.probePeer(peer)
+        await plugin.setIdentityTrust(peer, DAVE_FP, 'untrusted')
+
+        // Only writes completed when the user decision resolved survive.
+        const next = makeContext(me)
+        for (const key of await built.ctx.storage.list('')) {
+          await next.ctx.storage.put(key, (await built.ctx.storage.get(key))!)
+        }
+        const again = serverNodes(next)
+        again.nodes.sets = server.nodes.sets
+        await plugin.shutdown()
+        await restarted.init(next.ctx)
+        await vi.advanceTimersByTimeAsync(1500)
+        expect(getTrustStateStatus(restarted)).toBe('sealed')
+        expect(trustRecordsOf(restarted).decisionOf(peer, DAVE_FP)).toBe('untrusted')
+        expect(decodePublished(again.nodes.sets!)).toMatchObject({
+          version: 4, verified: {}, refused: { [peer]: [DAVE_FP] }, held: { [peer]: [DAVE_FP] },
+        })
+        expect(trustRecordsOf(restarted).pendingPublications()).toEqual({})
+        again.notify(SETS_NODE)
+        await vi.advanceTimersByTimeAsync(1000)
+        expect(setsPublishes(next.published)).toHaveLength(1)
+      } finally {
+        await restarted.shutdown()
         vi.useRealTimers()
       }
     })

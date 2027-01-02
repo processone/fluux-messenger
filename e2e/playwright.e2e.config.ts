@@ -76,6 +76,7 @@ const SUITES = [
   { name: 'jump-to-date', testMatch: 'jump-to-date.ts' },
   { name: 'forward-direct', testMatch: 'forward-direct.ts' },
   { name: 'forward-card', testMatch: 'forward-card.ts' },
+  { name: 'room-retry-notice', testMatch: 'room-retry-notice.ts' },
   { name: 'mobile-members', testMatch: 'mobile-members.ts' },
   { name: 'members-header', testMatch: 'members-header.ts' },
   { name: 'members-keyboard', testMatch: 'members-keyboard.ts' },

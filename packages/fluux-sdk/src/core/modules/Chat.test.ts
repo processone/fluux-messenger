@@ -2257,14 +2257,15 @@ describe('XMPPClient Message', () => {
       // XEP-0444 reactions / XEP-0424 retractions, which all switch to the MUC
       // stanza-id). A correction references the id the original SENDER assigned
       // — the origin-id — never the server/MUC stanza-id.
-      mockStores.room.getMessage = vi.fn().mockReturnValue({
+      Object.assign(mockStores.room, { getMessageByReference: vi.fn().mockResolvedValue({
         type: 'groupchat',
         id: 'client-msg-id',
         originId: 'origin-uuid',
         stanzaId: 'server-stanza-id',
         body: 'Original with typo',
         from: 'room@conference.example.com/me',
-      })
+        isOutgoing: true,
+      }) })
 
       await xmppClient.messages.sendCorrection('room@conference.example.com', 'client-msg-id', 'Original without typo')
 
@@ -2282,13 +2283,14 @@ describe('XMPPClient Message', () => {
       // sender id and the store also holds a numeric stanza-id. The correction
       // must reference the message id — using the stanza-id makes compliant
       // clients (e.g. Conversations) render the edit as a brand-new message.
-      mockStores.room.getMessage = vi.fn().mockReturnValue({
+      Object.assign(mockStores.room, { getMessageByReference: vi.fn().mockResolvedValue({
         type: 'groupchat',
         id: 'client-msg-id',
         stanzaId: '1780677708963770',
         body: 'Original with typo',
         from: 'room@conference.example.com/me',
-      })
+        isOutgoing: true,
+      }) })
 
       await xmppClient.messages.sendCorrection('room@conference.example.com', 'client-msg-id', 'Original without typo')
 
@@ -2585,6 +2587,16 @@ describe('XMPPClient Message', () => {
     })
   })
 
+  // A protected room takes no plaintext from any writer, including those that do not check the room themselves.
+  it('refuses a plaintext write to a protected room where the stanza is written', async () => {
+    xmppClient = new XMPPClient({ debug: false, requiresRoomOmemo: (_account, room) => room === 'room@conference.example.com' })
+    bindStoresForTesting(xmppClient, mockStores)
+    await connectClient()
+    await expect(xmppClient.messages.sendEasterEgg('room@conference.example.com', 'confetti'))
+      .rejects.toMatchObject({ name: 'E2EEEncryptionRequiredError' })
+    expect(mockXmppClientInstance.send).not.toHaveBeenCalled()
+  })
+
   describe('sendCorrection (XEP-0308)', () => {
     it('should throw error if not connected', async () => {
       await expect(
@@ -2854,12 +2866,13 @@ describe('XMPPClient Message', () => {
       await connectClient()
 
       mockStores.room.getRoom = vi.fn().mockReturnValue({ jid: 'room@conference.example.com', nickname: 'me' })
-      mockStores.room.getMessage = vi.fn().mockReturnValue({
+      Object.assign(mockStores.room, { getMessageByReference: vi.fn().mockResolvedValue({
         type: 'chat',
         id: 'original-msg-123',
         body: 'Original',
         from: 'room@conference.example.com/me',
-      })
+        isOutgoing: true,
+      }) })
 
       const attachment = {
         url: 'https://upload.example.com/files/photo.jpg',
@@ -2881,6 +2894,7 @@ describe('XMPPClient Message', () => {
       expect(emitSDKSpy).toHaveBeenCalledWith('room:message-updated', {
         roomJid: 'room@conference.example.com',
         messageId: 'original-msg-123',
+        target: expect.objectContaining({ id: 'original-msg-123' }),
         correctionActor: { actorJid: 'room@conference.example.com/me', actorOccupantId: undefined },
         updates: expect.objectContaining({
           body: 'Fixed',
@@ -2894,14 +2908,15 @@ describe('XMPPClient Message', () => {
       await connectClient()
 
       mockStores.room.getRoom = vi.fn().mockReturnValue({ jid: 'room@conference.example.com', nickname: 'me' })
-      mockStores.room.getMessage = vi.fn().mockReturnValue({
+      Object.assign(mockStores.room, { getMessageByReference: vi.fn().mockResolvedValue({
         type: 'groupchat',
         id: 'client-msg-id',
         originId: 'origin-uuid',
         stanzaId: 'server-stanza-id',
         body: 'Original',
         from: 'room@conference.example.com/me',
-      })
+        isOutgoing: true,
+      }) })
 
       await xmppClient.messages.sendCorrection('room@conference.example.com', 'client-msg-id', 'Fixed')
 

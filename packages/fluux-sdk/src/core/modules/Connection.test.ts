@@ -20,6 +20,7 @@ import {
 } from './connectionTimeouts'
 import { SM_SESSION_TIMEOUT_MS } from '../connectionMachine'
 import { DummyPlaintextPlugin } from '../e2ee/DummyPlaintextPlugin'
+import { rememberQueuedRoomText } from '../e2ee/roomOmemo'
 import {
   createMockXmppClient,
   createMockStores,
@@ -4779,6 +4780,49 @@ describe('XMPPClient Connection', () => {
       expect(retry.streamManagement.id).toBe('sm-queue-test')
       expect(retry.streamManagement.outbound).toBe(1)
       expect(queueOf(retry).outbound_q).toEqual([waiting])
+    })
+
+    // An encrypted room message a new session leaves unconfirmed is never resent as it was; its
+    // text is offered for a retry that goes through fresh checks.
+    it('offers back the text of an encrypted room message when the next session is new', async () => {
+      const connectPromise = xmppClient.connect({
+        jid: 'user@example.com',
+        password: 'secret',
+        server: 'example.com',
+        skipDiscovery: true,
+      })
+      const queueOf = (client: MockXmppClient) => client.streamManagement as unknown as {
+        outbound: number
+        outbound_q: Array<{ stanza: unknown }>
+      }
+      const firstClient = mockXmppClientInstance
+      firstClient.streamManagement.id = 'sm-room-test'
+      firstClient.streamManagement.enabled = true
+      firstClient._emit('nonza', createMockElement('enabled', { xmlns: 'urn:xmpp:sm:3', id: 'sm-room-test', max: '600' }))
+      firstClient._emit('online')
+      await connectPromise
+      const retryRequired = vi.fn()
+      xmppClient.subscribe('room:omemo-retry-required', retryRequired)
+
+      const sealed = createMockElement('message', { id: 'room-1', to: 'team@conference.example.com', type: 'groupchat' },
+        [{ name: 'encrypted', attrs: { xmlns: 'urn:xmpp:omemo:2' } }])
+      rememberQueuedRoomText(sealed, 'private words')
+      queueOf(firstClient).outbound = 1
+      queueOf(firstClient).outbound_q = [{ stanza: sealed }]
+      const next = createMockXmppClient()
+      queueOf(next).outbound_q = []
+      mockClientFactory._setInstance(next)
+      mockStores.connection.getStatus.mockReturnValue('online')
+      firstClient._emit('disconnect', { clean: false })
+      await vi.advanceTimersToNextTimerAsync()
+      await vi.waitFor(() => expect(next.start).toHaveBeenCalled())
+      expect(retryRequired).not.toHaveBeenCalled()
+
+      // The server does not resume the old session and enables a new one.
+      next._emit('nonza', createMockElement('enabled', { xmlns: 'urn:xmpp:sm:3', id: 'sm-room-new', max: '600' }))
+
+      expect(retryRequired).toHaveBeenCalledOnce()
+      expect(retryRequired).toHaveBeenCalledWith({ roomJid: 'team@conference.example.com', id: 'room-1', body: 'private words' })
     })
   })
 

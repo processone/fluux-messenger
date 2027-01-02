@@ -274,6 +274,9 @@
                 "untrusted": "不信任"
             },
             "notUsedReason": {
+                "new-key": "新设备密钥",
+                "changed-key": "设备的身份密钥已更改",
+                "returning-device": "已移除的设备再次出现在列表中，尚未确认其回归",
                 "awaiting-decision": "等待你的决定",
                 "distrusted": "你不信任它",
                 "no-key": "联系人不再发布它",
@@ -284,6 +287,8 @@
             },
             "trustButton": "信任此密钥",
             "resetSession": "重置会话",
+            "confirmRepair": "修复会话",
+            "repairPrompt": "是否直接与此设备交换密钥以启动新会话？之前无法读取的消息仍将无法读取。",
             "resetSessionDone": "已开始新会话。之前无法打开的消息仍然无法读取。",
             "resetSessionFailed": "无法重置会话。请检查网络连接后重试。",
             "acceptDowngradeButton": "允许使用旧版 OMEMO",
@@ -293,6 +298,15 @@
         "requestsHeading": "请求"
     },
     "rooms": {
+        "omemoInfo": "仅支持文本。服务器可以看到成员和发送时间。",
+        "omemoDisable": "要在此设备上为此聊天室关闭 OMEMO 吗？后续消息将以明文发送。",
+        "omemoProtocol": "此设备的发送协议",
+        "omemoAuto": "自动",
+        "omemoMismatch": "此设备不支持所选版本。",
+        "omemoMixed": "设备需要不同版本的 OMEMO，已暂停发送。",
+        "omemoIncomplete": "无法确认所有成员都能接收加密消息。",
+        "omemoRetryKept": "{{room}}：送达未确认。你可以在聊天室中重试。",
+        "deliveryUnconfirmed": "{{room}}：送达未确认",
         "moderationSpam": "垃圾消息：在对话中隐藏",
         "moderationSpamHint": "原因设为 Spam 时，Fluux 会完全隐藏消息。填写其他原因或留空时，会保留消息已删除的提示。",
         "bulkModerationSender": "删除 {{nick}} 的多条消息…",
@@ -711,6 +725,7 @@
         "forwardDestination": "聊天或房间",
         "forwardChoose": "选择聊天或房间",
         "forwardUnavailable": "目标不可用",
+        "forwardOmemoRoom": "无法将链接和文件转发到已开启 OMEMO 的聊天室。",
         "forwardComment": "评论（可选）",
         "forwardSend": "发送",
         "forwardSending": "正在发送…",
@@ -1234,7 +1249,7 @@
                     "localFileExplanation": "密钥保存在由 Linux 文件权限保护的文件中，而不是系统密钥环中。"
                 },
                 "eraseAction": "清除本地 OMEMO 数据",
-                "eraseWarning": "此操作会永久删除此设备上该账号的 OMEMO 密钥、会话和信任决定。你可能无法再读取未读消息。",
+                "eraseWarning": "此操作会永久删除此设备上该账号的 OMEMO 密钥、会话和信任决定。仅为此设备加密的消息可能永久无法读取。",
                 "erased": "已清除此账号的本地 OMEMO 数据。",
                 "eraseFailed": "无法清除此账号的本地 OMEMO 数据。"
             },
@@ -1281,6 +1296,7 @@
             "statusLabel": "状态",
             "statusWaitingOnline": "等待连接…",
             "statusGenerating": "正在生成您的密钥…",
+            "statusChecking": "正在查找您的密钥…",
             "statusReady": "您的密钥已准备就绪并已发布。",
             "unlockDialogRestoreTitle": "恢复端到端加密",
             "unlockDialogRestoreBody": "输入您现有的密码短语，以从服务器备份恢复此设备上的密钥。",
@@ -1360,7 +1376,11 @@
             "recoveryPreviewInvalid": "无法验证备份预览。未确认任何密钥。",
             "recoveryErrorDetails": "技术详情",
             "recoveryFailed": "无法恢复备份。",
+            "storeMissing": "本地信任数据缺失。请恢复数据后重试。",
+            "resetTrust": "重置本地信任",
+            "resetTrustWarning": "您之前拒绝的密钥可能会再次收到您的消息。您的私钥不会更改。",
             "keychainRetry": {
+                "locked": "Fluux 无法访问 macOS 钥匙串。请解锁后重试。",
                 "title": "高级：再次向钥匙串请求",
                 "body": "macOS 拒绝了对钥匙串中此密钥的访问，因此密钥仍处于锁定状态。如果你没有任何备份，可以再向 macOS 请求一次。macOS 可能会要求输入登录钥匙串密码，它可能是此 Mac 以前的密码。",
                 "backupHint": "如果你有备份代码或备份文件，请改用“{{action}}”。",
@@ -1593,6 +1613,9 @@
         "logOut": "退出登录",
         "logoutConfirm": "确定要断开连接吗？",
         "disconnect": "断开连接",
+        "omemoCacheWarning": "清除缓存后，部分加密消息可能在此设备上永久无法读取。你的 OMEMO 密钥将保留。",
+        "removeOmemoDevice": "同时从服务器的 OMEMO 列表中移除此设备并删除其密钥",
+        "omemoLogoutFailed": "未能完全移除 OMEMO 数据。请检查连接后重试。",
         "cleanLocalData": "清除本地数据（消息、缓存）"
     },
     "changelog": {

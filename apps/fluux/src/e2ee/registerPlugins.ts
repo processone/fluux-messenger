@@ -12,6 +12,7 @@
 
 import { E2EEPluginError, getStorageScopeJid, type E2EEManager } from '@fluux/sdk'
 import type { XMPPClient } from '@fluux/sdk/core'
+import { nativeStorageFailure } from './keychainAccess'
 import { platform } from '@/platform'
 import { isOpenpgpEnabled, loadOmemoEnabled, useEncryptionSettingsStore } from '../stores/encryptionSettingsStore'
 import { loadConversationPlaintextOverrides } from '../stores/conversationPlaintextOverrideStore'
@@ -20,7 +21,7 @@ import { createAppDesktopHost } from './appDesktopHost'
 import { setOpenPGPTrustView, type OpenPGPTrustView } from './openpgpTrustView'
 import { OMEMO_ID } from './registerOmemo'
 import { supportsOmemoEndpoint } from './omemoAvailability'
-import { resolveOmemoSendPolicy } from './omemoSendPolicy'
+import { assertOpenpgpNotRequired, resolveOmemoSendPolicy } from './encryptionSendPolicy'
 import { installOmemoProtocolPreference } from './omemoProtocolPreference'
 
 /**
@@ -36,8 +37,8 @@ export function configureAccountEncryption(manager: E2EEManager): void {
   for (const jid of Object.keys(loadConversationPlaintextOverrides(account))) {
     manager.setForcedPlaintext({ kind: 'direct', peer: jid }, true)
   }
-  if (!supportsOmemoEndpoint()) return
-  if (platform().shell === 'mobile') {
+  const omemo = supportsOmemoEndpoint()
+  if (omemo && platform().shell === 'mobile') {
     manager.setExpectedPluginFilter((id) => {
       if (id !== OMEMO_ID) return true
       // Only a known opt-out can make an OMEMO message unsupported. A temporary
@@ -45,8 +46,10 @@ export function configureAccountEncryption(manager: E2EEManager): void {
       try { return loadOmemoEnabled(account) } catch { return true }
     })
   }
-  installOmemoProtocolPreference(manager, () => getStorageScopeJid() === account)
+  if (omemo) installOmemoProtocolPreference(manager, () => getStorageScopeJid() === account)
   manager.setPlaintextGuard(async (peer) => {
+    if (!manager.getPlugin(OPENPGP_DESCRIPTOR.id)) assertOpenpgpNotRequired(account, peer)
+    if (!omemo) return
     const enabled = await resolveOmemoSendPolicy(account)
     if (getStorageScopeJid() !== account) {
       throw new E2EEPluginError('transient', 'omemo-not-ready', 'The OMEMO account changed')
@@ -89,6 +92,11 @@ export function registerE2EEPlugins(client: XMPPClient): Promise<void> {
     manager.getDiagnosticLogger().info('OpenPGP registration: state=ready phase=already-registered elapsedMs=0')
     return Promise.resolve()
   }
+  // A retry can outlive the Settings view. Contact and chat indicators
+  // should show a pending check until this attempt supplies its own result.
+  if (useEncryptionSettingsStore.getState().registrationError) {
+    useEncryptionSettingsStore.setState({ registrationError: null })
+  }
   const controller = new AbortController()
   const promise = registerPluginsOnManager(client, manager, controller.signal).finally(() => {
     pendingRegistrations.delete(manager)
@@ -117,11 +125,12 @@ async function registerPluginsOnManager(
       // keychain; no user passphrase needed for day-to-day use.
       const { invoke } = await import('@tauri-apps/api/core')
       if (!isCurrent()) return
-      // The plugin keeps its trust decisions in its own storage; give it one
-      // that survives a restart. The key itself stays in the keychain.
-      const { LocalStorageStorageBackend } = await import('./LocalStorageStorageBackend')
+      const account = manager.getAccountJid()
+      const backend = platform().shell === 'desktop'
+        ? new (await import('./NativeOpenPgpStorage')).NativeOpenPgpStorage(account, invoke)
+        : new (await import('./LocalStorageStorageBackend')).LocalStorageStorageBackend(account)
       if (!isCurrent()) return
-      client.setE2EEStorageBackend(new LocalStorageStorageBackend(manager.getAccountJid()), OPENPGP_DESCRIPTOR.id)
+      client.setE2EEStorageBackend(backend, OPENPGP_DESCRIPTOR.id)
       const plugin = new SequoiaPgpPlugin({ invoke, ...createAppDesktopHost() })
       phase = 'initialize-native'
       progress('started')
@@ -159,7 +168,7 @@ async function registerPluginsOnManager(
     progress('ready')
   } catch (err) {
     if (!isCurrent()) return
-    const { kind, code } = err instanceof E2EEPluginError ? err : classifyBoundaryError(err)
+    const { kind, code } = nativeStorageFailure(err) ?? (err instanceof E2EEPluginError ? err : classifyBoundaryError(err))
     logger.error(
       `OpenPGP registration: state=failed phase=${phase} elapsedMs=${Math.max(0, Math.round(performance.now() - startedAt))} kind=${kind} code=${code}`,
     )

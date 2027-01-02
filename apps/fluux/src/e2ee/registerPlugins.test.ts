@@ -37,6 +37,7 @@ vi.mock('@fluux/openpgp-plugin/web', () => ({
   }),
 }))
 import { WebOpenPGPPlugin } from '@fluux/openpgp-plugin/web'
+import { NativeOpenPgpStorage } from './NativeOpenPgpStorage'
 import { LocalStorageStorageBackend } from './LocalStorageStorageBackend'
 
 type Logger = ReturnType<NonNullable<XMPPClient['e2ee']>['getDiagnosticLogger']>
@@ -73,6 +74,17 @@ describe('registerE2EEPlugins failure surfacing', () => {
     errorSpy.mockRestore()
   })
 
+  it('distinguishes missing trust storage from an unsupported peer', async () => {
+    await registerE2EEPlugins(makeClient(() => Promise.reject('e2ee-store-tampered: missing-initialized-store')))
+    expect(useEncryptionSettingsStore.getState().registrationError?.code).toBe('e2ee-store-missing')
+  })
+
+  it.each(['e2ee-keychain-refused', 'e2ee-keychain-unavailable'])('preserves %s without logging native details', async code => {
+    await registerE2EEPlugins(makeClient(() => Promise.reject(code + ': private detail')))
+    expect(useEncryptionSettingsStore.getState().registrationError).toEqual({ kind: 'transient', code })
+    expect(JSON.stringify(errorSpy.mock.calls)).not.toContain('private detail')
+  })
+
   it('stores kind + code from an E2EEPluginError (pep-unsupported)', async () => {
     const client = makeClient(() =>
       Promise.reject(
@@ -102,6 +114,14 @@ describe('registerE2EEPlugins failure surfacing', () => {
       kind: 'transient',
       code: 'timeout',
     })
+  })
+
+  it('clears the stale keychain warning as soon as setup retries', async () => {
+    useEncryptionSettingsStore.getState().notifyPluginRegistrationFailed({ kind: 'transient', code: 'e2ee-keychain-refused' })
+    const operation = registerE2EEPlugins(makeClient(async () => {}))
+    const duringRetry = useEncryptionSettingsStore.getState().registrationError
+    await operation
+    expect(duringRetry).toBeNull()
   })
 
   it('clears a previous failure when registration succeeds', async () => {
@@ -147,7 +167,18 @@ describe('registerE2EEPlugins engine', () => {
     setPlatformForTesting({ shell: 'desktop', os: 'macos' })
   })
 
-  it('registers the native engine on iOS, as on desktop, with storage that survives a restart', async () => {
+  it('installs the durable OpenPGP storage before registering the desktop engine', async () => {
+    setPlatformForTesting({ shell: 'desktop', os: 'macos' })
+    useEncryptionSettingsStore.setState({ openpgpEnabled: true })
+    const register = vi.fn().mockResolvedValue(undefined)
+    const client = makeClient(register)
+    await registerE2EEPlugins(client)
+    expect(client.setE2EEStorageBackend).toHaveBeenCalledWith(expect.any(NativeOpenPgpStorage), 'openpgp')
+    expect(vi.mocked(client.setE2EEStorageBackend).mock.invocationCallOrder[0])
+      .toBeLessThan(register.mock.invocationCallOrder[0])
+  })
+
+  it('keeps the existing native engine and storage on iOS', async () => {
     setPlatformForTesting({ shell: 'mobile', os: 'ios' })
     useEncryptionSettingsStore.setState({ openpgpEnabled: true, pluginRegisteredAt: 0, registrationError: null })
     vi.mocked(SequoiaPgpPlugin).mockClear()

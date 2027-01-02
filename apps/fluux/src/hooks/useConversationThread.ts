@@ -20,6 +20,7 @@ type ThreadMessage = Message | RoomMessage
 export interface ConversationThreadSource<M extends ThreadMessage> {
   /** Which store side the conversation lives on: a 1:1 or group chat, or a room. */
   kind: 'chat' | 'room'
+  disableAttachments?: boolean
   /** The conversation id (the room's address for a room); undefined while none is open. */
   id: string | undefined
   /** Keyboard selection and find on page must follow displayed rows, not hidden messages. */
@@ -28,6 +29,8 @@ export interface ConversationThreadSource<M extends ThreadMessage> {
   allMessages: M[]
   /** Reads the loaded messages when the composer asks to edit the last one, without closing over them. */
   readAllMessages: () => M[]
+  /** False for a last message whose correction could not keep its protection. Must keep one identity across renders. */
+  canEdit?: (message: M) => boolean
   fetchOlderHistory?: () => void
   isLoadingOlder?: boolean
   isHistoryComplete?: boolean
@@ -61,13 +64,14 @@ const VIEWPORT_LIST_KIND = { chat: 'conversation', room: 'room' } as const
  */
 export function useConversationThread<M extends ThreadMessage>(source: ConversationThreadSource<M>) {
   const {
-    kind, id, displayMessages, allMessages, readAllMessages, fetchOlderHistory, isLoadingOlder, isHistoryComplete, historyGaps, archiveAvailable, windowAtLiveEdge, recenterToLatest,
+    kind, id, displayMessages, allMessages, readAllMessages, canEdit, fetchOlderHistory, isLoadingOlder, isHistoryComplete, historyGaps, archiveAvailable, windowAtLiveEdge, recenterToLatest,
     clearFirstNewMessageId, advanceReadPointer, setTargetMessageId, triggerAnimation, activeAnimation, clearAnimation,
     onSearchInConversation, onShowSavedInConversation, findOnPageRef,
   } = source
 
   const isConnected = useConnectionStore((s) => s.status) === 'online'
-  const { uploadFile, cancelUpload, isUploading, progress, file: uploadingFile, isSupported, error: uploadError, clearError: clearUploadError, maxFileSize } = useFileUpload(id ?? null)
+  const { uploadFile, cancelUpload, isUploading, progress, file: uploadingFile, isSupported: uploadsAvailable, error: uploadError, clearError: clearUploadError, maxFileSize } = useFileUpload(id ?? null)
+  const isSupported = uploadsAvailable && !source.disableAttachments
   const { processMessageForLinkPreview } = useLinkPreview()
   const { resolvedMode } = useMode()
 
@@ -93,7 +97,8 @@ export function useConversationThread<M extends ThreadMessage>(source: Conversat
   const [activeReactionPickerMessageId, setActiveReactionPickerMessageId] = useState<string | null>(null)
 
   const lastEditableMessage = findLastEditableMessage(allMessages)
-  const lastOutgoingMessageId = lastEditableMessage ? messageRowId(lastEditableMessage) ?? null : null
+  const lastOutgoingMessageId = lastEditableMessage && canEdit?.(lastEditableMessage) !== false
+    ? messageRowId(lastEditableMessage) ?? null : null
 
   const handleSearchInConversation = id && onSearchInConversation ? () => onSearchInConversation(id) : undefined
   const handleShowSaved = id && onShowSavedInConversation ? () => onShowSavedInConversation(id) : undefined
@@ -108,8 +113,8 @@ export function useConversationThread<M extends ThreadMessage>(source: Conversat
   // Stable identities below: they reach memoized rows and the memoized composer
   const handleEditLastMessage = useCallback(() => {
     const message = findLastEditableMessage(readAllMessages())
-    if (message) setEditingMessage(message)
-  }, [readAllMessages])
+    if (message && canEdit?.(message) !== false) setEditingMessage(message)
+  }, [readAllMessages, canEdit])
   const handleCancelReply = useCallback(() => setReplyingTo(null), [])
   const handleCancelEdit = useCallback(() => setEditingMessage(null), [])
   const handleReactionPickerChange = useCallback((messageId: string, isOpen: boolean) => {

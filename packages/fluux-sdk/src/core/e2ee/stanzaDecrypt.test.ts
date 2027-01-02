@@ -1152,15 +1152,16 @@ class ControlMessagePlugin extends FakeE2EEPlugin {
 
 /** Returns a `broken-session` result and records repairSession invocations. */
 class BrokenSessionPlugin extends FakeE2EEPlugin {
+  override readonly descriptor = { ...descriptor, id: 'omemo:2' }
   public repairCalls: { peer: string; device?: DeviceIdentifier }[] = []
-  constructor() {
+  constructor(readonly version = 'omemo2') {
     super(undefined)
   }
   override async decrypt(): Promise<DecryptResult> {
     return {
       status: 'broken-session',
-      senderDevice: { jid: 'peer@example.com', deviceId: 'dev' },
-      securityContext: { protocolId: TEST_PROTOCOL_ID, trust: 'untrusted', notes: ['ratchet gap'] },
+      senderDevice: { jid: 'peer@example.com', deviceId: '7', version: this.version },
+      securityContext: { protocolId: this.descriptor.id, trust: 'untrusted', notes: ['ratchet gap'] },
     }
   }
   async repairSession(_h: ConversationHandle, peer: string, device?: DeviceIdentifier): Promise<void> {
@@ -1238,13 +1239,12 @@ describe('stanzaDecrypt — untrusted control message', () => {
 })
 
 describe('stanzaDecrypt — broken-session status', () => {
-  it('shows a could-not-decrypt placeholder and triggers session repair', async () => {
-    const plugin = new BrokenSessionPlugin()
+  it.each(['legacy', 'omemo2'])('offers %s repair in a direct chat and waits for confirmation', async version => {
+    const plugin = new BrokenSessionPlugin(version)
     const manager = await makeManager(plugin)
     const stanza = buildStanza()
 
     const result = await decryptStanzaInPlace(stanza, manager, 'peer@example.com')
-    // repairSession is fire-and-forget; let the microtask/selectStrategy settle.
     await new Promise((r) => setTimeout(r, 0))
 
     expect(result.attempted).toBe(true)
@@ -1253,7 +1253,13 @@ describe('stanzaDecrypt — broken-session status', () => {
     expect(result.securityContext?.notes?.[0]).toContain('session needs repair')
     // Not stashed for a plain retry — repair is the recovery path.
     expect(result.encryptedPayloadXml).toBeUndefined()
-    expect(plugin.repairCalls).toEqual([{ peer: 'peer@example.com', device: { jid: 'peer@example.com', deviceId: 'dev' } }])
+    expect(plugin.repairCalls).toEqual([])
+    const [offer] = manager.sessionRepairs.snapshot()
+    expect(offer.conversation).toBe('peer@example.com')
+    expect(await manager.sessionRepairs.confirm(offer)).toBe(true)
+    expect(plugin.repairCalls).toEqual([{
+      peer: 'peer@example.com', device: { jid: 'peer@example.com', deviceId: '7', version },
+    }])
   })
 
   it('does not repair the session for a sender who may not see our presence', async () => {
@@ -1264,6 +1270,7 @@ describe('stanzaDecrypt — broken-session status', () => {
     await new Promise((r) => setTimeout(r, 0))
 
     expect(plugin.repairCalls).toEqual([])
+    expect(manager.sessionRepairs.snapshot()).toEqual([])
     expect(stanza.getChild('body')?.text()).toBe(COULD_NOT_DECRYPT_BODY)
     expect(result.encryptedPayloadXml).toBeUndefined()
   })

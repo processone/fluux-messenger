@@ -20,7 +20,12 @@ interface Device {
   inactiveSince?: number
   inactiveOrder?: number
   compacted?: true
-  needsBundle?: true
+  /** A notice alone must never let a retired key replace the current binding. */
+  needsBundle?: true | 'notice'
+  /** Omissions since the last complete read, including superseded notifications. */
+  omittedFrom?: Partial<Record<OmemoProtocol, true>>
+  /** Only an explicit trust decision can authorize a returning device. */
+  pendingReturn?: true
   holdFirstKey?: true
   legacyRefusal?: true
 }
@@ -56,7 +61,7 @@ export function hasVerification(state: OwnerTrust): boolean {
 
 /** Whether our decisions let this device receive messages, whatever version it is listed for. */
 function allowsDevice(state: OwnerTrust, device: Device): boolean {
-  if (device.legacyRefusal) return false
+  if (device.legacyRefusal || device.pendingReturn) return false
   const record = device.fingerprint ? state.keys[device.fingerprint] : undefined
   return record ? allowsEncryption(record) : !device.holdFirstKey && !hasVerification(state)
 }
@@ -114,7 +119,7 @@ export function observeKey(state: OwnerTrust, id: number, fp: string, source: 'b
   const retired = device.previousFingerprints?.includes(fp)
   // Late traffic and bundles for an old binding cannot undo a live rotation.
   // After confirmed departure, a fresh bundle can reannounce an old key.
-  const announcesCurrentKey = source === 'live' && !retired || source === 'bundle' && (!retired || device.needsBundle)
+  const announcesCurrentKey = source === 'live' && !retired || source === 'bundle' && (!retired || device.needsBundle === true)
   if (source !== 'archive' && (!device.fingerprint || announcesCurrentKey)) {
     device.firstFingerprint ??= fp
     if (device.fingerprint && changed) {
@@ -152,11 +157,51 @@ export function candidateDevices(ids: number[], cap: number, ownDevice?: number)
   return ids.filter((id) => id !== ownDevice).slice(0, cap)
 }
 
+// A device may be listed on both nodes. Keep the evidence per protocol until
+// a complete read distinguishes a return from a migration or a partial removal.
+export function recordOmissions(state: OwnerTrust, version: OmemoProtocol, announced: number[]): void {
+  const present = new Set(announced)
+  const previous = state.lists?.[version] ?? (version === 'omemo2' ? state.ids : [])
+  for (const id of previous) {
+    if (!present.has(id)) (state.devices[id].omittedFrom ??= {})[version] = true
+  }
+}
+
+export function holdNotifiedReturns(state: OwnerTrust, lists: Record<OmemoProtocol, number[]>): boolean {
+  const modern = new Set(lists.omemo2)
+  const legacy = new Set(lists.legacy)
+  const previousModern = new Set(state.lists?.omemo2 ?? state.ids)
+  const previousLegacy = new Set(state.lists?.legacy)
+  let changed = false
+  for (const id of state.ids) {
+    const device = state.devices[id]
+    const omitted = device.omittedFrom
+    if (!omitted) continue
+    delete device.omittedFrom
+    // A new listing on another node cannot vouch for a returning device.
+    // Only an uninterrupted listing can. Leave migrations and complete
+    // departures to the normal version and downgrade checks.
+    const returned = (modern.has(id) && omitted.omemo2) || (legacy.has(id) && omitted.legacy)
+    if (!returned) continue
+    if (modern.has(id) && previousModern.has(id) && !omitted.omemo2) continue
+    if (legacy.has(id) && previousLegacy.has(id) && !omitted.legacy) continue
+    device.pendingReturn = true
+    device.needsBundle ??= 'notice'
+    changed = true
+  }
+  return changed
+}
+
 export function applyVersionedLists(state: OwnerTrust, lists: Partial<Record<OmemoProtocol, number[]>>, now: number): void {
   state.lists = { ...(state.lists ?? (state.ids.length > 0 ? { omemo2: state.ids } : {})), ...lists }
   const modern = state.lists.omemo2 ?? []
   const legacy = state.lists.legacy ?? []
-  applyDeviceList(state, [...new Set([...modern, ...legacy])], now, (device) =>
+  const ids = [...new Set([...modern, ...legacy])]
+  for (const id of ids) {
+    const device = state.devices[id]
+    if (device?.inactiveSince !== undefined) device.pendingReturn = true
+  }
+  applyDeviceList(state, ids, now, (device) =>
     state.lists?.[device.version ?? 'omemo2'] !== undefined)
   const modernIds = new Set(modern)
   for (const id of state.ids) {
@@ -183,6 +228,7 @@ export function applyDeviceList(state: OwnerTrust, ids: number[], now: number, c
   }
   for (const [id, device] of Object.entries(state.devices)) {
     if (!listed.has(Number(id)) && device.inactiveSince === undefined && canDepart(device)) {
+      delete device.pendingReturn
       device.inactiveSince = now
       device.inactiveOrder = state.departureSequence = (state.departureSequence ?? 0) + 1
     }
@@ -192,6 +238,13 @@ export function applyDeviceList(state: OwnerTrust, ids: number[], now: number, c
     .filter((d) => d.inactiveSince !== undefined && !d.compacted && !d.holdFirstKey && !d.legacyRefusal && (!d.fingerprint || !state.keys[d.fingerprint]))
     .sort((a, b) => (a.inactiveOrder ?? 0) - (b.inactiveOrder ?? 0))
   for (const device of undecided.slice(0, Math.max(0, undecided.length - 5))) device.compacted = true
+}
+
+/** Explain a hold from device history, independently of the contact's verification status. */
+export function decisionReason(device: Device, held: boolean): NonNullable<PeerIdentity['decisionReason']> {
+  if (held && device.previousFingerprints?.length) return 'changed-key'
+  if (device.pendingReturn) return 'returning-device'
+  return device.previousFingerprints?.length ? 'changed-key' : 'new-key'
 }
 
 function identityId(id: number, device: Device): string {
@@ -217,10 +270,12 @@ export function identities(state: OwnerTrust, cap: number, ownDevice?: number): 
     const fp = d.fingerprint ?? ''
     const record = state.keys[fp]
     if (d.compacted && !record) return []
-    const trust = d.legacyRefusal ? 'untrusted' : surface(record)
+    const trust = d.legacyRefusal || record?.decision === 'untrusted' ? 'untrusted'
+      : d.pendingReturn ? 'unknown' : surface(record)
     const notUsedReason = d.inactiveSince !== undefined || !listed.has(deviceId) ? 'no-key'
-      : record?.decision === 'held' ? 'awaiting-decision'
       : trust === 'untrusted' ? 'distrusted'
+      : d.pendingReturn && d.needsBundle ? 'no-key'
+      : record?.decision === 'held' || d.pendingReturn ? 'awaiting-decision'
       : deviceId !== ownDevice && isHeldByDowngrade(state, deviceId) ? 'protocol-downgrade'
       : !candidates.has(deviceId) && deviceId !== ownDevice ? 'over-limit'
       : !fp || d.needsBundle ? 'no-key' : undefined
@@ -231,6 +286,7 @@ export function identities(state: OwnerTrust, cap: number, ownDevice?: number): 
       ...(record ? { decisionSource: record.by } : {}),
       usedForEncryption: !notUsedReason,
       ...(notUsedReason ? { notUsedReason } : {}),
+      ...(notUsedReason === 'awaiting-decision' && { decisionReason: decisionReason(d, record?.decision === 'held') }),
       allowedDecisions: fp ? [
         ...(notUsedReason === 'protocol-downgrade' ? ['accept-downgrade' as const] : []),
         ...(['verified', 'tofu', 'untrusted'] as const).filter((v) => v !== trust),
@@ -239,11 +295,20 @@ export function identities(state: OwnerTrust, cap: number, ownDevice?: number): 
   })
 }
 
+const OWNER_PREFIX = 'device-trust/2/'
+
 /** Serializes list transitions, migrations and decisions for one owner without holding a lock during PEP reads. */
 export class DeviceTrustStore {
   private readonly tails = new Map<string, Promise<unknown>>()
 
   constructor(private readonly storage: PluginStorage) {}
+
+  /** Restore local PEP listeners without loading every contact's keys. */
+  async knownOwners(): Promise<string[]> {
+    const paths = await this.storage.list(OWNER_PREFIX)
+    return paths.map(path => path.slice(OWNER_PREFIX.length))
+      .filter(owner => owner && owner === canonicalOwner(owner))
+  }
 
   async flush(): Promise<void> {
     await Promise.allSettled(this.tails.values())
@@ -259,7 +324,7 @@ export class DeviceTrustStore {
   }
 
   update(owner: string, change: (state: OwnerTrust) => void, persistEmpty = false): Promise<OwnerTrust> {
-    const key = `device-trust/2/${owner}`
+    const key = OWNER_PREFIX + owner
     const run = (this.tails.get(owner) ?? Promise.resolve()).catch(() => undefined).then(async () => {
       const bytes = await this.storage.get(key)
       const state = bytes ? JSON.parse(new TextDecoder().decode(bytes)) as OwnerTrust : await this.migrate(owner)

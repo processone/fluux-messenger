@@ -1,7 +1,7 @@
 import React, { useState, useRef, useEffect, useLayoutEffect, useCallback, useMemo, useId, Suspense, lazy, type ReactNode, type RefObject, type Ref, useImperativeHandle } from 'react'
 import { useTranslation } from 'react-i18next'
 import { detectRenderLoop, notifyUserInput } from '@/utils/renderLoopDetector'
-import { Send, Smile, Paperclip, Reply, X, Pencil, Image, FileText, Trash2, BarChart3, Plus, Lock, Shield, ShieldCheck, ShieldAlert, Terminal } from 'lucide-react'
+import { Send, Smile, Paperclip, Reply, X, Pencil, Image, FileText, Trash2, BarChart3, Plus, Lock, Shield, ShieldCheck, ShieldAlert, Loader2, Terminal } from 'lucide-react'
 import { useClickOutside, useEmojiAutocomplete } from '@/hooks'
 import { useFloatingLayerBounds } from '@/hooks/useFloatingLayerBounds'
 import { EmojiAutocompleteMenu } from './composer/EmojiAutocompleteMenu'
@@ -20,6 +20,7 @@ import { mergeFailedDraft } from '@/utils/mergeFailedDraft'
 import { encryptionSendErrorKey, encryptionSendErrorMessage } from '@/e2ee/encryptionSendError'
 import type { ConversationEncryptionState } from '@/hooks/useConversationEncryptionState'
 import { trustVisual } from '@/e2ee/trustVisual'
+import { encryptionUnavailableCopy } from '@/e2ee/encryptionSendError'
 import { encryptionLabel } from '@/e2ee/encryptionLabel'
 import { useToastStore } from '@/stores/toastStore'
 import { isMobileDevice, platform } from '@/platform'
@@ -242,6 +243,11 @@ interface MessageComposerProps {
   /** Encryption state for the current conversation (badge on send button) */
   encryptionState?: ConversationEncryptionState
   /**
+   * The conversation header already shows the checking and unavailable states, so the
+   * composer leaves them out and the status is seen and announced once.
+   */
+  encryptionStatusInHeader?: boolean
+  /**
    * Small badge overlaid on the Send button (bottom-end corner), mirroring the
    * encryption padlock. Used to signal a non-default send mode — e.g. a whisper
    * (private message). Hidden when an encryption badge is shown (encryption wins).
@@ -251,7 +257,7 @@ interface MessageComposerProps {
    * Open the verify/trust UI for the current peer. Wired by the 1:1 wrapper
    * (the same handler the header's EncryptionIcon uses). When set, the leading
    * lock and the key-change escalation are interactive; when absent they are
-   * non-interactive reminders. Rooms never set this (group E2EE is disabled).
+   * non-interactive reminders.
    */
   onEncryptionClick?: () => void
   /** Resolve slash-command input. Returns the text to send, or 'consumed' when a command ran. */
@@ -304,6 +310,7 @@ export function MessageComposer({
   sendDisabled: sendGated = false,
   onEditLastMessage,
   encryptionState,
+  encryptionStatusInHeader,
   sendBadge,
   onEncryptionClick,
   resolveInput,
@@ -1372,6 +1379,16 @@ export function MessageComposer({
           )}
         </div>
 
+        {enc?.kind === 'checking' && !encryptionStatusInHeader && (
+          <span role="status" aria-label={t('chat.encryption.checking')} className="p-1.5 [grid-area:lock] composer-drawer-item">
+            <Loader2 className="size-4 animate-spin text-fluux-muted" />
+          </span>
+        )}
+        {enc?.kind === 'listUnavailable' && !encryptionStatusInHeader && (
+          <span role="status" aria-label={t(encryptionUnavailableCopy(enc.reason).title)} className="p-1.5 [grid-area:lock] composer-drawer-item">
+            <ShieldAlert className="size-4 text-fluux-yellow" />
+          </span>
+        )}
         {/* Leading encryption lock — calm gray reminder, teal once verified, amber ShieldAlert on blocked */}
         {lockInfo && (
           onEncryptionClick ? (
