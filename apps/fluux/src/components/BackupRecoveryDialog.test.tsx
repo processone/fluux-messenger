@@ -51,6 +51,18 @@ describe('BackupRecoveryDialog', () => {
     await waitFor(() => expect(f.onRestored).toHaveBeenCalledWith(meta.aliceFingerprint))
     expect(f.plugin.installSelectedKey).toHaveBeenCalledExactlyOnceWith(backup, meta.backupPassphrase, meta.aliceFingerprint, { accountJid: 'alice@example.com' })
   })
+  it('asks for the key\'s own passphrase when the chosen file is a key exported by another program', async () => {
+    const f = setup()
+    f.plugin.pickKeyFile.mockResolvedValue(readFileSync(resolve(__dirname, '../../../../packages/openpgp-plugin/src/fixtures/gnupg_modern_key.asc'), 'utf8'))
+    render(<BackupRecoveryDialog {...f.props} />)
+    fireEvent.click(screen.getByRole('button', { name: 'settings.encryption.identityChoice.importFromFileTitle' }))
+    expect(await screen.findByText('settings.encryption.recoveryKeyFileBody')).toBeInTheDocument()
+    expect(screen.getByPlaceholderText('settings.encryption.keyFilePassphrasePlaceholder')).toBeInTheDocument()
+    // Only the confirmation replaces a key, so the warning waits for it.
+    expect(screen.queryByText(/importFileWarning|restoreDialogWarning/)).not.toBeInTheDocument()
+    await enterCode()
+    expect(screen.getByText('settings.encryption.importFileWarning')).toBeInTheDocument()
+  })
   it('R2 carries the typed code alongside a legacy file working code at confirmation', async () => {
     const f = setup()
     const legacyFile = readFileSync(resolve(__dirname, '../../../../packages/openpgp-plugin/src/fixtures/web_alice_backup.asc'), 'utf8')

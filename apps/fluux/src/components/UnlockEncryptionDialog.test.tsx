@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { render, screen, fireEvent, waitFor } from '@testing-library/react'
+import { NoRecoveryAvailableError } from '@fluux/openpgp-plugin'
 import { UnlockEncryptionDialog } from './UnlockEncryptionDialog'
 
 const cachePassphrase = vi.fn()
@@ -132,5 +133,55 @@ describe('inconclusive backup probe', () => {
     expect(
       screen.getByLabelText('settings.encryption.restorePassphraseLabel'),
     ).toHaveAttribute('name', 'passphrase')
+  })
+})
+
+describe('UnlockEncryptionDialog import from file', () => {
+  const file = '-----BEGIN PGP PRIVATE KEY BLOCK-----\n'
+
+  /** Opens the dialog, fails to unlock with no backup to fall back on, and chooses a key file. */
+  async function chooseKeyFile() {
+    const importKeyFromFile = vi.fn().mockResolvedValue({ fingerprint: 'ab'.repeat(20) })
+    const plugin = {
+      unlock: vi.fn().mockRejectedValue(new NoRecoveryAvailableError(true)),
+      pickKeyFile: vi.fn().mockResolvedValue(file),
+      importKeyFromFile,
+    }
+    const client = { getJid: () => 'alice@example.com/web', e2ee: { getPlugin: () => plugin } } as unknown as
+      Parameters<typeof UnlockEncryptionDialog>[0]['client']
+    const onClose = vi.fn()
+    render(<UnlockEncryptionDialog client={client} onClose={onClose} />)
+
+    fireEvent.change(screen.getByPlaceholderText('settings.encryption.unlockPassphrasePlaceholder'), { target: { value: 'typed to unlock' } })
+    fireEvent.click(screen.getByRole('button', { name: 'settings.encryption.unlockAction' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'settings.encryption.importFileAction' }))
+    const field = await screen.findByPlaceholderText('settings.encryption.keyFilePassphrasePlaceholder')
+    return { importKeyFromFile, onClose, field }
+  }
+
+  it.each([
+    ['with spaces around it', '  the passphrase of this key '],
+    ['made only of spaces', '   '],
+  ])('asks for the passphrase of the chosen file, %s, instead of trying the one typed to unlock', async (_kind, filePassphrase) => {
+    const { importKeyFromFile, onClose, field } = await chooseKeyFile()
+    expect(importKeyFromFile).not.toHaveBeenCalled()
+    // Every space in a key's own passphrase is part of it.
+    fireEvent.change(field, { target: { value: filePassphrase } })
+    fireEvent.click(screen.getByRole('button', { name: 'settings.encryption.importFileAction' }))
+
+    await waitFor(() => expect(onClose).toHaveBeenCalledWith(true))
+    expect(importKeyFromFile).toHaveBeenCalledExactlyOnceWith(file, filePassphrase)
+  })
+
+  it.each([
+    ['Cancel', () => fireEvent.click(screen.getByRole('button', { name: 'common.cancel' }))],
+    ['Escape', () => fireEvent.keyDown(document, { key: 'Escape' })],
+  ])('names the prompt as a dialog and returns to the import button on %s', async (_way, leave) => {
+    const { onClose } = await chooseKeyFile()
+    expect(screen.getByRole('dialog', { name: 'settings.encryption.importFileDialogTitle' })).toBeInTheDocument()
+    leave()
+    expect(await screen.findByRole('dialog', { name: 'settings.encryption.unlockDialogTitle' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'settings.encryption.importFileAction' })).toHaveFocus()
+    expect(onClose).not.toHaveBeenCalled()
   })
 })

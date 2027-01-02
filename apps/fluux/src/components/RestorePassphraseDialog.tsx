@@ -53,14 +53,21 @@ interface RestorePassphraseDialogProps {
    */
   isBackupCode?: boolean
   /**
-   * 'import' = entering a FOREIGN key's passphrase (GnuPG / OpenKeychain): adds
-   * a reveal toggle, disables password-manager autofill, and trims the value.
+   * 'import' = entering the passphrase of a chosen key file, whether another
+   * program or Fluux itself made it: adds a reveal toggle, disables
+   * password-manager autofill, and trims the value unless `verbatim` is set.
    * It does NOT pick the field type — the masked backup-code vs free-text choice
    * is governed solely by `isBackupCode` (import sites derive it from the file's
    * Passphrase-Format header). 'restore' (default) is the server-restore flow
    * whose passphrase is the user's own saved Fluux backup code.
    */
   mode?: 'restore' | 'import'
+  /** Override the free-text field's hint. Defaults to asking for the backup passphrase. */
+  placeholder?: string
+  /** In import mode, pass the value on exactly as typed, surrounding spaces included. */
+  verbatim?: boolean
+  /** Override the "replaces the local key" warning. Defaults to the server-restore one. */
+  warning?: string
   /** Hide the "replaces the local key" warning for a read-only use, such as checking a backup. */
   hideReplaceWarning?: boolean
 }
@@ -88,9 +95,14 @@ export function RestorePassphraseDialog({
   confirmLabel,
   isBackupCode = !USE_V6_KEYS,
   mode = 'restore',
+  placeholder,
+  verbatim = false,
+  warning,
   hideReplaceWarning = false,
 }: RestorePassphraseDialogProps) {
   const { t } = useTranslation()
+  const titleId = useId()
+  const bodyId = useId()
   const inputRef = useRef<HTMLInputElement | null>(null)
   const passphraseId = useId()
   const backupCursorRef = useRef<number>(0)
@@ -153,14 +165,16 @@ export function RestorePassphraseDialog({
     if (error) setError(null)
   }
 
+  const hasPassphrase = (verbatim ? passphrase : passphrase.trim()) !== ''
+
   const handleConfirm = useCallback(async () => {
-    if (!passphrase.trim()) return
+    if (!hasPassphrase) return
     setIsRestoring(true)
     setError(null)
     try {
       // Import passphrases are often pasted/transcribed codes — trim stray
       // whitespace so the verbatim raw-key path doesn't fail on it.
-      await onConfirm(mode === 'import' ? passphrase.trim() : passphrase)
+      await onConfirm(mode === 'import' && !verbatim ? passphrase.trim() : passphrase)
       // Parent is expected to close the dialog on success; we stay
       // mounted and spinner-disabled so a successful-but-slow path
       // doesn't let the user mash the button.
@@ -172,7 +186,7 @@ export function RestorePassphraseDialog({
       setError(err)
       setIsRestoring(false)
     }
-  }, [onConfirm, passphrase, mode])
+  }, [onConfirm, passphrase, hasPassphrase, mode, verbatim])
 
   return (
     <ModalOverlay
@@ -181,6 +195,7 @@ export function RestorePassphraseDialog({
       panelClassName="max-h-[calc(100vh-2rem)] flex flex-col overflow-hidden"
       dismissable={!isRestoring}
       focusRef={inputRef}
+      panelProps={{ role: 'dialog', 'aria-modal': true, 'aria-labelledby': titleId, 'aria-describedby': bodyId }}
     >
         <form
           onSubmit={(e) => { e.preventDefault(); void handleConfirm() }}
@@ -193,10 +208,10 @@ export function RestorePassphraseDialog({
           <input type="text" name="username" autoComplete="section-openpgp username" value="openpgp-passphrase" readOnly aria-hidden="true" className="hidden" />
         )}
         <div className="px-5 pt-5 pb-3">
-          <h3 className="text-lg font-semibold text-fluux-text mb-1">
+          <h3 id={titleId} className="text-lg font-semibold text-fluux-text mb-1">
             {title ?? t('settings.encryption.restoreDialogTitle')}
           </h3>
-          <p className="text-sm text-fluux-muted">
+          <p id={bodyId} className="text-sm text-fluux-muted">
             {body ?? t('settings.encryption.restoreDialogBody')}
           </p>
         </div>
@@ -206,7 +221,7 @@ export function RestorePassphraseDialog({
             <div className="flex gap-2 p-3 mb-4 rounded-lg bg-yellow-500/10 text-xs text-fluux-muted leading-snug">
               <AlertTriangle className="size-4 text-fluux-yellow flex-shrink-0 mt-0.5" />
               <p className="font-medium text-fluux-text">
-                {t('settings.encryption.restoreDialogWarning')}
+                {warning ?? t('settings.encryption.restoreDialogWarning')}
               </p>
             </div>
           )}
@@ -250,7 +265,7 @@ export function RestorePassphraseDialog({
                   setPassphrase(e.target.value)
                   if (error) setError(null)
                 }}
-                placeholder={t('settings.encryption.restorePassphrasePlaceholder')}
+                placeholder={placeholder ?? t('settings.encryption.restorePassphrasePlaceholder')}
                 className="w-full px-3 py-2 pe-10 rounded-lg bg-fluux-bg border border-fluux-hover text-fluux-text disabled:opacity-50"
               />
               {isImport && (
@@ -285,7 +300,7 @@ export function RestorePassphraseDialog({
           </button>
           <button
             type="submit"
-            disabled={!passphrase.trim() || isRestoring}
+            disabled={!hasPassphrase || isRestoring}
             className="flex items-center gap-1.5 px-4 py-2 text-sm text-white bg-fluux-brand hover:opacity-90 rounded-lg transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
           >
             {isRestoring && <Loader2 className="size-3.5 animate-spin" />}

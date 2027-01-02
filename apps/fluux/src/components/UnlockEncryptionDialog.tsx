@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next'
 import { Loader2 } from 'lucide-react'
 import type { XMPPClient } from '@fluux/sdk/core'
 import { getBareJid } from '@fluux/sdk'
+import { KeyFilePassphraseDialog } from './KeyFilePassphraseDialog'
 import { KeyPickerDialog } from './KeyPickerDialog'
 import { KeyPickerRequiredError, NoRecoveryAvailableError } from '@fluux/openpgp-plugin'
 import type { KeyBundle, BackupProbeResult, BackupContext, KeyInstallOptions } from '@fluux/openpgp-plugin'
@@ -38,6 +39,7 @@ interface UnlockEncryptionDialogProps {
 export function UnlockEncryptionDialog({ client, onClose }: UnlockEncryptionDialogProps) {
   const { t } = useTranslation()
   const inputRef = useRef<HTMLInputElement | null>(null)
+  const importButtonRef = useRef<HTMLButtonElement | null>(null)
   const passphraseId = useId()
   const confirmPassphraseId = useId()
 
@@ -48,6 +50,8 @@ export function UnlockEncryptionDialog({ client, onClose }: UnlockEncryptionDial
   const [mode, setMode] = useState<DialogMode | null>(null)
   const [recovered, setRecovered] = useState(false)
   const [noRecovery, setNoRecovery] = useState<{ hadLocalKey: boolean } | null>(null)
+  const [importFile, setImportFile] = useState<string | null>(null)
+  const [importCancelled, setImportCancelled] = useState(false)
   const [picker, setPicker] = useState<{
     candidates: KeyBundle[]
     backupContext: BackupContext
@@ -159,10 +163,20 @@ export function UnlockEncryptionDialog({ client, onClose }: UnlockEncryptionDial
     }
   }, [passphrase, confirmPassphrase, mode, client, onClose, t, rememberPassphrase])
 
-  const handleImportKeyFile = useCallback(async () => {
+  const handlePickKeyFile = useCallback(async () => {
+    const plugin = client.e2ee?.getPlugin('openpgp') as
+      | { pickKeyFile?: () => Promise<string | null> }
+      | null
+      | undefined
+    const content = await plugin?.pickKeyFile?.()
+    if (!content) return
+    setImportFile(content)
+  }, [client])
+
+  const handleImportKeyFile = useCallback(async (filePassphrase: string) => {
+    if (!importFile) return
     const plugin = client.e2ee?.getPlugin('openpgp') as
       | {
-          pickKeyFile?: () => Promise<string | null>
           importKeyFromFile?: (armored: string, pp: string) => Promise<
             | { fingerprint: string }
             | { needsPicker: true; candidates: KeyBundle[]; backupContext: BackupContext }
@@ -170,21 +184,18 @@ export function UnlockEncryptionDialog({ client, onClose }: UnlockEncryptionDial
         }
       | null
       | undefined
-    if (!plugin?.pickKeyFile || !plugin.importKeyFromFile) return
-    const content = await plugin.pickKeyFile()
-    if (!content) return
-    try {
-      const result = await plugin.importKeyFromFile(content, passphrase)
-      if ('needsPicker' in result) {
-        setPicker({ candidates: result.candidates, backupContext: result.backupContext })
-        setNoRecovery(null)
-        return
-      }
-      onClose(true)
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err))
+    if (!plugin?.importKeyFromFile) {
+      throw new Error(t('settings.encryption.backupPluginUnavailable'))
     }
-  }, [client, passphrase, onClose])
+    const result = await plugin.importKeyFromFile(importFile, filePassphrase)
+    if ('needsPicker' in result) {
+      setPicker({ candidates: result.candidates, backupContext: result.backupContext })
+      setNoRecovery(null)
+      setImportFile(null)
+      return
+    }
+    onClose(true)
+  }, [client, importFile, onClose, t])
 
   const title =
     mode === 'setup'
@@ -219,13 +230,29 @@ export function UnlockEncryptionDialog({ client, onClose }: UnlockEncryptionDial
 
   const loading = mode === null
 
+  // The file has its own passphrase, not the one typed to unlock this browser's key.
+  if (importFile) {
+    return (
+      <KeyFilePassphraseDialog
+        file={importFile}
+        verbatim
+        onConfirm={handleImportKeyFile}
+        onCancel={() => {
+          setImportCancelled(true)
+          setImportFile(null)
+        }}
+      />
+    )
+  }
+
   return (
     <ModalOverlay
       onClose={() => onClose(false)}
       width="max-w-md"
       panelClassName="max-h-[calc(100vh-2rem)] flex flex-col overflow-hidden"
       dismissable={!isWorking}
-      focusRef={inputRef}
+      // The import prompt takes this dialog's place, so a cancelled import reopens it on that button.
+      focusRef={importCancelled ? importButtonRef : inputRef}
       panelProps={{
         role: 'dialog',
         'aria-modal': true,
@@ -321,8 +348,9 @@ export function UnlockEncryptionDialog({ client, onClose }: UnlockEncryptionDial
                   : t('settings.encryption.unlockNoKeyNoBackupBody')}
               </p>
               <button
+                ref={importButtonRef}
                 type="button"
-                onClick={() => { void handleImportKeyFile() }}
+                onClick={() => { void handlePickKeyFile() }}
                 className="px-3 py-1.5 text-sm bg-fluux-hover hover:bg-fluux-active text-fluux-text rounded transition-colors"
               >
                 {t('settings.encryption.importFileAction')}

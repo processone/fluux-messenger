@@ -9,13 +9,15 @@ import { ModalOverlay } from './ModalOverlay'
 interface KeyPickerDialogProps {
   restoreBlocked?: boolean
   warning?: string
+  /** What installing the selected key costs, shown under `warning`. */
+  replaceWarning?: string
   recommendedFingerprint?: string
   candidates: KeyBundle[]
   onConfirm: (fingerprint: string) => Promise<void>
   onCancel: () => void
 }
 
-export function KeyPickerDialog({ restoreBlocked = false, warning, recommendedFingerprint, candidates, onConfirm, onCancel }: KeyPickerDialogProps) {
+export function KeyPickerDialog({ restoreBlocked = false, warning, replaceWarning, recommendedFingerprint, candidates, onConfirm, onCancel }: KeyPickerDialogProps) {
   const { t, i18n } = useTranslation()
 
   const sorted = [...candidates].sort((a, b) => {
@@ -67,6 +69,7 @@ export function KeyPickerDialog({ restoreBlocked = false, warning, recommendedFi
             {t(warning ? 'settings.encryption.recoveryConfirmTitle' : 'settings.encryption.keyPicker.title')}
           </h3>
           {warning && <p className="text-sm text-fluux-muted mb-3">{warning}</p>}
+          {replaceWarning && <p className="text-sm font-medium text-fluux-text mb-3">{replaceWarning}</p>}
           <p className="text-sm text-fluux-muted">
             {t(warning ? 'settings.encryption.recoveryConfirmBody' : 'settings.encryption.keyPicker.body')}
           </p>
