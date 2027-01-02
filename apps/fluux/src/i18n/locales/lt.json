@@ -247,6 +247,7 @@
             "unavailableNowDescription": "Iš naujo prisijunkite arba įjunkite šifravimą nustatymuose.",
             "rejectedTitle": "Negaliojantis sertifikatas",
             "rejectedDescription": "Šis kontaktas paskelbė OpenPGP raktą, tačiau jo patvirtinimas nepavyko. Pranešimai bus siunčiami atviru tekstu.",
+            "plaintextBlockedDescription": "Šiam adresatui negalima siųsti žinučių, nes šiuo metu jis neturi tinkamo naudoti šifravimo rakto. „Fluux“ nesiųs nešifruotų žinučių: anksčiau jau žinojo šio adresato raktą arba negali to patikrinti. Paprašykite adresato paskelbti galiojantį raktą.",
             "glanceVerified": "Patvirtinta ir užšifruota",
             "glanceEncrypted": "Užšifruota, nepatvirtinta",
             "glanceNotEncrypted": "Neužšifruota",

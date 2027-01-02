@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { isE2EEPluginError, useConnectionStatus, useXMPPContext } from '@fluux/sdk'
 import type { ConversationSecurity, E2EEManager, PeerIdentity, PeerIdentityGroup, TrustState } from '@fluux/sdk'
 import type { EncryptionUnavailableReason } from '@/e2ee/encryptionSendError'
+import { wouldSendPlaintext } from '@/e2ee/encryptionSendPolicy'
 import { OMEMO_ID } from '@/e2ee/omemoProtocolPreference'
 import { platform } from '@/platform'
 import { useEncryptionSettingsStore } from '@/stores/encryptionSettingsStore'
@@ -44,6 +45,8 @@ export type ContactKeyGroup = PeerIdentityGroup & { retry?: () => void }
  *                     `waiting` and `pending` count them as for `encrypted`;
  *                     `listError` marks keys that could not be read, with a way
  *                     to ask again. `groups` lists the keys known meanwhile.
+ *                     `plaintextBlocked`, here and in `rejected`, marks a contact the
+ *                     send policy refuses to write to unencrypted.
  * - `listUnavailable` — sending waits for a new read; `reason` distinguishes changing registrations from unreadable keys.
  *                     Here and in `checking`, `listError` marks keys that could not be read
  *                     while another enabled method has not started.
@@ -90,9 +93,10 @@ export type ConversationEncryptionState =
       waiting?: number
       pending?: number
       listError?: { retry: () => void }
+      plaintextBlocked?: true
     }
   | { kind: 'listUnavailable'; reason?: EncryptionUnavailableReason; groups?: ContactKeyGroup[]; retry?: () => void; listError?: { retry: () => void } }
-  | { kind: 'rejected'; reasons: EncryptionProblem[]; groups?: ContactKeyGroup[]; distrusted?: true }
+  | { kind: 'rejected'; reasons: EncryptionProblem[]; groups?: ContactKeyGroup[]; distrusted?: true; plaintextBlocked?: true }
   | { kind: 'keyLocked'; fingerprint?: string; groups?: ContactKeyGroup[]; listError?: { retry: () => void } }
 
 /**
@@ -141,6 +145,9 @@ async function resolveState(manager: E2EEManager, peer: string, retry: () => voi
       if (!group.listUnavailable || group.identities.length > 0) return [group]
       return group.protocolId === chosen ? [] : [{ ...group, retry }]
     })
+  /** Marks a contact no method can encrypt to now, whose messages would be refused rather than sent in plaintext. */
+  const plaintextPolicy = async (): Promise<{ plaintextBlocked?: true }> =>
+    await wouldSendPlaintext(manager, peer) ? {} : { plaintextBlocked: true }
   const security: ConversationSecurity = await manager.getConversationSecurity({ kind: 'direct', peer })
   switch (security.kind) {
     case 'plaintextForced': {
@@ -153,7 +160,7 @@ async function resolveState(manager: E2EEManager, peer: string, retry: () => voi
       }
     }
     case 'unsupported':
-      return security.listUnavailable ? listFailed : { kind: 'unsupported' }
+      return security.listUnavailable ? listFailed : { kind: 'unsupported', ...await plaintextPolicy() }
     case 'needsDecision': {
       // Nothing can receive messages yet, but the person can still decide on each key.
       const groups = await readGroups(security.protocolId)
@@ -183,7 +190,7 @@ async function resolveState(manager: E2EEManager, peer: string, retry: () => voi
       if (security.problems.length === 0) {
         // The chosen method lists no key, but another may have keys that could not be read.
         const groups = await readGroups().catch((): ContactKeyGroup[] => [])
-        return groups.some((group) => group.listUnavailable) ? listFailed : { kind: 'unsupported' }
+        return groups.some((group) => group.listUnavailable) ? listFailed : { kind: 'unsupported', ...await plaintextPolicy() }
       }
       // The reasons are known already; the rows are a bonus if the listing fails.
       const groups = await readGroups(security.protocolId).catch((): ContactKeyGroup[] => [])
@@ -194,7 +201,7 @@ async function resolveState(manager: E2EEManager, peer: string, retry: () => voi
         ...(groups.length > 0 ? { groups } : {}),
         // Keys the user refused are still the contact's keys: the protocol stays chosen
         // and refuses to send, so the conversation never falls back to plaintext.
-        ...(security.problems.some((p) => p.code === 'distrusted') ? { distrusted: true as const } : {}),
+        ...(security.problems.some((p) => p.code === 'distrusted') ? { distrusted: true as const } : await plaintextPolicy()),
       }
     }
     case 'locked': {

@@ -247,6 +247,7 @@
             "unavailableNowDescription": "Maak opnieuw verbinding of schakel versleuteling in via de instellingen.",
             "rejectedTitle": "Ongeldig certificaat",
             "rejectedDescription": "Dit contact heeft een OpenPGP-sleutel gepubliceerd, maar de validatie is mislukt. Berichten worden in platte tekst verzonden.",
+            "plaintextBlockedDescription": "Berichten aan dit contact kunnen niet worden verzonden, omdat het contact nu geen bruikbare versleutelingssleutel heeft. Fluux verzendt geen onversleutelde berichten: Fluux kende al een sleutel van dit contact of kan dat niet controleren. Vraag het contact om een geldige sleutel te publiceren.",
             "glanceVerified": "Geverifieerd en versleuteld",
             "glanceEncrypted": "Versleuteld, niet geverifieerd",
             "glanceNotEncrypted": "Niet versleuteld",

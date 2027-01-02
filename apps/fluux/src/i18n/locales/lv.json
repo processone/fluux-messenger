@@ -248,6 +248,7 @@
             "unavailableNowDescription": "Pieslēdzieties no jauna vai iespējojiet šifrēšanu iestatījumos.",
             "rejectedTitle": "Nederīgs sertifikāts",
             "rejectedDescription": "Šis kontakts ir publicējis OpenPGP atslēgu, bet tās validācija neizdevās. Ziņojumi tiks sūtīti atklātā tekstā.",
+            "plaintextBlockedDescription": "Šai kontaktpersonai nevar sūtīt ziņas, jo tai pašlaik nav izmantojamas šifrēšanas atslēgas. Fluux nesūtīs nešifrētas ziņas: tas jau iepriekš zināja šīs kontaktpersonas atslēgu vai nevar to pārbaudīt. Palūdziet kontaktpersonai publicēt derīgu atslēgu.",
             "glanceVerified": "Pārbaudīts un šifrēts",
             "glanceEncrypted": "Šifrēts, nepārbaudīts",
             "glanceNotEncrypted": "Nešifrēts",

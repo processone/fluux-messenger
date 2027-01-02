@@ -248,6 +248,7 @@
             "unavailableNowDescription": "Znova sa pripojte alebo povoľte šifrovanie v nastaveniach.",
             "rejectedTitle": "Neplatný certifikát",
             "rejectedDescription": "Tento kontakt zverejnil kľúč OpenPGP, ale jeho overenie zlyhalo. Správy sa odošlú v čistom texte.",
+            "plaintextBlockedDescription": "Tomuto kontaktu nemožno posielať správy, pretože teraz nemá použiteľný šifrovací kľúč. Fluux nebude posielať správy nešifrovane: kľúč tohto kontaktu už predtým poznal alebo to nemôže overiť. Požiadajte kontakt, aby zverejnil platný kľúč.",
             "glanceVerified": "Overené a šifrované",
             "glanceEncrypted": "Šifrované, neoverené",
             "glanceNotEncrypted": "Nešifrované",

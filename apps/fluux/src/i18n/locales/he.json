@@ -248,6 +248,7 @@
             "unavailableNowDescription": "התחבר/י מחדש או הפעל/י את ההצפנה בהגדרות.",
             "rejectedTitle": "אישור לא תקף",
             "rejectedDescription": "איש קשר זה פרסם מפתח OpenPGP, אך האימות נכשל. ההודעות יישלחו ללא הצפנה.",
+            "plaintextBlockedDescription": "לא ניתן לשלוח הודעות לאיש קשר זה כי אין לו כרגע מפתח הצפנה שמיש. Fluux לא ישלח הודעות ללא הצפנה: הוא כבר הכיר מפתח של איש הקשר, או שאינו יכול לבדוק זאת. יש לבקש מאיש הקשר לפרסם מפתח תקין.",
             "glanceVerified": "מאומת ומוצפן",
             "glanceEncrypted": "מוצפן, לא מאומת",
             "glanceNotEncrypted": "לא מוצפן",

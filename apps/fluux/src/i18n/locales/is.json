@@ -247,6 +247,7 @@
             "unavailableNowDescription": "Tengstu aftur eða kveiktu á dulritun í stillingum.",
             "rejectedTitle": "Ógilt vottorð",
             "rejectedDescription": "Þessi tengiliður hefur birt OpenPGP-lykil, en staðfesting mistókst. Skilaboð verða send ódulrituð.",
+            "plaintextBlockedDescription": "Ekki er hægt að senda skilaboð til þessa tengiliðar því hann er ekki með nothæfan dulritunarlykil núna. Fluux sendir ekki ódulrituð skilaboð: Fluux þekkti áður lykil þessa tengiliðar eða getur ekki kannað það. Biddu tengiliðinn um að birta gildan lykil.",
             "glanceVerified": "Staðfest og dulkóðað",
             "glanceEncrypted": "Dulkóðað, ekki staðfest",
             "glanceNotEncrypted": "Ekki dulkóðað",

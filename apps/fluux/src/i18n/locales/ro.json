@@ -249,6 +249,7 @@
             "unavailableNowDescription": "Reconectează-te sau activează criptarea din setări.",
             "rejectedTitle": "Certificat nevalid",
             "rejectedDescription": "Acest contact a publicat o cheie OpenPGP, dar validarea a eșuat. Mesajele vor fi trimise în text simplu.",
+            "plaintextBlockedDescription": "Nu se pot trimite mesaje acestui contact, deoarece acum nu are o cheie de criptare utilizabilă. Fluux nu va trimite mesaje necriptate: cunoștea deja o cheie a acestui contact sau nu poate verifica acest lucru. Cere-i contactului să publice o cheie validă.",
             "glanceVerified": "Verificat și criptat",
             "glanceEncrypted": "Criptat, neverificat",
             "glanceNotEncrypted": "Necriptat",

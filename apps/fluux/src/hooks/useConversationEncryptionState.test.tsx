@@ -38,6 +38,9 @@ function fakeManager(security: ConversationSecurity | (() => Promise<Conversatio
     listPeerIdentities: vi.fn(async (): Promise<PeerIdentityGroup[]> => [
       { protocolId: 'openpgp', displayName: 'OpenPGP', inUse: true, identities },
     ]),
+    isForcedPlaintext: vi.fn(() => false),
+    canEncryptTo: vi.fn(async () => false),
+    assertPlaintextPermitted: vi.fn(async () => {}),
     onConversationSecurityChanged: vi.fn((cb: (peer: string | null) => void) => {
       listener = cb
       return () => { listener = null }

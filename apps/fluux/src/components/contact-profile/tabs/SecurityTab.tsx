@@ -65,7 +65,8 @@ export function SecurityTab({
             <ExplanationPanel
               icon={<ShieldX className={`size-5 ${trustVisual('rejected').colorClass} flex-shrink-0`} />}
               title={t(state.distrusted ? 'contacts.encryption.distrustedTitle' : 'contacts.encryption.rejectedTitle')}
-              description={t(state.distrusted ? 'contacts.encryption.distrustedDescription' : 'contacts.encryption.rejectedDescription')}
+              description={t(state.distrusted ? 'contacts.encryption.distrustedDescription'
+                : state.plaintextBlocked ? 'contacts.encryption.plaintextBlockedDescription' : 'contacts.encryption.rejectedDescription')}
               tone="danger"
             />
             {!state.distrusted && !state.groups?.some((group) => group.identities.length > 0) && (
@@ -189,16 +190,20 @@ export function SecurityTab({
 }
 
 /**
- * Why a contact with keys gets nothing: no key can be used, every key waits
- * for the user's decision, or every key waits for trust data of an earlier
- * version or of the account's other devices, which needs no decision.
+ * What happens to messages when no method can encrypt to the contact: they go
+ * out unencrypted, the send policy refuses that, every key waits for the user's
+ * decision, or every key waits for trust data of an earlier version or of the
+ * account's other devices, which needs no decision.
  */
 function unsupportedExplanation(
   state: Extract<ConversationEncryptionState, { kind: 'unsupported' }>,
   t: (key: string) => string,
 ): { title: string; description: string } {
   if (!state.needsDecision) {
-    return { title: t('contacts.encryption.notAvailableTitle'), description: t('contacts.encryption.notAvailableDescription') }
+    return {
+      title: t('contacts.encryption.notAvailableTitle'),
+      description: t(state.plaintextBlocked ? 'contacts.encryption.plaintextBlockedDescription' : 'contacts.encryption.notAvailableDescription'),
+    }
   }
   if (waitsOnlyForTrustData(state)) {
     return { title: t('contacts.encryption.trustPendingTitle'), description: t('contacts.encryption.trustPendingDescription') }

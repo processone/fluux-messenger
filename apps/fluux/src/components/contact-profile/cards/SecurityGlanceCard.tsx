@@ -31,9 +31,10 @@ export function getGlance(
       return { icon: LockOpen, label: t('contacts.encryption.glanceDisabled'), tone: 'neutral' }
     case 'unsupported':
       // Keys that wait for a decision, or for trust data of an earlier version
-      // or of the account's other devices: nothing is sent, so never say
-      // "not encrypted".
+      // or of the account's other devices, or a contact the send policy refuses
+      // to write to unencrypted: nothing is sent, so never say "not encrypted".
       if (state.listError) return { icon: ShieldAlert, label: t(encryptionUnavailableCopy().title), tone: 'warning' }
+      if (state.plaintextBlocked) return { icon: ShieldAlert, label: t('contacts.encryption.notAvailableTitle'), tone: 'warning' }
       if (!state.needsDecision) return { icon: LockOpen, label: t('contacts.encryption.glanceNotEncrypted'), tone: 'neutral' }
       return waitsOnlyForTrustData(state)
         ? { icon: ShieldAlert, label: t('contacts.encryption.trustPendingTitle'), tone: 'warning' }

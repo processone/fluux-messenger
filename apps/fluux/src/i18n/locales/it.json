@@ -250,6 +250,7 @@
             "unavailableNowDescription": "Riconnettiti o attiva la crittografia nelle impostazioni.",
             "rejectedTitle": "Certificato non valido",
             "rejectedDescription": "Questo contatto ha pubblicato una chiave OpenPGP, ma la convalida è fallita. I messaggi verranno inviati in chiaro.",
+            "plaintextBlockedDescription": "Non è possibile inviare messaggi a questo contatto perché al momento non ha una chiave di cifratura utilizzabile. Fluux non invierà messaggi in chiaro: conosceva già una chiave di questo contatto o non può verificarlo. Chiedi al contatto di pubblicare una chiave valida.",
             "glanceVerified": "Verificato e cifrato",
             "glanceEncrypted": "Cifrato, non verificato",
             "glanceNotEncrypted": "Non cifrato",

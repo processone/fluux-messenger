@@ -249,6 +249,7 @@
             "unavailableNowDescription": "Znova se povežite ali omogočite šifriranje v nastavitvah.",
             "rejectedTitle": "Neveljavno potrdilo",
             "rejectedDescription": "Ta stik je objavil ključ OpenPGP, vendar preverjanje ni uspelo. Sporočila bodo poslana v navadnem besedilu.",
+            "plaintextBlockedDescription": "Temu stiku ni mogoče pošiljati sporočil, ker trenutno nima uporabnega ključa za šifriranje. Fluux ne bo pošiljal nešifriranih sporočil: ključ tega stika je že poznal ali tega ne more preveriti. Prosite stik, naj objavi veljaven ključ.",
             "glanceVerified": "Preverjeno in šifrirano",
             "glanceEncrypted": "Šifrirano, ni preverjeno",
             "glanceNotEncrypted": "Ni šifrirano",

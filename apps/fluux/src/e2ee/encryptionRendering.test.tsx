@@ -96,6 +96,12 @@ class OpenPgpStandIn extends DummyPlaintextPlugin implements E2EEPlugin {
   override async probePeer() {
     return { supported: world.announced.length > 0, fingerprint: world.announced[0], ttl: 60 }
   }
+  override async getPeerTrust() {
+    return world.announced.length > 0 ? 'tofu' as const : 'unknown' as const
+  }
+  hasPriorTrust(peer: string) {
+    return Object.keys(records.decisionsView(peer)).length > 0
+  }
   isLocked() {
     return world.locked
   }
@@ -464,6 +470,27 @@ describe('encryption state as people see it', () => {
     await open()
     expect(seen().composerLock).toBeNull()
     expect(seen().headerButtons).toEqual([])
+    expect(seen().glance).toContain('Not encrypted')
+    expect(seen().tabText).toContain('contacts.encryption.notAvailableDescription')
+  })
+
+  it('a contact who withdrew a known key: says nothing can be sent, and offers no control', async () => {
+    records.setDecision(PEER, A, 'tofu')
+    await open()
+    expect(seen()).toMatchObject({
+      composerLock: null,
+      headerButtons: [],
+      glance: 'contacts.encryption.notAvailableTitle',
+      tabButtons: [],
+      tabText: 'contacts.encryption.notAvailableTitlecontacts.encryption.plaintextBlockedDescription',
+    })
+  })
+
+  it('a contact who replaced a known key with a rejected certificate: says nothing can be sent', async () => {
+    records.setDecision(PEER, A, 'tofu')
+    records.setRejections(PEER, [{ fingerprint: B, code: 'no_encryption_subkey', detail: 'no subkey', observedAt: '2024-01-01T00:00:00Z' }])
+    await open()
+    expect(seen().tabText).toContain('contacts.encryption.rejectedTitlecontacts.encryption.plaintextBlockedDescription')
   })
 
   it('a contact whose only certificates were rejected: rejected explanation with each reason', async () => {
