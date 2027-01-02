@@ -250,6 +250,7 @@
             "rejectedTitle": "Ċertifikat mhux validu",
             "rejectedDescription": "Dan il-kuntatt ippubblika ċavetta OpenPGP, iżda l-validazzjoni fallit. Il-messaġġi se jintbagħtu f'test ċar.",
             "plaintextBlockedDescription": "Ma jistgħux jintbagħtu messaġġi lil dan il-kuntatt għax bħalissa m'għandux ċavetta tal-encryption li tista' tintuża. Fluux mhux se jibgħat messaġġi mingħajr kriptaġġ: diġà kien jaf ċavetta ta' dan il-kuntatt. Itlob lill-kuntatt jippubblika ċavetta valida.",
+            "omemoUnreachableDescription": "Ma jistgħux jintbagħtu messaġġi lil dan il-kuntatt: bħalissa l-ebda apparat OMEMO tiegħu ma jista' jirċevihom.",
             "glanceVerified": "Ivverifikat u kriptat",
             "glanceEncrypted": "Kriptat, mhux ivverifikat",
             "glanceNotEncrypted": "Mhux kriptat",

@@ -242,21 +242,33 @@ describe('useConversationEncryptionState', () => {
   })
 
   const invalid = [{ id: 'FPX', code: 'invalid-key', detail: '' }]
-  it.each<[string, ConversationSecurity, () => boolean]>([
-    ['the contact’s history cannot be read', { kind: 'unsupported' }, () => { throw new Error('unreadable') }],
-    ['the chosen method lists no key', { kind: 'unusable', protocolId: 'openpgp', displayName: 'OpenPGP', problems: [] }, () => true],
-    ['OpenPGP stays chosen beside a rejected certificate', { kind: 'unusable', protocolId: 'openpgp', displayName: 'OpenPGP', problems: invalid }, () => true],
-  ])('offers a retry, not a confirmed block, when %s', async (_name, security, hasPriorTrust) => {
+  const listError = { retry: expect.any(Function) }
+  const unusable = (problems: typeof invalid): ConversationSecurity => ({ kind: 'unusable', protocolId: 'openpgp', displayName: 'OpenPGP', problems })
+  const unreadable = () => { throw new Error('unreadable') }
+  it.each<[string, ConversationSecurity, boolean, () => boolean, object]>([
+    ['the contact’s history cannot be read', { kind: 'unsupported' }, false, unreadable, { kind: 'unsupported', listError }],
+    ['the chosen method lists no key', unusable([]), true, () => true, { kind: 'unsupported', listError }],
+    ['a rejected contact’s history cannot be read', unusable(invalid), false, unreadable,
+      { kind: 'rejected', reasons: invalid, groups: [{ ...group(), inUse: false }], listError }],
+    ['OpenPGP stays chosen beside a rejected certificate', unusable(invalid), true, () => true,
+      { kind: 'rejected', reasons: invalid, groups: [group()], listError }],
+  ])('offers a retry, not a confirmed block, when %s', async (_name, security, inUse, hasPriorTrust, expected) => {
     const { manager } = fakeManager(security)
     manager.getPlugin.mockReturnValue({ hasPriorTrust })
+    manager.listPeerIdentities.mockResolvedValue([{ ...group(), inUse }])
     wire({ manager })
     const { result } = renderHook(() => useConversationEncryptionState(PEER, 'chat'))
-    await waitFor(() => expect(result.current).toEqual({ kind: 'unsupported', listError: { retry: expect.any(Function) } }))
+    await waitFor(() => expect(result.current).toEqual(expected))
   })
 
-  it('never promises plaintext while OMEMO is chosen and every device key is invalid', async () => {
-    const security: ConversationSecurity = { kind: 'unusable', protocolId: 'omemo:2', displayName: 'OMEMO 2', problems: invalid }
-    expect(await stateFor(security)).toMatchObject({ kind: 'rejected', plaintextBlocked: true })
+  it('claims no known key for a first contact whose only OMEMO device has an invalid key', async () => {
+    const device = identity('1099', { trust: 'unknown', usedForEncryption: false, notUsedReason: 'invalid-key' })
+    const omemo = { protocolId: 'omemo:2', displayName: 'OMEMO 2', inUse: true, identities: [device] }
+    const { manager } = fakeManager({ kind: 'unusable', protocolId: 'omemo:2', displayName: 'OMEMO 2', problems: invalid })
+    manager.listPeerIdentities.mockResolvedValue([omemo])
+    wire({ manager, omemo: true })
+    const { result } = renderHook(() => useConversationEncryptionState(PEER, 'chat'))
+    await waitFor(() => expect(result.current).toEqual({ kind: 'rejected', reasons: invalid, groups: [omemo] }))
   })
 
   it('reports plaintext immediately, then loads saved identities and retries an unavailable list', async () => {
@@ -343,7 +355,8 @@ describe('useConversationEncryptionState', () => {
     wire({ manager })
     const hook = renderHook(() => useConversationEncryptionState(PEER, 'chat'))
     await waitFor(() => expect(hook.result.current.kind).toBe('rejected'))
-    expect(hook.result.current).toEqual({ kind: 'rejected', reasons: problems })
+    // Which method is chosen is not known, nor what happens to messages.
+    expect(hook.result.current).toEqual({ kind: 'rejected', reasons: problems, listError: { retry: expect.any(Function) } })
   })
 
   it('reports a failed question as a list error that asks again when retried', async () => {

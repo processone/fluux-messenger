@@ -249,6 +249,7 @@
             "rejectedTitle": "אישור לא תקף",
             "rejectedDescription": "איש קשר זה פרסם מפתח OpenPGP, אך האימות נכשל. ההודעות יישלחו ללא הצפנה.",
             "plaintextBlockedDescription": "לא ניתן לשלוח הודעות לאיש קשר זה כי אין לו כרגע מפתח הצפנה שמיש. Fluux לא ישלח הודעות ללא הצפנה: הוא כבר הכיר מפתח של איש הקשר. יש לבקש מאיש הקשר לפרסם מפתח תקין.",
+            "omemoUnreachableDescription": "לא ניתן לשלוח הודעות לאיש קשר זה: אף אחד ממכשירי OMEMO שלו אינו יכול לקבל אותן כעת.",
             "glanceVerified": "מאומת ומוצפן",
             "glanceEncrypted": "מוצפן, לא מאומת",
             "glanceNotEncrypted": "לא מוצפן",

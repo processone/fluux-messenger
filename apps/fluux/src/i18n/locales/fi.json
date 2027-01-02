@@ -248,6 +248,7 @@
             "rejectedTitle": "Virheellinen varmenne",
             "rejectedDescription": "Tämä yhteystieto on julkaissut OpenPGP-avaimen, mutta sen vahvistus epäonnistui. Viestit lähetetään selkokielisinä.",
             "plaintextBlockedDescription": "Tälle yhteystiedolle ei voi lähettää viestejä, koska sillä ei ole nyt käytettävissä olevaa salausavainta. Fluux ei lähetä viestejä salaamattomina: se on aiemmin tuntenut yhteystiedon avaimen. Pyydä yhteystietoa julkaisemaan kelvollinen avain.",
+            "omemoUnreachableDescription": "Tälle yhteystiedolle ei voi lähettää viestejä: yksikään sen OMEMO-laite ei voi vastaanottaa niitä nyt.",
             "glanceVerified": "Vahvistettu ja salattu",
             "glanceEncrypted": "Salattu, ei vahvistettu",
             "glanceNotEncrypted": "Ei salattu",

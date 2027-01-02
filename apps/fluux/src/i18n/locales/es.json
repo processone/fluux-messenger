@@ -250,6 +250,7 @@
             "rejectedTitle": "Certificado no válido",
             "rejectedDescription": "Este contacto ha publicado una clave OpenPGP, pero no superó la validación. Los mensajes se enviarán en texto plano.",
             "plaintextBlockedDescription": "No se pueden enviar mensajes a este contacto porque ahora no tiene ninguna clave de cifrado utilizable. Fluux no enviará mensajes sin cifrar: ya conocía una clave de este contacto. Pídele que publique una clave válida.",
+            "omemoUnreachableDescription": "No se pueden enviar mensajes a este contacto: ninguno de sus dispositivos OMEMO puede recibirlos ahora.",
             "glanceVerified": "Verificado y cifrado",
             "glanceEncrypted": "Cifrado, sin verificar",
             "glanceNotEncrypted": "Sin cifrar",

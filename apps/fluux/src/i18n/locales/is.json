@@ -248,6 +248,7 @@
             "rejectedTitle": "Ógilt vottorð",
             "rejectedDescription": "Þessi tengiliður hefur birt OpenPGP-lykil, en staðfesting mistókst. Skilaboð verða send ódulrituð.",
             "plaintextBlockedDescription": "Ekki er hægt að senda skilaboð til þessa tengiliðar því hann er ekki með nothæfan dulritunarlykil núna. Fluux sendir ekki ódulrituð skilaboð: Fluux þekkti áður lykil þessa tengiliðar. Biddu tengiliðinn um að birta gildan lykil.",
+            "omemoUnreachableDescription": "Ekki er hægt að senda skilaboð til þessa tengiliðar: ekkert af OMEMO-tækjum hans getur tekið á móti þeim núna.",
             "glanceVerified": "Staðfest og dulkóðað",
             "glanceEncrypted": "Dulkóðað, ekki staðfest",
             "glanceNotEncrypted": "Ekki dulkóðað",

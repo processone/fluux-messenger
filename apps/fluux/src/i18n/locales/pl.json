@@ -250,6 +250,7 @@
             "rejectedTitle": "Nieprawidłowy certyfikat",
             "rejectedDescription": "Ten kontakt opublikował klucz OpenPGP, ale nie przeszedł on walidacji. Wiadomości będą wysyłane jawnym tekstem.",
             "plaintextBlockedDescription": "Nie można wysyłać wiadomości do tego kontaktu, ponieważ nie ma on teraz klucza szyfrowania, którego można użyć. Fluux nie będzie wysyłać wiadomości bez szyfrowania: znał już wcześniej klucz tego kontaktu. Poproś kontakt o opublikowanie prawidłowego klucza.",
+            "omemoUnreachableDescription": "Nie można wysyłać wiadomości do tego kontaktu: żadne z jego urządzeń OMEMO nie może ich teraz odebrać.",
             "glanceVerified": "Zweryfikowane i zaszyfrowane",
             "glanceEncrypted": "Zaszyfrowane, niezweryfikowane",
             "glanceNotEncrypted": "Niezaszyfrowane",

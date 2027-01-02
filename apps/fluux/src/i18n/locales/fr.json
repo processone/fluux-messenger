@@ -249,6 +249,7 @@
             "rejectedTitle": "Certificat invalide",
             "rejectedDescription": "Ce contact a publié une clé OpenPGP, mais la validation a échoué. Les messages seront envoyés en clair.",
             "plaintextBlockedDescription": "Les messages à ce contact ne peuvent pas être envoyés, car il n'a actuellement aucune clé de chiffrement utilisable. Fluux n'enverra pas de messages en clair : il connaissait déjà une clé de ce contact. Demandez à ce contact de publier une clé valide.",
+            "omemoUnreachableDescription": "Les messages à ce contact ne peuvent pas être envoyés : aucun de ses appareils OMEMO ne peut les recevoir actuellement.",
             "glanceVerified": "Vérifié et chiffré",
             "glanceEncrypted": "Chiffré, non vérifié",
             "glanceNotEncrypted": "Non chiffré",

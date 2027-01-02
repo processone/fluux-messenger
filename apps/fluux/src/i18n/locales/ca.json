@@ -250,6 +250,7 @@
             "rejectedTitle": "Certificat no vàlid",
             "rejectedDescription": "Aquest contacte ha publicat una clau OpenPGP, però no ha superat la validació. Els missatges s'enviaran en text pla.",
             "plaintextBlockedDescription": "No es poden enviar missatges a aquest contacte perquè ara no té cap clau de xifratge utilitzable. Fluux no enviarà missatges sense xifrar: ja coneixia una clau d'aquest contacte. Demaneu-li que publiqui una clau vàlida.",
+            "omemoUnreachableDescription": "No es poden enviar missatges a aquest contacte: ara mateix no els pot rebre cap dels seus dispositius OMEMO.",
             "glanceVerified": "Verificat i xifrat",
             "glanceEncrypted": "Xifrat, no verificat",
             "glanceNotEncrypted": "No xifrat",

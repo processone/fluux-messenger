@@ -250,6 +250,7 @@
             "rejectedTitle": "Neplatný certifikát",
             "rejectedDescription": "Tento kontakt zveřejnil klíč OpenPGP, ale nepodařilo se ho ověřit. Zprávy budou odeslány jako prostý text.",
             "plaintextBlockedDescription": "Tomuto kontaktu nelze posílat zprávy, protože teď nemá žádný použitelný šifrovací klíč. Fluux nebude posílat zprávy nešifrovaně: klíč tohoto kontaktu už dříve znal. Požádejte kontakt, aby zveřejnil platný klíč.",
+            "omemoUnreachableDescription": "Tomuto kontaktu nelze posílat zprávy: žádné z jeho zařízení OMEMO je nyní nemůže přijmout.",
             "glanceVerified": "Ověřeno a šifrováno",
             "glanceEncrypted": "Šifrováno, neověřeno",
             "glanceNotEncrypted": "Nešifrováno",

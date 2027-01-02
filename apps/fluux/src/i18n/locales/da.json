@@ -248,6 +248,7 @@
             "rejectedTitle": "Ugyldigt certifikat",
             "rejectedDescription": "Denne kontakt har offentliggjort en OpenPGP-nøgle, men den bestod ikke valideringen. Beskeder sendes som klartekst.",
             "plaintextBlockedDescription": "Der kan ikke sendes beskeder til denne kontakt, fordi kontakten ikke har en brugbar krypteringsnøgle lige nu. Fluux sender ikke beskeder ukrypteret: Fluux har tidligere kendt en nøgle til kontakten. Bed kontakten om at offentliggøre en gyldig nøgle.",
+            "omemoUnreachableDescription": "Der kan ikke sendes beskeder til denne kontakt: Ingen af kontaktens OMEMO-enheder kan modtage dem lige nu.",
             "glanceVerified": "Bekræftet og krypteret",
             "glanceEncrypted": "Krypteret, ikke bekræftet",
             "glanceNotEncrypted": "Ikke krypteret",

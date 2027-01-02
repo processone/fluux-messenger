@@ -251,6 +251,7 @@
             "rejectedTitle": "Ungültiges Zertifikat",
             "rejectedDescription": "Dieser Kontakt hat einen OpenPGP-Schlüssel veröffentlicht, aber die Überprüfung ist fehlgeschlagen. Nachrichten werden im Klartext gesendet.",
             "plaintextBlockedDescription": "Nachrichten an diesen Kontakt können nicht gesendet werden, weil er derzeit keinen verwendbaren Verschlüsselungsschlüssel hat. Fluux sendet Nachrichten nicht unverschlüsselt: Fluux kannte bereits einen Schlüssel dieses Kontakts. Der Kontakt muss einen gültigen Schlüssel veröffentlichen.",
+            "omemoUnreachableDescription": "Nachrichten an diesen Kontakt können nicht gesendet werden: Keines seiner OMEMO-Geräte kann sie derzeit empfangen.",
             "glanceVerified": "Verifiziert und verschlüsselt",
             "glanceEncrypted": "Verschlüsselt, nicht verifiziert",
             "glanceNotEncrypted": "Nicht verschlüsselt",

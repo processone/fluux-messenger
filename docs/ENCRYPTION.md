@@ -200,7 +200,7 @@ messages as read; if archive coverage is incomplete, the unread count remains
 conservative until synchronization establishes it.
 
 **My contact's lock icon is not showing.**
-Their client doesn't support OpenPGP for XMPP, they haven't enabled it, or they have withdrawn their key. Nothing you can do from your side. Ask them. If the icon was there before, open the contact's **Security details**: they say whether your messages go out unencrypted or can't be sent.
+Open the contact's **Security details** first. They say whether your messages go out unencrypted or can't be sent, and offer **Try again** when Fluux couldn't read the contact's keys. If there is nothing to retry or decide there, the contact's client doesn't support OpenPGP for XMPP, they haven't enabled it, or they have withdrawn their key. Only they can change that, so ask them.
 
 **I see "OpenPGP" above a fingerprint in tooltips. What is that?**
 It's just a label so the fingerprint's purpose is clear. The number below it is the actual fingerprint you compare.

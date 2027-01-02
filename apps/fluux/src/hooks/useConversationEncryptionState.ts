@@ -44,8 +44,9 @@ export type ContactKeyGroup = PeerIdentityGroup & { retry?: () => void }
  *                     `waiting` and `pending` count them as for `encrypted`;
  *                     `listError` marks keys that could not be read, with a way
  *                     to ask again. `groups` lists the keys known meanwhile.
- *                     `plaintextBlocked`, here and in `rejected`, marks a contact the
- *                     send policy refuses to write to unencrypted.
+ *                     `plaintextBlocked`, here and in `rejected`, marks a contact whose
+ *                     OpenPGP key was known before, so the send policy refuses to write
+ *                     to them unencrypted.
  * - `listUnavailable` — sending waits for a new read; `reason` distinguishes changing registrations from unreadable keys.
  *                     Here and in `checking`, `listError` marks keys that could not be read
  *                     while another enabled method has not started.
@@ -53,6 +54,8 @@ export type ContactKeyGroup = PeerIdentityGroup & { retry?: () => void }
  *                     carries one entry per problem so the UI can explain.
  *                     `distrusted` marks a contact whose usable keys the user
  *                     all refused: nothing can be sent then.
+ *                     `listError` marks a check that could not finish, with a way to ask
+ *                     again: what happens to messages is not known then.
  * - `plaintextForced` — user has explicitly disabled encryption for
  *                     this conversation.
  * - `keyLocked`     — encryption would be used, but the local private key is
@@ -95,7 +98,7 @@ export type ConversationEncryptionState =
       plaintextBlocked?: true
     }
   | { kind: 'listUnavailable'; reason?: EncryptionUnavailableReason; groups?: ContactKeyGroup[]; retry?: () => void; listError?: { retry: () => void } }
-  | { kind: 'rejected'; reasons: EncryptionProblem[]; groups?: ContactKeyGroup[]; distrusted?: true; plaintextBlocked?: true }
+  | { kind: 'rejected'; reasons: EncryptionProblem[]; groups?: ContactKeyGroup[]; distrusted?: true; plaintextBlocked?: true; listError?: { retry: () => void } }
   | { kind: 'keyLocked'; fingerprint?: string; groups?: ContactKeyGroup[]; listError?: { retry: () => void } }
 
 /**
@@ -146,7 +149,8 @@ async function resolveState(manager: E2EEManager, peer: string, retry: () => voi
     })
   /**
    * For a contact no method can encrypt to: whether OpenPGP remembers a key of theirs, so the send
-   * policy refuses plaintext. Reads local records only. A history that cannot be read is a failed read.
+   * policy refuses plaintext. Reads local records only. A history that cannot be read adds a retry and
+   * keeps the state: a share starts no upload for a `rejected` contact.
    */
   const withHistory = async (
     state: Extract<ConversationEncryptionState, { kind: 'unsupported' | 'rejected' }>,
@@ -154,7 +158,7 @@ async function resolveState(manager: E2EEManager, peer: string, retry: () => voi
     try {
       return await manager.getPlugin('openpgp')?.hasPriorTrust?.(peer) ? { ...state, plaintextBlocked: true } : state
     } catch {
-      return listFailed
+      return { ...state, listError: { retry } }
     }
   }
   const security: ConversationSecurity = await manager.getConversationSecurity({ kind: 'direct', peer })
@@ -205,10 +209,10 @@ async function resolveState(manager: E2EEManager, peer: string, retry: () => voi
       // Keys the user refused are still the contact's keys: the protocol stays chosen
       // and refuses to send, so the conversation never falls back to plaintext.
       if (security.problems.some((p) => p.code === 'distrusted')) return { ...rejected, distrusted: true }
-      if (!groups.some((group) => group.inUse)) return withHistory(rejected)
+      if (groups.length > 0 && !groups.some((group) => group.inUse)) return withHistory(rejected)
+      if (groups.some((group) => group.inUse && group.protocolId === OMEMO_ID)) return rejected
       // OpenPGP stays chosen beside rejected certificates only while another key could not be read.
-      // Any other chosen method refuses to send to keys it cannot use.
-      return security.protocolId === 'openpgp' ? listFailed : { ...rejected, plaintextBlocked: true }
+      return { ...rejected, listError: { retry } }
     }
     case 'locked': {
       // The conversation is locked whatever the listing says; a missing group only adds a list error.

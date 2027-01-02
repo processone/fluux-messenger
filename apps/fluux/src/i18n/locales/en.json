@@ -249,6 +249,7 @@
             "rejectedTitle": "Invalid certificate",
             "rejectedDescription": "This contact has published an OpenPGP key, but it failed validation. Messages will be sent in plaintext.",
             "plaintextBlockedDescription": "Messages can't be sent to this contact because they have no usable encryption key now. Fluux won't send messages unencrypted: it knew a key for this contact before. Ask them to publish a valid key.",
+            "omemoUnreachableDescription": "Messages can't be sent to this contact: none of their OMEMO devices can receive them right now.",
             "glanceVerified": "Verified and encrypted",
             "glanceEncrypted": "Encrypted, not verified",
             "glanceNotEncrypted": "Not encrypted",

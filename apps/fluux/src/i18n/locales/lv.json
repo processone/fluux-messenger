@@ -249,6 +249,7 @@
             "rejectedTitle": "Nederīgs sertifikāts",
             "rejectedDescription": "Šis kontakts ir publicējis OpenPGP atslēgu, bet tās validācija neizdevās. Ziņojumi tiks sūtīti atklātā tekstā.",
             "plaintextBlockedDescription": "Šai kontaktpersonai nevar sūtīt ziņas, jo tai pašlaik nav izmantojamas šifrēšanas atslēgas. Fluux nesūtīs nešifrētas ziņas: tas jau iepriekš zināja šīs kontaktpersonas atslēgu. Palūdziet kontaktpersonai publicēt derīgu atslēgu.",
+            "omemoUnreachableDescription": "Šai kontaktpersonai nevar sūtīt ziņas: neviena no tās OMEMO ierīcēm pašlaik nevar tās saņemt.",
             "glanceVerified": "Pārbaudīts un šifrēts",
             "glanceEncrypted": "Šifrēts, nepārbaudīts",
             "glanceNotEncrypted": "Nešifrēts",

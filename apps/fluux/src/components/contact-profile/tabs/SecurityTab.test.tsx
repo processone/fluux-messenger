@@ -241,6 +241,18 @@ describe('SecurityTab key list', () => {
     expect(screen.getAllByTestId('identity-row')).toHaveLength(1)
   })
 
+  it('says no OMEMO device can receive when the chosen method has only invalid ones', () => {
+    renderTab({
+      kind: 'rejected', reasons: [{ id: '7', code: 'invalid-key', detail: '' }],
+      groups: [{ protocolId: 'omemo:2', displayName: 'OMEMO', inUse: true, identities: [
+        identity({ id: '7', trust: 'unknown', usedForEncryption: false, notUsedReason: 'invalid-key' }),
+      ] }],
+    })
+    expect(screen.getByText('contacts.encryption.omemoUnreachableDescription')).toBeInTheDocument()
+    expect(screen.queryByText('contacts.encryption.rejectedDescription')).not.toBeInTheDocument()
+    expect(screen.getAllByTestId('identity-row')).toHaveLength(1)
+  })
+
   it('lists the keys of a locked contact', () => {
     renderTab({ kind: 'keyLocked', groups: [{ protocolId: 'openpgp', displayName: 'OpenPGP', inUse: true, identities: [identity({ id: 'AAAA1111' })] }] })
     expect(screen.getByText('chat.encryption.keyLocked')).toBeInTheDocument()
@@ -272,6 +284,9 @@ describe('SecurityTab key list', () => {
       kind: 'rejected', reasons: [{ id: 'C', code: 'uid_mismatch', detail: 'x' }],
       groups: [{ protocolId: 'omemo:2', displayName: 'OMEMO', inUse: false, listUnavailable: true, identities: [], retry }],
     })],
+    ['rejecting its certificates while another key is unread', 'chat.encryption.rejectionCode.uid_mismatch', (retry) => ({
+      kind: 'rejected', reasons: [{ id: 'C', code: 'uid_mismatch', detail: 'x' }], listError: { retry },
+    })],
   ])('keeps the retry for unread keys beside a method %s', (_name, status, state) => {
     const retry = vi.fn()
     renderTab(state(retry))
@@ -279,6 +294,11 @@ describe('SecurityTab key list', () => {
     expect(screen.getByText('contacts.encryption.listErrorTitle')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'contacts.encryption.tryAgain' }))
     expect(retry).toHaveBeenCalledOnce()
+  })
+
+  it('does not say what happens to messages while a rejected contact’s check is unfinished', () => {
+    renderTab({ kind: 'rejected', reasons: [{ id: 'C', code: 'uid_mismatch', detail: 'x' }], listError: { retry: noop } })
+    expect(screen.queryByText(/contacts.encryption.(rejected|plaintextBlocked)Description/)).not.toBeInTheDocument()
   })
 
   it('does not say a locked contact key receives messages before the own key is unlocked', () => {

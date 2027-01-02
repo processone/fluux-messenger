@@ -248,6 +248,7 @@
             "rejectedTitle": "Negaliojantis sertifikatas",
             "rejectedDescription": "Šis kontaktas paskelbė OpenPGP raktą, tačiau jo patvirtinimas nepavyko. Pranešimai bus siunčiami atviru tekstu.",
             "plaintextBlockedDescription": "Šiam adresatui negalima siųsti žinučių, nes šiuo metu jis neturi tinkamo naudoti šifravimo rakto. „Fluux“ nesiųs nešifruotų žinučių: anksčiau jau žinojo šio adresato raktą. Paprašykite adresato paskelbti galiojantį raktą.",
+            "omemoUnreachableDescription": "Šiam adresatui negalima siųsti žinučių: dabar jų negali priimti joks jo OMEMO įrenginys.",
             "glanceVerified": "Patvirtinta ir užšifruota",
             "glanceEncrypted": "Užšifruota, nepatvirtinta",
             "glanceNotEncrypted": "Neužšifruota",

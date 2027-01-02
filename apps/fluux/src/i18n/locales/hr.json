@@ -248,6 +248,7 @@
             "rejectedTitle": "Nevažeći certifikat",
             "rejectedDescription": "Ovaj kontakt je objavio OpenPGP ključ, ali provjera valjanosti nije uspjela. Poruke će se slati u običnom tekstu.",
             "plaintextBlockedDescription": "Ovom kontaktu ne mogu se slati poruke jer trenutačno nema upotrebljiv ključ za šifriranje. Fluux neće slati nešifrirane poruke: već je poznavao ključ ovog kontakta. Zamolite kontakt da objavi valjani ključ.",
+            "omemoUnreachableDescription": "Ovom kontaktu ne mogu se slati poruke: nijedan od njegovih OMEMO uređaja trenutačno ih ne može primiti.",
             "glanceVerified": "Potvrđeno i šifrirano",
             "glanceEncrypted": "Šifrirano, nije potvrđeno",
             "glanceNotEncrypted": "Nije šifrirano",

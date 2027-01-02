@@ -248,6 +248,7 @@
             "rejectedTitle": "Érvénytelen tanúsítvány",
             "rejectedDescription": "Ez a partner közzétett egy OpenPGP kulcsot, de az érvényesítés sikertelen volt. Az üzenetek titkosítatlanul kerülnek elküldésre.",
             "plaintextBlockedDescription": "Ennek a partnernek nem küldhető üzenet, mert jelenleg nincs használható titkosítási kulcsa. A Fluux nem küld titkosítatlan üzeneteket: korábban már ismerte a partner egyik kulcsát. Kérje meg a partnert, hogy tegyen közzé érvényes kulcsot.",
+            "omemoUnreachableDescription": "Ennek a partnernek nem küldhető üzenet: jelenleg egyetlen OMEMO-eszköze sem tudja fogadni.",
             "glanceVerified": "Ellenőrzött és titkosított",
             "glanceEncrypted": "Titkosított, nem ellenőrzött",
             "glanceNotEncrypted": "Nem titkosított",

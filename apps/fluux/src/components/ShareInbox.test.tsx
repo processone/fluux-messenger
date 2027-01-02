@@ -6,16 +6,17 @@ import { setPlatformForTesting } from '@/platform'
 import { nativeShareInbox } from '@/utils/shareInbox'
 import { sharedPhoto } from '@/utils/nativePhoto'
 import { setRoomOmemo } from '@/e2ee/roomOmemoPolicy'
+import { useEncryptionSettingsStore } from '@/stores/encryptionSettingsStore'
 import { ShareInbox } from './ShareInbox'
 import type { ShareInbox as InboxAPI } from '@/utils/shareInbox'
 
-const mocks = vi.hoisted(() => ({ send: vi.fn(), upload: vi.fn(), cancelUpload: vi.fn(), toChat: vi.fn(), toRoom: vi.fn(), account: 'me@example.com', rosterLoaded: true, encryption: { kind: 'disabled' } as Record<string, unknown> }))
+const mocks = vi.hoisted(() => ({ send: vi.fn(), upload: vi.fn(), cancelUpload: vi.fn(), toChat: vi.fn(), toRoom: vi.fn(), account: 'me@example.com', rosterLoaded: true, encryption: { kind: 'disabled' } as Record<string, unknown> | null, e2ee: null as object | null }))
 vi.mock('@fluux/sdk', async (original) => ({
   ...await original<typeof import('@fluux/sdk')>(),
   getStorageScopeJid: () => mocks.account,
-  useConnectionStatus: () => ({ jid: mocks.account, isConnected: true }),
+  useConnectionStatus: () => ({ jid: mocks.account, isConnected: true, status: 'online' }),
   useChatActions: () => ({ sendMessage: mocks.send }),
-  useXMPPContext: () => ({ client: { e2ee: null } }),
+  useXMPPContext: () => ({ client: { e2ee: mocks.e2ee } }),
   roomStore: { getState: () => ({ rooms }) },
   rosterStore: { getState: () => ({ contacts, accountJid: mocks.account, isLoaded: mocks.rosterLoaded }) },
 }))
@@ -25,15 +26,22 @@ vi.mock('@fluux/sdk/react', () => ({ useRoomStore: (select: (s: unknown) => unkn
 vi.mock('@/platform/ios/shareSuggestions', () => ({ donateIOSConversation: vi.fn() }))
 vi.mock('@/hooks/useFileUpload', () => ({ useFileUpload: () => ({ isSupported: true, uploadFile: mocks.upload, cancelUpload: mocks.cancelUpload }) }))
 vi.mock('@/hooks/useNavigateToTarget', () => ({ useNavigateToTarget: () => ({ navigateToConversation: mocks.toChat, navigateToRoom: mocks.toRoom }) }))
-vi.mock('@/hooks/useConversationEncryptionState', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('@/hooks/useConversationEncryptionState')>()),
-  useConversationEncryptionState: () => mocks.encryption,
-}))
+vi.mock('@/hooks/useConversationEncryptionState', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/hooks/useConversationEncryptionState')>()
+  return {
+    ...actual,
+    // Null reads the real state from `mocks.e2ee`.
+    useConversationEncryptionState: (...args: Parameters<typeof actual.useConversationEncryptionState>) => {
+      const real = actual.useConversationEncryptionState(...args)
+      return mocks.encryption ?? real
+    },
+  }
+})
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }))
 vi.mock('./ModalShell', () => ({ ModalShell: ({ children, onClose }: { children: ReactNode; onClose: () => void }) => <div role="dialog"><button type="button" onClick={onClose}>Close</button>{children}</div> }))
 vi.mock('./ContactSelector', () => ({ ContactSelector: ({ onPick }: { onPick: (jid: string) => void }) => <button type="button" onClick={() => onPick('friend@example.com')}>Friend</button> }))
-vi.mock('./MessageComposer', () => ({ MessageComposer: ({ value, onSend, disabled, sendDisabled, pendingAttachment, uploadState }: { uploadState: { cancel: () => void }; value: string; onSend: (text: string) => void; disabled: boolean; sendDisabled: boolean; pendingAttachment: { file: File; photo?: { status: string } } | null }) => <>
-  <button type="button" disabled={disabled || sendDisabled} onClick={() => void onSend(value)}>Send {value}</button>
+vi.mock('./MessageComposer', () => ({ MessageComposer: ({ value, onSend, disabled, sendDisabled, pendingAttachment, uploadState, encryptionState }: { encryptionState: { kind: string }; uploadState: { cancel: () => void }; value: string; onSend: (text: string) => void; disabled: boolean; sendDisabled: boolean; pendingAttachment: { file: File; photo?: { status: string } } | null }) => <>
+  <button type="button" data-encryption={encryptionState.kind} disabled={disabled || sendDisabled} onClick={() => void onSend(value)}>Send {value}</button>
   <button type="button" onClick={uploadState.cancel}>Cancel upload</button>
   {pendingAttachment?.photo && <p>{pendingAttachment.photo.status} {pendingAttachment.file.name} {pendingAttachment.file.size}</p>}
 </> }))
@@ -51,6 +59,8 @@ beforeEach(() => {
   mocks.account = 'me@example.com'
   mocks.rosterLoaded = true
   mocks.encryption = { kind: 'disabled' }
+  mocks.e2ee = null
+  useEncryptionSettingsStore.setState({ openpgpEnabled: false })
   rooms = new Map()
 })
 describe('imported shares', () => {
@@ -86,6 +96,32 @@ describe('imported shares', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Friend' }))
     const send = await screen.findByRole('button', { name: 'Send https://fluux.io' })
     expect(send).toBeDisabled()
+    expect(mocks.upload).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['another key could not be read', true, () => true],
+    ['the contact’s history cannot be read', false, () => { throw new Error('unreadable') }],
+  ])('uploads nothing to a contact with a rejected certificate when %s', async (_reason, inUse, hasPriorTrust) => {
+    mocks.encryption = null
+    useEncryptionSettingsStore.setState({ openpgpEnabled: true })
+    mocks.e2ee = {
+      getPlugin: () => ({ hasPriorTrust }),
+      onConversationSecurityChanged: () => () => {},
+      getConversationSecurity: async () => ({ kind: 'unusable', protocolId: 'openpgp', displayName: 'OpenPGP', problems: [{ id: 'A', code: 'invalid-key', detail: '' }] }),
+      listPeerIdentities: async () => [{ protocolId: 'openpgp', displayName: 'OpenPGP', inUse, identities: [
+        { id: 'A', fingerprint: 'A', trust: 'unknown', usedForEncryption: false, notUsedReason: 'invalid-key', allowedDecisions: [] },
+      ] }],
+    }
+    const api = inbox()
+    vi.mocked(api.file).mockResolvedValue(new File(['x'], 'test.pdf'))
+    render(<ShareInbox api={api} />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Friend' }))
+    const send = await screen.findByRole('button', { name: 'Send https://fluux.io' })
+    await waitFor(() => expect(send).not.toHaveAttribute('data-encryption', 'checking'))
+    fireEvent.click(send)
+    await waitFor(() => expect(send).toBeDisabled())
+    expect(send).toHaveAttribute('data-encryption', 'rejected')
     expect(mocks.upload).not.toHaveBeenCalled()
   })
 

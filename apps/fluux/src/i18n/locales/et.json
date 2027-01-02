@@ -250,6 +250,7 @@
             "rejectedTitle": "Kehtetu sertifikaat",
             "rejectedDescription": "See kontakt on avaldanud OpenPGP võtme, kuid selle valideerimine ebaõnnestus. Sõnumid saadetakse selgelt loetavana.",
             "plaintextBlockedDescription": "Sellele kontaktile ei saa sõnumeid saata, sest tal pole praegu kasutatavat krüpteerimisvõtit. Fluux ei saada sõnumeid krüpteerimata: ta teadis varem selle kontakti võtit. Palu kontaktil avaldada kehtiv võti.",
+            "omemoUnreachableDescription": "Sellele kontaktile ei saa sõnumeid saata: ükski tema OMEMO-seade ei saa neid praegu vastu võtta.",
             "glanceVerified": "Kontrollitud ja krüptitud",
             "glanceEncrypted": "Krüptitud, kontrollimata",
             "glanceNotEncrypted": "Krüptimata",

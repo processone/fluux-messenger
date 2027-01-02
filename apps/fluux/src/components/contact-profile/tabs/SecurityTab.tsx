@@ -65,10 +65,10 @@ export function SecurityTab({
             <ExplanationPanel
               icon={<ShieldX className={`size-5 ${trustVisual('rejected').colorClass} flex-shrink-0`} />}
               title={t(state.distrusted ? 'contacts.encryption.distrustedTitle' : 'contacts.encryption.rejectedTitle')}
-              description={t(state.distrusted ? 'contacts.encryption.distrustedDescription'
-                : state.plaintextBlocked ? 'contacts.encryption.plaintextBlockedDescription' : 'contacts.encryption.rejectedDescription')}
+              description={rejectedExplanation(state, t)}
               tone="danger"
             />
+            {state.listError && <ListError retry={state.listError.retry} />}
             {!state.distrusted && !state.groups?.some((group) => group.identities.length > 0) && (
               <div className="space-y-2">
                 {state.reasons.map((r, i) => (
@@ -187,6 +187,18 @@ export function SecurityTab({
       </div>
     </div>
   )
+}
+
+/** What happens to messages when no key can receive them, or nothing while a check that decides it could not finish. */
+function rejectedExplanation(
+  state: Extract<ConversationEncryptionState, { kind: 'rejected' }>,
+  t: (key: string) => string,
+): string | undefined {
+  if (state.distrusted) return t('contacts.encryption.distrustedDescription')
+  if (state.listError) return undefined
+  // OMEMO stays chosen and refuses to send, whether or not a key of theirs was ever known.
+  if (state.groups?.some((group) => group.inUse && group.protocolId === OMEMO_ID)) return t('contacts.encryption.omemoUnreachableDescription')
+  return t(state.plaintextBlocked ? 'contacts.encryption.plaintextBlockedDescription' : 'contacts.encryption.rejectedDescription')
 }
 
 /**
