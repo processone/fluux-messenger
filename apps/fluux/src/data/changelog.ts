@@ -28,7 +28,7 @@ export const changelog: ChangelogEntry[] = [
     }, {
       type: 'fixed',
       items: [
-        'In demo mode, deleting a room message no longer adds a fallback notice as a new message. You can also delete a room message you just sent.',
+        'In demo mode, editing or deleting a room message no longer adds a second post.',
         'A contact’s security details show their keys and trust controls even when encryption is off for their chat, so you can decide on devices needed by a private room. If the keys cannot be loaded, the details say so and offer Try again instead of looking as if the contact had none.',
         'In a contact’s security details, turning encryption off or on, or deciding on a key, no longer moves keyboard focus out of the dialog. Press Tab to reach the updated controls.',
         'In chats and private rooms, shields on earlier OMEMO messages now reflect your current decision to verify or refuse the sender’s device when the message identifies it.',

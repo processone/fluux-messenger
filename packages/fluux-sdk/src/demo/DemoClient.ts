@@ -29,7 +29,7 @@ import type { XMPPClientConfig } from '../core/clientConfig'
 import { RoomReadMarkers } from '../core/modules/RoomReadMarkers'
 import { createDefaultStoreBindings } from '../core/defaultStoreBindings'
 import { createPresenceReader } from '../core/presenceReader'
-import { parseMessageContent, parseRetractionSignal } from '../core/modules/messagingUtils'
+import { parseCorrectionSignal, parseMessageContent, parseRetractionSignal } from '../core/modules/messagingUtils'
 import { NS_OCCUPANT_ID } from '../core/namespaces'
 import { connectionStore } from '../stores/connectionStore'
 import { chatStore } from '../stores/chatStore'
@@ -792,10 +792,8 @@ export class DemoClient extends XMPPClient {
       return
     }
 
-    // Reaction stanzas (votes, emoji reactions): Chat.sendReaction() already
-    // emits room:reactions directly after sendStanza(), so no echo needed.
-    // Returning early prevents a spurious empty message in the room.
-    if (stanza.getChild('reactions')) return
+    // The sender already applies reactions and corrections to the original row.
+    if (stanza.getChild('reactions') || parseCorrectionSignal(stanza)) return
     if (!stanza.getChild('body')) return
 
     const body = stanza.getChildText('body') ?? ''

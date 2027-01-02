@@ -65,6 +65,22 @@ describe('DemoClient groupchat echo', () => {
     expect(messages[0]).toMatchObject({ id: 'target', isRetracted: true })
   })
 
+  it('updates the original room message without echoing the edit as a second post', async () => {
+    const client = new DemoClient()
+    onTestFinished(() => { client.destroy(); roomStore.getState().reset() })
+    client.populateDemo({ self: { jid: 'you@fluux.chat', nick: 'You', domain: 'fluux.chat' },
+      contacts: [], presences: [], conversations: [], messages: new Map(), rooms: [] })
+    const roomJid = 'echo@conference.fluux.chat'
+    await client.rooms.joinRoom(roomJid, 'You')
+    await client.rooms.joinResult(roomJid)
+    const id = await client.messages.sendMessage(roomJid, 'Original post')
+
+    const [post] = roomStore.getState().messages.get(roomJid) ?? []
+    await client.messages.sendCorrection(roomJid, post, 'Edited post')
+
+    expect(roomStore.getState().messages.get(roomJid)).toMatchObject([{ id, body: 'Edited post', isEdited: true }])
+  })
+
   // The echo uses the shared receive parser, so a reply plus forward keeps its marker in frame.
   it('echoes a reply-plus-forward with the quote removed and the marker rebased to the shown body', async () => {
     const client = new DemoClient()
