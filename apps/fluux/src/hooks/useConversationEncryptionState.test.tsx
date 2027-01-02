@@ -392,6 +392,17 @@ describe('useConversationEncryptionState', () => {
     expect(encryptionSendBlock(result.current)).toBeNull()
   })
 
+  it('offers a retry on another method whose keys could not be read, and keeps the encrypted route', async () => {
+    const { manager } = fakeManager(encrypted())
+    const unread = { protocolId: 'omemo:2', displayName: 'OMEMO', inUse: false, listUnavailable: true as const, identities: [] }
+    manager.listPeerIdentities.mockResolvedValue([unread, group()])
+    wire({ manager, omemo: true })
+    const { result } = renderHook(() => useConversationEncryptionState(PEER, 'chat'))
+    await waitFor(() => expect(result.current.kind).toBe('encrypted'))
+    expect(result.current).toMatchObject({ protocolId: 'openpgp', groups: [{ ...unread, retry: expect.any(Function) }, group()] })
+    expect(result.current).not.toHaveProperty('listError')
+  })
+
   it('reports keys the SDK could not read as a list error, not as a rejected certificate', async () => {
     const state = await stateFor({ kind: 'unusable', protocolId: 'openpgp', displayName: 'OpenPGP', problems: [{ id: '', code: 'listing-failed', detail: '' }] })
     // The conversation is still encrypted: attachments must not fall back to plaintext.

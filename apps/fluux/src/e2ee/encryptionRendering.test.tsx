@@ -610,6 +610,29 @@ describe('encryption state as people see it', () => {
     expect(seen().headerButtons.length).toBeGreaterThan(0)
   })
 
+  it.each([
+    ['off', 'contacts.encryption.disabledByYouTitle'],
+    ['on', null],
+  ] as const)('a first read that fails with chat encryption %s: a list error that Try again recovers', async (mode, status) => {
+    world.announced = [A]
+    world.failListingFrom = 1
+    const e2ee = manager.current as E2EEManager
+    const probe = vi.spyOn(e2ee.getPlugin('openpgp')!, 'probePeer').mockRejectedValue(new Error('offline'))
+    if (mode === 'off') e2ee.setForcedPlaintext({ kind: 'direct', peer: PEER }, true)
+    await open()
+    const tab = screen.getByTestId('tab')
+    expect(tab.textContent).toContain('contacts.encryption.listErrorTitle')
+    expect(tab.textContent).not.toContain('contacts.encryption.notAvailableTitle')
+    if (status) expect(tab.textContent).toContain(status)
+    world.failListingFrom = null
+    probe.mockRestore()
+    fireEvent.click(within(tab).getByRole('button', { name: 'contacts.encryption.tryAgain' }))
+    await act(async () => { await new Promise((r) => setTimeout(r, 30)) })
+    expect(within(tab).getAllByTestId('identity-row')).toHaveLength(1)
+    expect(tab.textContent).not.toContain('contacts.encryption.listErrorTitle')
+    if (status) expect(tab.textContent).toContain(status)
+  })
+
   // Issue #1452: the conversation says why a contact's key receives nothing.
   describe('the held-keys notice in the conversation', () => {
     const notice = () => screen.getByTestId('notice').textContent

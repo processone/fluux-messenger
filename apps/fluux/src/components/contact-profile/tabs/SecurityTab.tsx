@@ -1,7 +1,7 @@
 import { useTranslation } from 'react-i18next'
 import { Loader2, Shield, ShieldAlert, ShieldCheck, ShieldOff, ShieldX } from 'lucide-react'
-import type { IdentityTrustDecision, PeerIdentity, PeerIdentityGroup } from '@fluux/sdk'
-import { waitsOnlyForTrustData, type ConversationEncryptionState } from '@/hooks/useConversationEncryptionState'
+import type { IdentityTrustDecision, PeerIdentity } from '@fluux/sdk'
+import { waitsOnlyForTrustData, type ContactKeyGroup, type ConversationEncryptionState } from '@/hooks/useConversationEncryptionState'
 import { trustVisual } from '@/e2ee/trustVisual'
 import { encryptionUnavailableCopy, type EncryptionUnavailableReason } from '@/e2ee/encryptionSendError'
 import { OMEMO_ID } from '@/e2ee/omemoProtocolPreference'
@@ -53,7 +53,7 @@ export function SecurityTab({
               description={t(state.distrusted ? 'contacts.encryption.distrustedDescription' : 'contacts.encryption.rejectedDescription')}
               tone="danger"
             />
-            {state.groups && state.groups.length > 0 ? (
+            {state.groups?.some((group) => group.identities.length > 0) ? (
               <IdentityGroups groups={state.groups} onDecide={onDecide} onResetSession={onResetSession} />
             ) : state.distrusted ? null : (
               <div className="space-y-2">
@@ -221,7 +221,7 @@ function IdentityGroups({
   onDecide,
   onResetSession,
 }: {
-  groups: PeerIdentityGroup[]
+  groups: ContactKeyGroup[]
   /** The own key is locked: sending needs an unlock first. */
   locked?: boolean
   plaintext?: boolean
@@ -238,7 +238,7 @@ function IdentityGroups({
 }
 
 interface IdentityGroupProps {
-  group: PeerIdentityGroup
+  group: ContactKeyGroup
   /** Mark the method in use; only useful when the contact has more than one method. */
   showInUse: boolean
   locked: boolean
@@ -260,6 +260,7 @@ function IdentityGroup({ group, showInUse, locked, plaintext, onDecide, onResetS
           </span>
         )}
       </h3>
+      {group.retry && <ListError retry={group.retry} />}
       {group.identities.map((identity) => (
         <IdentityRow key={identity.id} protocolId={group.protocolId} identity={identity} inUse={group.inUse} locked={locked} plaintext={plaintext} onDecide={onDecide} onResetSession={onResetSession} />
       ))}
