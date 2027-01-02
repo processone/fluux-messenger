@@ -113,4 +113,15 @@ describe('inconclusive backup probe', () => {
     ).toBeInTheDocument()
     expect(screen.getAllByPlaceholderText('settings.encryption.unlockPassphrasePlaceholder')).toHaveLength(2)
   })
+
+  it('names the passphrase and its confirmation by their own labels', async () => {
+    render(<UnlockEncryptionDialog client={clientWith('absent')} onClose={() => {}} />)
+
+    expect(
+      await screen.findByLabelText('settings.encryption.restorePassphraseLabel (confirm)'),
+    ).toHaveAttribute('name', 'confirm-passphrase')
+    expect(
+      screen.getByLabelText('settings.encryption.restorePassphraseLabel'),
+    ).toHaveAttribute('name', 'passphrase')
+  })
 })

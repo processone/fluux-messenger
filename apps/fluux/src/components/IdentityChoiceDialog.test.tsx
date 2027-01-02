@@ -163,6 +163,14 @@ describe('IdentityChoiceDialog', () => {
     ).toBeInTheDocument()
   })
 
+  it('names the restore passphrase field by its visible label', () => {
+    render(<IdentityChoiceDialog {...baseProps} />)
+    fireEvent.click(screen.getByText('settings.encryption.identityChoice.restoreFromServerTitle'))
+    expect(
+      screen.getByLabelText('settings.encryption.identityChoice.restorePassphraseLabel'),
+    ).toBe(screen.getByPlaceholderText('settings.encryption.identityChoice.restorePassphrasePlaceholder'))
+  })
+
   it('disables the restore submit button until a non-empty passphrase is typed', () => {
     render(<IdentityChoiceDialog {...baseProps} />)
     fireEvent.click(

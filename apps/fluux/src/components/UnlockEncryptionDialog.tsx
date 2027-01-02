@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Loader2 } from 'lucide-react'
 import type { XMPPClient } from '@fluux/sdk/core'
@@ -38,6 +38,8 @@ interface UnlockEncryptionDialogProps {
 export function UnlockEncryptionDialog({ client, onClose }: UnlockEncryptionDialogProps) {
   const { t } = useTranslation()
   const inputRef = useRef<HTMLInputElement | null>(null)
+  const passphraseId = useId()
+  const confirmPassphraseId = useId()
 
   const [passphrase, setPassphrase] = useState('')
   const [confirmPassphrase, setConfirmPassphrase] = useState('')
@@ -242,10 +244,11 @@ export function UnlockEncryptionDialog({ client, onClose }: UnlockEncryptionDial
         </div>
 
         <div className="flex-1 overflow-y-auto min-h-0 px-5">
-          <label className="block text-sm text-fluux-text mb-1">
+          <label htmlFor={passphraseId} className="block text-sm text-fluux-text mb-1">
             {t('settings.encryption.restorePassphraseLabel')}
           </label>
           <input
+            id={passphraseId}
             ref={inputRef}
             type="password"
             name="passphrase"
@@ -262,10 +265,11 @@ export function UnlockEncryptionDialog({ client, onClose }: UnlockEncryptionDial
 
           {mode === 'setup' && (
             <>
-              <label className="block text-sm text-fluux-text mb-1">
+              <label htmlFor={confirmPassphraseId} className="block text-sm text-fluux-text mb-1">
                 {t('settings.encryption.restorePassphraseLabel')} (confirm)
               </label>
               <input
+                id={confirmPassphraseId}
                 type="password"
                 name="confirm-passphrase"
                 autoComplete="section-openpgp new-password"
