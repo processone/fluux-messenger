@@ -23,6 +23,7 @@ function makeManager() {
     getAccountJid: () => 'me@example.com',
     getPlugin: (id: string) => plugins.get(id) ?? null,
     getDiagnosticLogger: () => logger,
+    onConversationSecurityChanged: vi.fn(() => () => {}),
     register: vi.fn(async (value: { descriptor: { id: string } }) => { plugins.set(value.descriptor.id, value) }),
     setForcedPlaintext: vi.fn(),
   } as unknown as E2EEManager
@@ -46,6 +47,7 @@ function makeClient(manager: E2EEManager | null) {
   return {
     client,
     ready: () => emit('e2ee:manager-ready'),
+    status: () => emit('connection:status', { status: 'offline' }),
     connected: (jid = 'me@example.com/resource') => emit('connection:authenticated', { jid }),
   }
 }
@@ -77,6 +79,18 @@ describe('useE2EEPluginRegistration', () => {
     expect(useEncryptionSettingsStore.getState().pluginRegisteredAt).toBe(1)
     act(ready)
     expect(manager.register).toHaveBeenCalledTimes(1)
+  })
+
+  it('detaches the trust view when the session loses its manager', async () => {
+    const manager = makeManager()
+    const detach = vi.fn()
+    vi.mocked(manager.onConversationSecurityChanged).mockReturnValue(detach)
+    const { client, status } = makeClient(manager)
+    renderHook(() => useE2EEPluginRegistration(client, async () => {}))
+    await waitFor(() => expect(manager.onConversationSecurityChanged).toHaveBeenCalled())
+    client.e2ee = null
+    act(status)
+    expect(detach).toHaveBeenCalledOnce()
   })
 
   it('registers immediately when the manager exists before subscribing', async () => {

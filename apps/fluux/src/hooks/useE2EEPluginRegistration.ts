@@ -2,6 +2,7 @@ import { useCallback, useEffect, useSyncExternalStore } from 'react'
 import { getBareJid, getStorageScopeJid, type E2EEManager } from '@fluux/sdk'
 import type { XMPPClient } from '@fluux/sdk/core'
 import { registerE2EEPlugins } from '@/e2ee/registerPlugins'
+import { setOmemoMessageTrustManager } from '@/e2ee/omemoMessageTrustView'
 import { endOmemoSleep, pauseOmemoMaintenance, registerOmemo } from '@/e2ee/registerOmemo'
 import { knownSealedAccountIdentity, onSealedAccountIdentityResolved, prepareAccountEncryption } from '@/e2ee/sealedAccountIdentity'
 import { supportsOmemoEndpoint } from '@/e2ee/omemoAvailability'
@@ -12,12 +13,18 @@ export function useE2EEPluginRegistration(
   client: XMPPClient,
   onRegistered: (manager: E2EEManager) => Promise<void>,
 ): void {
-  const subscribe = useCallback(
-    (onChange: () => void) => client.subscribe('e2ee:manager-ready', onChange),
-    [client],
-  )
+  const subscribe = useCallback((onChange: () => void) => {
+    const ready = client.subscribe('e2ee:manager-ready', onChange)
+    const status = client.subscribe('connection:status', onChange)
+    return () => { ready(); status() }
+  }, [client])
   const getManager = useCallback(() => client.e2ee, [client])
   const manager = useSyncExternalStore(subscribe, getManager, () => null)
+
+  useEffect(() => {
+    setOmemoMessageTrustManager(manager)
+    return () => setOmemoMessageTrustManager(null)
+  }, [manager])
 
   useEffect(() => {
     if (!manager || client.e2ee !== manager || !supportsOmemoEndpoint()) return

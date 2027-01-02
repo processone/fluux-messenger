@@ -38,8 +38,8 @@ function decisionFor(
  * `untrusted` otherwise). There is no peer to verify out of band, so for own
  * messages we trust the baked value verbatim.
  *
- * The live check applies to OpenPGP messages only; a message from any other
- * protocol shows the trust its plugin baked, whatever the OpenPGP decisions.
+ * This resolver applies the live OpenPGP decisions only to OpenPGP messages.
+ * OMEMO rows resolve their authenticated device through their own trust view.
  *
  * @param securityContext - the message's baked security context, if encrypted
  * @param decisions - the user's decision about each OpenPGP key of the sender

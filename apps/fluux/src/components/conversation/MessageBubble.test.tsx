@@ -8,7 +8,8 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, fireEvent, act, within, waitFor } from '@testing-library/react'
 import { MessageBubble, buildReplyContext, type MessageBubbleProps } from './MessageBubble'
 import { RoomToolbarGate } from './RoomToolbarGate'
-import * as sdk from '@fluux/sdk'
+import type { E2EEManager } from '@fluux/sdk'
+import { setOmemoMessageTrustManager } from '@/e2ee/omemoMessageTrustView'
 import type { BaseMessage } from '@fluux/sdk'
 import { useExpandedMessagesStore } from '@/stores/expandedMessagesStore'
 import { useWrappedCodeBlocksStore } from '@/stores/wrappedCodeBlocksStore'
@@ -25,8 +26,11 @@ const omemoSecurity = vi.hoisted(() => {
     trust: 'tofu' as 'tofu' | 'verified' | 'untrusted',
     listeners: new Set<(peer: string | null) => void>(),
     decisions: new Map<string, 'tofu' | 'verified' | 'untrusted'>(),
+    available: true,
   }
+  const plugin = {}
   const manager = {
+    getPlugin: () => state.available ? plugin : null,
     getAccountJid: () => 'me@example.com',
     getOwnFingerprint: async () => 'own-key',
     getMessageTrust: async (context: { authenticatedDevice: { fingerprint: string } }) => state.decisions.get(context.authenticatedDevice.fingerprint) ?? state.trust,
@@ -35,12 +39,10 @@ const omemoSecurity = vi.hoisted(() => {
       return () => { state.listeners.delete(listener) }
     },
   }
-  return { ...state, manager, client: { e2ee: manager, subscribe: () => () => {} }, state }
+  return { ...state, manager, state }
 })
-beforeEach(() => {
-  vi.spyOn(sdk, 'useXMPPContext').mockReturnValue({ client: omemoSecurity.client } as unknown as ReturnType<typeof sdk.useXMPPContext>)
-})
-afterEach(() => { vi.mocked(sdk.useXMPPContext).mockRestore() })
+beforeEach(() => { setOmemoMessageTrustManager(omemoSecurity.manager as unknown as E2EEManager) })
+afterEach(() => { setOmemoMessageTrustManager(null); omemoSecurity.state.available = true })
 
 const haptic = vi.hoisted(() => vi.fn())
 vi.mock('@/platform/ios/haptics', () => ({ iosHaptic: haptic }))
@@ -898,14 +900,98 @@ describe('MessageBubble', () => {
       const { container } = render(<MessageBubble {...createDefaultProps({ message })} />)
       const trust = (value: string) => container.querySelector(`[aria-label="Encrypted with omemo:2, trust ${value}"]`)
       await waitFor(() => expect(trust('tofu')).not.toBeNull())
-      for (const decision of ['verified', 'untrusted'] as const) {
-        act(() => {
-          omemoSecurity.state.trust = decision
-          omemoSecurity.listeners.forEach(listener => listener(peer))
-        })
-        await waitFor(() => expect(trust(decision)).not.toBeNull())
-      }
+      act(() => {
+        omemoSecurity.state.trust = 'verified'
+        omemoSecurity.listeners.forEach(listener => listener(peer))
+      })
+      await waitFor(() => expect(trust('verified')).not.toBeNull())
+      let answer!: (value: 'untrusted') => void
+      const pending = new Promise<'untrusted'>(resolve => { answer = resolve })
+      const lookup = vi.spyOn(omemoSecurity.manager, 'getMessageTrust').mockReturnValueOnce(pending)
+      act(() => { omemoSecurity.listeners.forEach(listener => listener(peer)) })
+      expect(trust('verified')).not.toBeNull()
+      expect(trust('untrusted')).toBeNull()
+      await act(async () => { answer('untrusted'); await pending })
+      await waitFor(() => expect(trust('untrusted')).not.toBeNull())
+      lookup.mockRestore()
     })
+  })
+
+  it('keeps the stored trusted shield until a refusal lookup answers', async () => {
+    let answer!: (trust: 'untrusted') => void
+    const pending = new Promise<'untrusted'>(resolve => { answer = resolve })
+    const lookup = vi.spyOn(omemoSecurity.manager, 'getMessageTrust').mockReturnValue(pending)
+    const peer = 'alice@example.com'
+    const message = createTestMessage({ securityContext: { protocolId: 'omemo:2', trust: 'tofu',
+      authenticatedDevice: { jid: peer, deviceId: '1', fingerprint: 'key-1' } } })
+    const { container } = render(<MessageBubble {...createDefaultProps({ message })} />)
+    const trust = (value: string) => container.querySelector(`[aria-label="Encrypted with omemo:2, trust ${value}"]`)
+    expect(trust('tofu')).not.toBeNull()
+    expect(trust('untrusted')).toBeNull()
+    await act(async () => { answer('untrusted'); await pending })
+    await waitFor(() => expect(trust('untrusted')).not.toBeNull())
+    lookup.mockRestore()
+  })
+
+  it('keeps the stored trusted shield when no manager is available', () => {
+    setOmemoMessageTrustManager(null)
+    const message = createTestMessage({ securityContext: { protocolId: 'omemo:2', trust: 'verified',
+      authenticatedDevice: { jid: 'alice@example.com', deviceId: '1', fingerprint: 'key-1' } } })
+    const { container } = render(<MessageBubble {...createDefaultProps({ message })} />)
+    expect(container.querySelector('[aria-label="Encrypted with omemo:2, trust tofu"]')).not.toBeNull()
+    expect(container.querySelector('[aria-label="Encrypted with omemo:2, trust untrusted"]')).toBeNull()
+  })
+
+  it('does not query an unavailable OMEMO plugin', () => {
+    omemoSecurity.state.available = false
+    const lookup = vi.spyOn(omemoSecurity.manager, 'getMessageTrust')
+    const message = createTestMessage({ securityContext: { protocolId: 'omemo:2', trust: 'verified',
+      authenticatedDevice: { jid: 'alice@example.com', deviceId: '1', fingerprint: 'key-1' } } })
+    const { container } = render(<MessageBubble {...createDefaultProps({ message })} />)
+    expect(container.querySelector('[aria-label="Encrypted with omemo:2, trust tofu"]')).not.toBeNull()
+    expect(lookup).not.toHaveBeenCalled()
+    lookup.mockRestore()
+  })
+
+  it('falls back without warning when the OMEMO plugin is turned off', async () => {
+    omemoSecurity.state.trust = 'verified'
+    const message = createTestMessage({ securityContext: { protocolId: 'omemo:2', trust: 'verified',
+      authenticatedDevice: { jid: 'alice@example.com', deviceId: '1', fingerprint: 'key-1' } } })
+    const { container } = render(<MessageBubble {...createDefaultProps({ message })} />)
+    await waitFor(() => expect(container.querySelector('[aria-label="Encrypted with omemo:2, trust verified"]')).not.toBeNull())
+    const lookup = vi.spyOn(omemoSecurity.manager, 'getMessageTrust')
+    act(() => {
+      omemoSecurity.state.available = false
+      omemoSecurity.listeners.forEach(listener => listener(null))
+    })
+    expect(container.querySelector('[aria-label="Encrypted with omemo:2, trust tofu"]')).not.toBeNull()
+    expect(container.querySelector('[aria-label="Encrypted with omemo:2, trust untrusted"]')).toBeNull()
+    expect(lookup).not.toHaveBeenCalled()
+    lookup.mockRestore()
+    omemoSecurity.state.trust = 'tofu'
+  })
+
+  it('shares one lookup across rows and their group headers', async () => {
+    const context = { protocolId: 'omemo:2', trust: 'tofu' as const,
+      authenticatedDevice: { jid: 'alice@example.com', deviceId: '1', fingerprint: 'key-1' } }
+    const lookup = vi.spyOn(omemoSecurity.manager, 'getMessageTrust')
+    const props = createDefaultProps({ message: createTestMessage({ securityContext: context }), groupSecurityContext: context })
+    render(<><MessageBubble {...props} /><MessageBubble {...props} /></>)
+    await waitFor(() => expect(lookup).toHaveBeenCalledTimes(1))
+    act(() => { omemoSecurity.listeners.forEach(listener => listener('alice@example.com')) })
+    await waitFor(() => expect(lookup).toHaveBeenCalledTimes(2))
+    lookup.mockRestore()
+  })
+
+  it('keeps the open message menu when sender device identity arrives', () => {
+    const context = { protocolId: 'omemo:2', trust: 'tofu' as const }
+    const props = createDefaultProps({ message: createTestMessage({ securityContext: context }) })
+    const { rerender } = render(<MessageBubble {...props} />)
+    fireEvent.contextMenu(screen.getByText('Hello, world!'))
+    expect(screen.getByRole('menu', { name: 'chat.moreOptions' })).toBeInTheDocument()
+    rerender(<MessageBubble {...props} message={createTestMessage({ securityContext: { ...context,
+      authenticatedDevice: { jid: 'alice@example.com', deviceId: '1', fingerprint: 'key-1' } } })} />)
+    expect(screen.getByRole('menu', { name: 'chat.moreOptions' })).toBeInTheDocument()
   })
 
   it('does not restore a stale verified result after a refusal', async () => {
