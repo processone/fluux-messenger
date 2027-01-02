@@ -646,6 +646,7 @@ export function LoginScreen({ claimConnection }: LoginScreenProps) {
               id="jid"
               name="username"
               type="text"
+              inputMode="email"
               autoComplete="username"
               autoCapitalize="none"
               autoCorrect="off"
@@ -781,6 +782,7 @@ export function LoginScreen({ claimConnection }: LoginScreenProps) {
               <TextInput
                 id="server"
                 type="text"
+                inputMode="url"
                 autoCapitalize="none"
                 autoCorrect="off"
                 spellCheck={false}
