@@ -1,4 +1,6 @@
+import { xml, type Element } from '@xmpp/client'
 import { describe, it, expect, onTestFinished } from 'vitest'
+import { NS_FALLBACK, NS_RETRACT } from '../core/namespaces'
 import { DemoClient } from './DemoClient'
 import { roomStore } from '../stores/roomStore'
 
@@ -30,7 +32,37 @@ describe('DemoClient groupchat echo', () => {
     const id = await client.messages.sendMessage(roomJid, 'Hello room!')
     const messages = roomStore.getState().messages.get(roomJid) ?? []
     expect(messages).toHaveLength(1)
-    expect(messages[0]).toMatchObject({ id, body: 'Hello room!', isOutgoing: true })
+    expect(messages[0]).toMatchObject({ id, stanzaId: expect.any(String), body: 'Hello room!', isOutgoing: true })
+  })
+
+  it.each([true, false])('applies a reflected retraction without adding a row (fallback: %s)', async (withFallback) => {
+    const client = new class extends DemoClient {
+      sendForEcho(stanza: Element) { return this.beginStanzaSend(stanza) }
+    }()
+    onTestFinished(() => {
+      client.destroy()
+      roomStore.getState().reset()
+    })
+    client.populateDemo({ self: { jid: 'you@fluux.chat', nick: 'You', domain: 'fluux.chat' },
+      contacts: [], presences: [], conversations: [], messages: new Map(), rooms: [] })
+    const roomJid = 'echo@conference.fluux.chat'
+    await client.rooms.joinRoom(roomJid, 'You')
+    await client.rooms.joinResult(roomJid)
+    const timestamp = new Date()
+    client.emitSDK('room:message', { roomJid, isLiveArrival: false, message: {
+      type: 'groupchat', roomJid, id: 'target', stanzaId: 'room-archive-id',
+      originId: undefined, occupantId: undefined, from: `${roomJid}/You`, nick: 'You',
+      timestamp, body: 'Delete this post', isOutgoing: true,
+    } })
+
+    await client.sendForEcho(xml('message', { to: roomJid, type: 'groupchat', id: 'retraction' },
+      xml('retract', { xmlns: NS_RETRACT, id: 'room-archive-id' }),
+      ...(withFallback ? [xml('body', {}, 'Retraction fallback'), xml('fallback', { xmlns: NS_FALLBACK, for: NS_RETRACT })] : []),
+    ))
+
+    const messages = roomStore.getState().messages.get(roomJid) ?? []
+    expect.soft(messages).toHaveLength(1)
+    expect(messages[0]).toMatchObject({ id: 'target', isRetracted: true })
   })
 
   // The echo uses the shared receive parser, so a reply plus forward keeps its marker in frame.

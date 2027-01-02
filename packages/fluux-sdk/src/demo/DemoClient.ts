@@ -29,7 +29,8 @@ import type { XMPPClientConfig } from '../core/clientConfig'
 import { RoomReadMarkers } from '../core/modules/RoomReadMarkers'
 import { createDefaultStoreBindings } from '../core/defaultStoreBindings'
 import { createPresenceReader } from '../core/presenceReader'
-import { parseMessageContent } from '../core/modules/messagingUtils'
+import { parseMessageContent, parseRetractionSignal } from '../core/modules/messagingUtils'
+import { NS_OCCUPANT_ID } from '../core/namespaces'
 import { connectionStore } from '../stores/connectionStore'
 import { chatStore } from '../stores/chatStore'
 import { roomStore } from '../stores/roomStore'
@@ -780,13 +781,23 @@ export class DemoClient extends XMPPClient {
     const room = roomStore.getState().getRoom(roomJid)
     if (!room) return
 
+    const nick = room.nickname
+    const retraction = parseRetractionSignal(stanza)
+    if (retraction) {
+      const occupantId = room.selfOccupant?.occupantId
+      this.messages.handle(xml('message', { from: `${roomJid}/${nick}`, type: 'groupchat' },
+        xml('retract', retraction.el.attrs),
+        ...(occupantId ? [xml('occupant-id', { xmlns: NS_OCCUPANT_ID, id: occupantId })] : []),
+      ))
+      return
+    }
+
     // Reaction stanzas (votes, emoji reactions): Chat.sendReaction() already
     // emits room:reactions directly after sendStanza(), so no echo needed.
     // Returning early prevents a spurious empty message in the room.
     if (stanza.getChild('reactions')) return
     if (!stanza.getChild('body')) return
 
-    const nick = room.nickname
     const body = stanza.getChildText('body') ?? ''
     // A stanza without an id attribute must not echo an id-less message —
     // `RoomMessage.id` is a string invariant the UI relies on (row keys, dedup).
@@ -808,7 +819,8 @@ export class DemoClient extends XMPPClient {
     const message: RoomMessage = {
       type: 'groupchat',
       id,
-      stanzaId: undefined,
+      // Public retractions must name the archive ID assigned by the room.
+      stanzaId: generateUUID(),
       originId: id,
       roomJid,
       from: `${roomJid}/${nick}`,
