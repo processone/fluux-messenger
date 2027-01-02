@@ -48,7 +48,7 @@ describe('UnlockEncryptionDialog remember checkbox', () => {
     const onClose = vi.fn()
     render(<UnlockEncryptionDialog client={makeClient(unlock)} onClose={onClose} />)
 
-    fireEvent.change(await screen.findByPlaceholderText('settings.encryption.restorePassphrasePlaceholder'), {
+    fireEvent.change(await screen.findByPlaceholderText('settings.encryption.unlockPassphrasePlaceholder'), {
       target: { value: 'my-passphrase' },
     })
     fireEvent.click(screen.getByLabelText('settings.encryption.rememberPassphrase'))
@@ -63,7 +63,7 @@ describe('UnlockEncryptionDialog remember checkbox', () => {
     const unlock = vi.fn().mockResolvedValue({ recovered: false })
     render(<UnlockEncryptionDialog client={makeClient(unlock)} onClose={vi.fn()} />)
 
-    fireEvent.change(await screen.findByPlaceholderText('settings.encryption.restorePassphrasePlaceholder'), {
+    fireEvent.change(await screen.findByPlaceholderText('settings.encryption.unlockPassphrasePlaceholder'), {
       target: { value: 'my-passphrase' },
     })
     fireEvent.click(screen.getByText('settings.encryption.unlockAction'))
@@ -99,6 +99,7 @@ describe('inconclusive backup probe', () => {
     expect(
       screen.queryByText('settings.encryption.unlockDialogSetupTitle'),
     ).not.toBeInTheDocument()
+    expect(screen.getByPlaceholderText('settings.encryption.restorePassphrasePlaceholder')).toBeInTheDocument()
   })
 
   it('offers setup when the server confirms there is no backup', async () => {
@@ -110,5 +111,6 @@ describe('inconclusive backup probe', () => {
     expect(
       await screen.findByText('settings.encryption.unlockDialogSetupTitle'),
     ).toBeInTheDocument()
+    expect(screen.getAllByPlaceholderText('settings.encryption.unlockPassphrasePlaceholder')).toHaveLength(2)
   })
 })
