@@ -690,6 +690,7 @@
         "me": "Me",
         "you": "You",
         "messageTo": "Message {{name}}",
+        "searchInConversation": "Search in conversation",
         "messageRoom": "Message #{{name}}",
         "editMessage": "Edit message",
         "failedToSendMessage": "Failed to send message",
@@ -710,6 +711,7 @@
             "sendOriginal": "Send the original"
         },
         "reply": "Reply",
+        "replyingTo": "Replying to {{name}}",
         "copyMessage": "Copy text",
         "replyQuoteHiddenEncrypted": "Quote hidden: the original was encrypted",
         "forwardMessageLink": "Forward message",
@@ -815,6 +817,9 @@
         "showLess": "Show less",
         "wrapLines": "Wrap lines",
         "unwrapLines": "Stop wrapping lines",
+        "copyCode": "Copy code",
+        "codeCopied": "Copied!",
+        "expandCode": "Expand code",
         "deliveryFailed": "Message not delivered",
         "deliveryUnconfirmed": "Delivery unconfirmed",
         "viewError": "View error",
@@ -900,6 +905,19 @@
                     "introduced": "introduced",
                     "untrusted": "unverified",
                     "rejected": "REJECTED: invalid signature"
+                },
+                "note": {
+                    "notDecrypted": "Could not decrypt",
+                    "malformed": "Could not decrypt (malformed)",
+                    "notAddressed": "Could not decrypt (not-addressed)",
+                    "sessionRepair": "Could not decrypt (session needs repair)",
+                    "signatureFailed": "Signature did not verify",
+                    "signatureFailedForKey": "Signature did not verify against sender key",
+                    "senderKeyMissing": "Sender key not cached — signature not checked",
+                    "signerNotAccepted": "Signature verified but signer is not in the eligible key set",
+                    "recheckFailed": "Re-verification failed",
+                    "signcryptSignatureFailed": "signcrypt signature did not verify against available sender key",
+                    "signcryptSignatureMissing": "signcrypt message contains no signature"
                 }
             },
             "couldNotDecryptKeyUnavailable": "Encrypted to a key this device doesn't have",
@@ -1748,6 +1766,8 @@
         "showSent": "Show sent packets only",
         "showType": "Show {{type}}",
         "hideType": "Hide {{type}}",
+        "entryTypeEvents": "events",
+        "entryTypePackets": "{{type}} packets",
         "goToLive": "Resume autoscroll",
         "invalidXml": "Invalid XML stanza",
         "failedToSend": "Failed to send"

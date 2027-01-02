@@ -1,4 +1,5 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import i18n from 'i18next'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { consoleStore } from '@fluux/sdk'
 import { useToastStore } from '@/stores/toastStore'
@@ -109,5 +110,27 @@ it.each([
   } finally {
     if (descriptor) Object.defineProperty(document, 'execCommand', descriptor)
     else Reflect.deleteProperty(document, 'execCommand')
+  }
+})
+
+it('names the filtered entries in the filter tooltips through the translations', async () => {
+  i18n.addResourceBundle('fr', 'translation', { console: {
+    hideType: 'Masquer {{type}}', entryTypeEvents: 'les événements', entryTypePackets: 'les paquets {{type}}',
+  } }, true)
+  await i18n.changeLanguage('fr')
+  vi.useFakeTimers()
+  try {
+    consoleStore.getState().setOpen(true)
+    render(<XmppConsole />)
+    const tooltipOf = (name: string) => {
+      fireEvent.mouseEnter(screen.getByRole('button', { name }).parentElement!)
+      act(() => { vi.advanceTimersByTime(1000) })
+      return screen.getAllByRole('tooltip').map((tooltip) => tooltip.textContent)
+    }
+    expect(tooltipOf('iq')).toContain('Masquer les paquets iq')
+    expect(tooltipOf('event')).toContain('Masquer les événements')
+  } finally {
+    vi.useRealTimers()
+    await i18n.changeLanguage('en')
   }
 })
