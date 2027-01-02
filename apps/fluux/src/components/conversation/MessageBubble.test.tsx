@@ -1049,10 +1049,10 @@ describe('MessageBubble', () => {
   it('keeps the local room sender device at its original trust', async () => {
     omemoSecurity.state.trust = 'untrusted'
     const message = createTestMessage({ type: 'groupchat', isOutgoing: true,
-      securityContext: { protocolId: 'omemo:2', trust: 'tofu',
+      securityContext: { protocolId: 'omemo:2', trust: 'verified',
         authenticatedDevice: { jid: 'me@example.com', deviceId: 'local', fingerprint: 'own-key' } } })
     const { container } = render(<MessageBubble {...createDefaultProps({ message })} />)
-    await waitFor(() => expect(container.querySelector('[aria-label="Encrypted with omemo:2, trust tofu"]')).not.toBeNull())
+    await waitFor(() => expect(container.querySelector('[aria-label="Encrypted with omemo:2, trust verified"]')).not.toBeNull())
     omemoSecurity.state.trust = 'tofu'
   })
 
