@@ -55,6 +55,19 @@ function eraseNotKeptKey() {
   return platform().os === 'windows' ? 'login.keychainEraseNotKeptWindows' : 'login.keychainEraseNotKept'
 }
 
+function rememberMeHintKey(usesKeychain: boolean) {
+  if (!usesKeychain) return 'login.staySignedIn'
+
+  switch (platform().os) {
+    case 'android': return 'login.protectedByAndroidKeystore'
+    case 'windows': return 'login.storedInWindowsCredentialManager'
+    case 'linux': return 'login.storedViaSecretService'
+    case 'ios':
+    case 'macos': return 'login.storedInKeychain'
+    default: return 'login.staySignedIn'
+  }
+}
+
 /**
  * Display label for a link-supplied custom server, shown in the calm note.
  * Returns the URL host when parseable (e.g. `tls://chat.example.com:5223` ->
@@ -745,7 +758,7 @@ export function LoginScreen({ claimConnection }: LoginScreenProps) {
               <span>
                 {t('login.rememberMe')}
                 <span className="block sm:inline sm:ms-1 text-xs text-fluux-muted">
-                  {t(usesKeychain ? 'login.storedInKeychain' : 'login.staySignedIn')}
+                  {t(rememberMeHintKey(usesKeychain))}
                 </span>
               </span>
             </label>
