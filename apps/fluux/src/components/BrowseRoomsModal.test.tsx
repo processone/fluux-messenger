@@ -372,6 +372,16 @@ describe('BrowseRoomsModal', () => {
       expect(screen.getByPlaceholderText('rooms.customMucPlaceholder')).toBeInTheDocument()
     })
 
+    it('names the custom service input by the service label', async () => {
+      render(<BrowseRoomsModal onClose={mockOnClose} />)
+      await act(async () => {})
+
+      fireEvent.change(screen.getByRole('combobox', { name: 'rooms.mucService' }), { target: { value: '__custom__' } })
+
+      expect(screen.getByRole('textbox', { name: 'rooms.mucService' }))
+        .toHaveAttribute('placeholder', 'rooms.customMucPlaceholder')
+    })
+
     it('should fetch rooms from custom service when submitted', async () => {
       render(<BrowseRoomsModal onClose={mockOnClose} />)
 

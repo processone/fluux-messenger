@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { useCallback, useId, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Sun, Moon, Monitor, Upload, Trash2, Pencil, Plus, RotateCcw } from 'lucide-react'
 import { useSettingsStore, type ThemeMode, type DensityMode } from '@/stores/settingsStore'
@@ -130,6 +130,8 @@ function SnippetEditorModal({
   onSave: (filename: string, css: string) => void
 }) {
   const { t } = useTranslation()
+  const nameId = useId()
+  const cssId = useId()
   const [name, setName] = useState(snippet?.filename ?? 'custom.css')
   const [css, setCss] = useState(snippet?.css ?? '')
 
@@ -144,8 +146,9 @@ function SnippetEditorModal({
       <div className="p-4 space-y-4">
         {/* Name field */}
         <div className="space-y-1">
-          <label className="text-xs font-medium text-fluux-muted">{t('settings.snippetName')}</label>
+          <label htmlFor={nameId} className="text-xs font-medium text-fluux-muted">{t('settings.snippetName')}</label>
           <TextInput
+            id={nameId}
             type="text"
             value={name}
             onChange={(e) => setName(e.target.value)}
@@ -156,8 +159,9 @@ function SnippetEditorModal({
 
         {/* CSS editor */}
         <div className="space-y-1">
-          <label className="text-xs font-medium text-fluux-muted">CSS</label>
+          <label htmlFor={cssId} className="text-xs font-medium text-fluux-muted">CSS</label>
           <TextArea
+            id={cssId}
             value={css}
             onChange={(e) => setCss(e.target.value)}
             className="w-full h-48 px-3 py-2 text-sm font-mono bg-fluux-bg text-fluux-text rounded-lg border border-fluux-hover outline-none resize-y"

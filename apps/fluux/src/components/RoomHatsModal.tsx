@@ -7,7 +7,7 @@
  *
  * Owner-only: visibility is enforced by the caller (RoomHeader).
  */
-import { useState, useEffect, useRef, useCallback } from 'react'
+import { useState, useEffect, useId, useRef, useCallback } from 'react'
 import { TextInput } from './ui/TextInput'
 import { useTranslation } from 'react-i18next'
 import type { Room, Hat } from '@fluux/sdk'
@@ -61,6 +61,7 @@ function getHatColors(hat: { uri: string; hue?: number }) {
 
 export function RoomHatsModal({ room, onClose }: RoomHatsModalProps) {
   const { t } = useTranslation()
+  const formId = useId()
   const { listHats, createHat, destroyHat, listHatAssignments, assignHat, unassignHat } = useRoomModeration()
   const addToast = useToastStore((s) => s.addToast)
 
@@ -457,8 +458,9 @@ export function RoomHatsModal({ room, onClose }: RoomHatsModalProps) {
         <div className="px-4 py-3 border-t border-fluux-hover space-y-2">
           <div className="flex items-end gap-2">
             <div className="flex-1 space-y-1">
-              <label className="block text-xs text-fluux-muted">{t('rooms.hatTitle')}</label>
+              <label htmlFor={`${formId}-title`} className="block text-xs text-fluux-muted">{t('rooms.hatTitle')}</label>
               <TextInput
+                id={`${formId}-title`}
                 type="text"
                 value={newTitle}
                 onChange={(e) => setNewTitle(e.target.value)}
@@ -471,8 +473,9 @@ export function RoomHatsModal({ room, onClose }: RoomHatsModalProps) {
           </div>
           <div className="flex items-end gap-2">
             <div className="flex-1 space-y-1">
-              <label className="block text-xs text-fluux-muted">{t('rooms.hatUri')}</label>
+              <label htmlFor={`${formId}-uri`} className="block text-xs text-fluux-muted">{t('rooms.hatUri')}</label>
               <TextInput
+                id={`${formId}-uri`}
                 type="text"
                 value={newUri}
                 onChange={(e) => setNewUri(e.target.value)}
@@ -501,7 +504,7 @@ export function RoomHatsModal({ room, onClose }: RoomHatsModalProps) {
           {/* Hue slider with live preview */}
           <div className="space-y-1.5">
             <div className="flex items-center justify-between">
-              <label className="text-xs text-fluux-muted">{t('rooms.hatHue')}</label>
+              <label htmlFor={`${formId}-hue`} className="text-xs text-fluux-muted">{t('rooms.hatHue')}</label>
               {/* Live preview badge */}
               {(newTitle.trim() || newUri.trim()) && (
                 <span
@@ -517,6 +520,7 @@ export function RoomHatsModal({ room, onClose }: RoomHatsModalProps) {
             </div>
             <div className="flex items-center gap-2">
               <input
+                id={`${formId}-hue`}
                 type="range"
                 min="0"
                 max="360"
