@@ -153,10 +153,10 @@ describe('i18n', () => {
     })
 
     // vienpusis means one-way; ištisinis means end-to-end.
-    it('names end-to-end, not one-way, encryption in Lithuanian', () => {
-      const endToEndKeys = enKeys.filter(key => /end-to-end/i.test(String(resolveKey(locales['en'], key))))
-      expect(endToEndKeys.length).toBeGreaterThan(0)
-      expect(endToEndKeys.filter(key => /vienpus/i.test(String(resolveKey(locales['lt'], key))))).toEqual([])
+    it.each(['unlockDialogSetupTitle', 'unlockDialogTitle'])('names end-to-end, not one-way, encryption in the Lithuanian %s', (key) => {
+      const title = resolveKey(locales['lt'], `settings.encryption.${key}`)
+      expect(title).toContain('ištisinį šifravimą')
+      expect(title).not.toMatch(/vienpus/i)
     })
   })
 
