@@ -222,9 +222,20 @@ describe('useConversationEncryptionState', () => {
     expect(await stateFor(security)).toEqual({ kind: 'unsupported' })
   })
 
-  it('loads contact identities while chat encryption is off', async () => {
-    const state = await stateFor({ kind: 'plaintextForced' })
-    expect(state).toMatchObject({ kind: 'plaintextForced', groups: [{ ...group(), inUse: false }] })
+  it('reports plaintext immediately, then loads saved identities and retries an unavailable list', async () => {
+    const { manager } = fakeManager({ kind: 'plaintextForced' })
+    let finish!: (groups: PeerIdentityGroup[]) => void
+    const pending = new Promise<PeerIdentityGroup[]>((resolve) => { finish = resolve })
+    const saved = [{ ...group(), inUse: false, listUnavailable: true as const }]
+    manager.listPeerIdentities.mockReturnValueOnce(pending).mockResolvedValue(saved)
+    wire({ manager })
+    const { result } = renderHook(() => useConversationEncryptionState(PEER, 'chat'))
+    await waitFor(() => expect(result.current).toMatchObject({ kind: 'plaintextForced', loading: true }))
+    await act(async () => finish(saved))
+    expect(result.current).toMatchObject({ kind: 'plaintextForced', groups: saved, listError: { retry: expect.any(Function) } })
+    if (result.current.kind !== 'plaintextForced' || !result.current.listError) throw new Error('Expected retry')
+    act(() => result.current.kind === 'plaintextForced' && result.current.listError?.retry())
+    await waitFor(() => expect(manager.listPeerIdentities).toHaveBeenCalledTimes(2))
   })
 
   it('maps a locked own key to keyLocked and keeps the contact key for the tooltip', async () => {

@@ -502,7 +502,9 @@ describe('encryption state as people see it', () => {
     expect(seen()).toMatchInlineSnapshot(`
       {
         "composerLock": null,
-        "fingerprints": [],
+        "fingerprints": [
+          "AAAA 1111 BBBB 2222 CCCC 3333 DDDD 4444 EEEE 5555",
+        ],
         "glance": "Encryption off",
         "glanceColors": [
           "text-fluux-muted",
@@ -516,9 +518,11 @@ describe('encryption state as people see it', () => {
           "text-fluux-muted",
         ],
         "tabButtons": [
+          "Verify fingerprint",
+          "contacts.encryption.distrustButton",
           "chat.encryption.enableEncryption",
         ],
-        "tabText": "contacts.encryption.disabledByYouTitlecontacts.encryption.disabledByYouDescriptionchat.encryption.enableEncryption",
+        "tabText": "contacts.encryption.disabledByYouTitlecontacts.encryption.disabledByYouDescriptionOpenPGPcontacts.encryption.keyTrust.tofuAAAA 1111 BBBB 2222 CCCC 3333 DDDD 4444 EEEE 5555contacts.encryption.wouldReceiveMessagesVerify fingerprintcontacts.encryption.distrustButtonchat.encryption.enableEncryption",
       }
     `)
   })

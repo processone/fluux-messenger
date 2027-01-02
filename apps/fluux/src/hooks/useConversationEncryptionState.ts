@@ -54,7 +54,7 @@ export interface EncryptionProblem {
 export type ConversationEncryptionState =
   | { kind: 'disabled' }
   | { kind: 'checking' }
-  | { kind: 'plaintextForced'; groups?: PeerIdentityGroup[]; listError?: { retry: () => void } }
+  | { kind: 'plaintextForced'; loading?: boolean; groups?: PeerIdentityGroup[]; listError?: { retry: () => void } }
   | {
       kind: 'encrypted'
       protocolId: string
@@ -127,21 +127,18 @@ function shownIdentity(identities: PeerIdentity[]): PeerIdentity | undefined {
   return identities.find((i) => i.usedForEncryption)
 }
 
-async function resolveState(manager: E2EEManager, peer: string, retry: () => void): Promise<ConversationEncryptionState> {
+async function resolveState(manager: E2EEManager, peer: string, retry: () => void, onPlaintext: () => void): Promise<ConversationEncryptionState> {
   const listFailed: ConversationEncryptionState = { kind: 'unsupported', listError: { retry } }
   const listUnavailable = (groups: PeerIdentityGroup[]): ConversationEncryptionState => ({ kind: 'listUnavailable', groups, retry })
   const security: ConversationSecurity = await manager.getConversationSecurity({ kind: 'direct', peer })
   switch (security.kind) {
     case 'plaintextForced': {
-      try {
-        const groups = await manager.listPeerIdentities(peer)
-        return {
-          kind: 'plaintextForced',
-          groups: groups.map((group) => ({ ...group, inUse: false })),
-          ...(groups.some((group) => group.listUnavailable) ? { listError: { retry } } : {}),
-        }
-      } catch {
-        return { kind: 'plaintextForced', listError: { retry } }
+      onPlaintext()
+      const groups = await manager.listPeerIdentities(peer).catch((): PeerIdentityGroup[] => [])
+      return {
+        kind: 'plaintextForced',
+        groups,
+        ...(groups.some((group) => group.listUnavailable) ? { listError: { retry } } : {}),
       }
     }
     case 'unsupported':
@@ -279,7 +276,9 @@ export function useConversationEncryptionState(
   useEffect(() => {
     if (!query.applicable || !query.e2eeManager || !query.peerJid) return
     let cancelled = false
-    void resolveState(query.e2eeManager, query.peerJid, retry).then(
+    void resolveState(query.e2eeManager, query.peerJid, retry, () => {
+      if (!cancelled) setAnswer({ query, state: { kind: 'plaintextForced', loading: true } })
+    }).then(
       (state) => {
         if (!cancelled) setAnswer({ query, state })
       },

@@ -28,9 +28,11 @@ function renderTab(state: ConversationEncryptionState, onDecide = noop, onResetS
 describe('SecurityTab key list', () => {
   it('offers contact trust decisions while chat encryption is off', () => {
     const onDecide = vi.fn()
-    const key = identity({ id: '7', trust: 'unknown', usedForEncryption: false, allowedDecisions: ['verified', 'untrusted'] })
+    const key = identity({ id: '7', trust: 'unknown', usedForEncryption: false, notUsedReason: 'awaiting-decision', allowedDecisions: ['verified', 'untrusted'] })
     renderTab({ kind: 'plaintextForced', groups: [{ protocolId: 'omemo:2', displayName: 'OMEMO', inUse: false, identities: [key] }] }, onDecide)
     expect(screen.getByText('contacts.encryption.disabledByYouTitle')).toBeInTheDocument()
+    expect(screen.getByText('contacts.encryption.notUsedReason.awaiting-decision')).toBeInTheDocument()
+    expect(screen.queryByText(/contacts.encryption.receivesNoMessages/)).not.toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'settings.encryption.omemoDevices.trust' }))
     expect(onDecide).toHaveBeenCalledWith('omemo:2', key, 'verified')
   })
