@@ -136,6 +136,21 @@ describe('i18n', () => {
         resolveKey(locales[code], key) === resolveKey(locales['en'], key))
       expect(english).toEqual([])
     })
+
+    // The label joins a passphrase word and a confirm word, so a comparison with the whole English
+    // label would accept one that is only half translated.
+    it.each(nonEnglish)('%s should not keep the English confirm word in the passphrase label', (code) => {
+      const key = 'settings.encryption.unlockConfirmPassphraseLabel'
+      expect(resolveKey(locales['en'], key)).toMatch(/\bconfirm\b/i)
+      expect(resolveKey(locales[code], key)).not.toMatch(/\bconfirm\b/i)
+    })
+
+    // 암호문 means ciphertext; 암호 문구 means passphrase.
+    it('names a passphrase, not ciphertext, in Korean', () => {
+      const passphraseKeys = enKeys.filter(key => /passphrase/i.test(String(resolveKey(locales['en'], key))))
+      expect(passphraseKeys.length).toBeGreaterThan(0)
+      expect(passphraseKeys.filter(key => String(resolveKey(locales['ko'], key)).includes('암호문'))).toEqual([])
+    })
   })
 
   // A locale is only really shipped once three lists agree: the JSON file exists,
