@@ -368,6 +368,7 @@ test.describe('account row (desktop)', () => {
     await boot(page)
     await page.getByRole('button', { name: 'Settings', exact: true }).click()
     await page.getByRole('button', { name: 'Advanced', exact: true }).click()
+    await expect(page.getByRole('heading', { name: 'Advanced', exact: true })).toBeVisible()
     const mode = page.getByRole('switch', { name: 'Advanced mode' })
     const show = page.getByRole('button', { name: 'Show Console', exact: true })
     const hide = page.getByRole('button', { name: 'Hide Console', exact: true })
