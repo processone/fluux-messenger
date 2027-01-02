@@ -1538,6 +1538,8 @@
             "unlockConfirmPassphraseLabel": "Frase de pas (confirmació)",
             "unlockPassphraseMismatch": "Les frases de pas no coincideixen",
             "unlockPassphraseTooShort": "La frase de pas ha de tenir almenys 8 caràcters",
+            "wrongPassphrase": "Aquesta frase de pas no ha funcionat. Comprova-la i torna-ho a provar.",
+            "wrongPassphraseBackupUnchecked": "Aquesta frase de pas no ha desbloquejat la teva clau i no s'ha pogut comprovar la còpia de seguretat del servidor. Comprova la frase de pas i la connexió i torna-ho a provar.",
             "lockedBannerBody": "La teva clau de xifratge està bloquejada. Introdueix la frase de pas per activar el xifratge per a aquesta sessió.",
             "rotateNotSupportedWeb": "La rotació de claus no està disponible al web. Utilitza l'aplicació d'escriptori."
         },

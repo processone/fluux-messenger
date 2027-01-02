@@ -1534,6 +1534,8 @@
             "unlockConfirmPassphraseLabel": "Lösenfras (bekräfta)",
             "unlockPassphraseMismatch": "Lösenfraser matchar inte",
             "unlockPassphraseTooShort": "Lösenfrasen måste vara minst 8 tecken",
+            "wrongPassphrase": "Den lösenfrasen fungerade inte. Kontrollera den och försök igen.",
+            "wrongPassphraseBackupUnchecked": "Den lösenfrasen låste inte upp din nyckel, och din säkerhetskopia på servern kunde inte kontrolleras. Kontrollera lösenfrasen och din anslutning och försök igen.",
             "lockedBannerBody": "Din krypteringsnyckel är låst. Ange lösenfrasen för att aktivera kryptering för den här sessionen.",
             "rotateNotSupportedWeb": "Nyckelrotering är inte tillgänglig på webben. Använd skrivbordsappen."
         },

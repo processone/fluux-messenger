@@ -1369,6 +1369,8 @@
             "unlockConfirmPassphraseLabel": "Passphrase (confirm)",
             "unlockPassphraseMismatch": "Passphrases don't match",
             "unlockPassphraseTooShort": "Passphrase must be at least 8 characters",
+            "wrongPassphrase": "That passphrase didn't work. Check it and try again.",
+            "wrongPassphraseBackupUnchecked": "That passphrase didn't unlock your key, and your server backup couldn't be checked. Check the passphrase and your connection, then try again.",
             "lockedBannerBody": "Your encryption key is locked. Enter your passphrase to enable encryption for this session.",
             "rotateNotSupportedWeb": "Key rotation is not available on the web. Use the desktop app."
         },

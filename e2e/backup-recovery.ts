@@ -368,7 +368,7 @@ test('wrong code and cancellation leave the identity untouched and recovery usab
   await expect(page.getByRole('button', { name: 'Restore from server backup', exact: true })).toBeEnabled()
   await serverCode(page, (code[0] === 'A' ? 'B' : 'A') + code.slice(1))
   await page.getByRole('button', { name: 'Preview backup', exact: true }).click()
-  await expect(page.getByText(/Session key decryption failed/i)).toBeVisible()
+  await expect(page.getByText("That passphrase didn't work. Check it and try again.", { exact: true })).toBeVisible()
   expect((await audit(page)).commands).not.toContain('openpgp_backup_import_selected')
   await capture(page, 'wrong-code.png')
   await backupInput(page).fill(code)

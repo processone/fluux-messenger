@@ -1540,6 +1540,8 @@
             "unlockConfirmPassphraseLabel": "Hasło (potwierdzenie)",
             "unlockPassphraseMismatch": "Hasła nie pasują do siebie",
             "unlockPassphraseTooShort": "Hasło musi mieć co najmniej 8 znaków",
+            "wrongPassphrase": "To hasło nie zadziałało. Sprawdź je i spróbuj ponownie.",
+            "wrongPassphraseBackupUnchecked": "To hasło nie odblokowało Twojego klucza, a Twojej kopii zapasowej na serwerze nie udało się sprawdzić. Sprawdź hasło i połączenie, a potem spróbuj ponownie.",
             "lockedBannerBody": "Klucz szyfrowania jest zablokowany. Wprowadź hasło, aby aktywować szyfrowanie na tę sesję.",
             "rotateNotSupportedWeb": "Rotacja klucza nie jest dostępna w przeglądarce. Użyj aplikacji desktopowej."
         },
