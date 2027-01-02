@@ -179,8 +179,8 @@ the default English locale. No existing AVD or running server is required.
 
 ```bash
 export ANDROID_HOME="$HOME/Library/Android/sdk"
-# For Homebrew Erlang 29.0.5 instead of the default OTP 29.1.3
-export EJABBERD_LIVE_OTP=/opt/homebrew/opt/erlang@29/lib/erlang
+# Use OTP 29.1.3; Homebrew Erlang does not start with the native launcher
+export EJABBERD_LIVE_OTP="$HOME/.local/otp/29.1.3"
 curl -fLSs https://f-droid.org/repo/eu.siacs.conversations_4218804.apk -o "$LAB/conversations.apk"
 python3 packages/omemo-plugin/src/live/conversations.py run "$LAB/conversations.apk" "$LAB/bottles"
 ```
