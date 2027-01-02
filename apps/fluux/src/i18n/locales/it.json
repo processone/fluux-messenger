@@ -185,6 +185,9 @@
         "messageRequestsHeading": "Richieste di messaggio"
     },
     "contacts": {
+        "groupByRoster": "Group by roster groups",
+        "ungrouped": "Ungrouped",
+        "groupOnlineCount": "{{online}} online",
         "noContacts": "Nessun contatto",
         "online": "In linea",
         "offline": "Non in linea",

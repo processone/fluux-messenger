@@ -13,10 +13,12 @@ import { useSidebarZone, ContactTooltipContent } from './types'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { getTranslatedStatusText } from '@/utils/statusText'
 import { detectRenderLoop } from '@/utils/renderLoopDetector'
-import { MessageCircle, Trash2, Pencil, Server, Users, Search } from 'lucide-react'
+import { MessageCircle, Trash2, Pencil, Server, Users, Search, ChevronRight } from 'lucide-react'
 import { TextInput } from '../ui/TextInput'
+import { Toggle } from '../ui/Toggle'
 import { ListEmpty } from '../ui/ListEmpty'
 import { SidebarMenuPortal } from './SidebarMenuPortal'
+import { groupContactsByRoster, normalizeRosterGroups, type RosterEntry } from './contactRosterGroups'
 
 interface ContactListProps {
   onStartChat?: (contact: Contact) => void
@@ -28,6 +30,7 @@ interface ContactListProps {
 type ListRow =
   | { kind: 'requests'; key: string }
   | { kind: 'header'; key: string; title: string }
+  | { kind: 'roster-group'; key: string; groupKey: string; title: string; contactCount: number; onlineCount: number; collapsed: boolean }
   | { kind: 'empty'; key: string; hasContacts: boolean }
   | { kind: 'contact'; key: string; jid: string; group: 'online' | 'offline' | 'errored'; lastInGroup: boolean }
 
@@ -40,6 +43,16 @@ export function ContactList({ onStartChat, onSelectContact, onManageUser, active
   // self-subscribes to its own contact by jid. (Mirrors RoomsList / ConversationList.)
   const entries = useRosterStore(useShallow((s) => s.contactSidebarEntries()))
   const identities = useContactIdentities()
+  // A JID-only signature of roster group membership. Presence updates leave it
+  // unchanged, so grouping does not re-render the list while presence flaps.
+  const rosterGroupSignature = useRosterStore(useShallow((s) => {
+    const signature: string[] = []
+    for (const contact of s.contacts.values()) {
+      const groups = normalizeRosterGroups(contact.groups)
+      if (groups.length > 0) signature.push(`${contact.jid}\u0000${groups.join('\u0001')}`)
+    }
+    return signature
+  }))
   const { removeContact, renameContact } = useRosterActions()
   const { subscriptionRequests, acceptSubscription, rejectSubscription } = useEvents()
   const { blockJid } = useBlocking()
@@ -49,6 +62,10 @@ export function ContactList({ onStartChat, onSelectContact, onManageUser, active
   }
   const connectionStatus = useConnectionStore((s) => s.status)
   const forceOffline = connectionStatus !== 'online'
+  const groupByRoster = useSettingsStore((s) => s.contactsGroupByRoster)
+  const setGroupByRoster = useSettingsStore((s) => s.setContactsGroupByRoster)
+  const collapsedGroups = useSettingsStore((s) => s.collapsedContactGroups)
+  const toggleGroupCollapsed = useSettingsStore((s) => s.toggleContactGroupCollapsed)
   const [searchQuery, setSearchQuery] = useState('')
   const [renamingJid, setRenamingJid] = useState<string | null>(null)
   const renamingContact = useRosterStore((state) => renamingJid ? state.contacts.get(renamingJid) : undefined)
@@ -65,24 +82,52 @@ export function ContactList({ onStartChat, onSelectContact, onManageUser, active
 
   // Search matches name (from identity-only data, presence-stable) or the local part.
   const query = searchQuery.trim().toLowerCase()
-  const { online, offline, errored, flatJids } = useMemo(() => {
+
+  const parsedEntries = useMemo<RosterEntry[]>(() => {
+    const list: RosterEntry[] = []
+    for (const entry of entries) {
+      const sep = entry.indexOf(' ')
+      if (sep <= 0) continue
+      const group = entry.slice(0, sep)
+      const jid = entry.slice(sep + 1)
+      if (!jid) continue
+      list.push({ jid, group: group === 'errored' ? 'errored' : group === 'offline' ? 'offline' : 'online' })
+    }
+    return list
+  }, [entries])
+
+  const groupsByJid = useMemo(() => {
+    const map = new Map<string, string[]>()
+    for (const item of rosterGroupSignature) {
+      const sep = item.indexOf('\u0000')
+      map.set(item.slice(0, sep), item.slice(sep + 1).split('\u0001'))
+    }
+    return map
+  }, [rosterGroupSignature])
+
+  const { online, offline, errored } = useMemo(() => {
     const online: string[] = []
     const offline: string[] = []
     const errored: string[] = []
-    const flatJids: string[] = []
-    for (const entry of entries) {
-      const sep = entry.indexOf(' ')
-      const group = entry.slice(0, sep)
-      const jid = entry.slice(sep + 1)
-      if (query && !matchNameOrJid(identities.get(jid)?.name ?? '', jid, query)) continue
-      flatJids.push(jid)
-      if (group === 'errored') errored.push(jid)
-      else if (forceOffline || group === 'offline') offline.push(jid)
-      else online.push(jid)
+    for (const entry of parsedEntries) {
+      if (query && !matchNameOrJid(identities.get(entry.jid)?.name ?? '', entry.jid, query)) continue
+      if (entry.group === 'errored') errored.push(entry.jid)
+      else if (forceOffline || entry.group === 'offline') offline.push(entry.jid)
+      else online.push(entry.jid)
     }
-    return { online, offline, errored, flatJids }
-  }, [entries, identities, query, forceOffline])
-  const jidToIndex = useMemo(() => new Map(flatJids.map((jid, i) => [jid, i])), [flatJids])
+    return { online, offline, errored }
+  }, [parsedEntries, identities, query, forceOffline])
+
+  const rosterGroups = useMemo(() => {
+    if (!groupByRoster) return []
+    return groupContactsByRoster(parsedEntries, groupsByJid, {
+      query,
+      contactMatches: (jid) => matchNameOrJid(identities.get(jid)?.name ?? '', jid, query),
+      forceOffline,
+    })
+  }, [groupByRoster, parsedEntries, groupsByJid, query, identities, forceOffline])
+
+  const collapsedGroupSet = useMemo(() => new Set(collapsedGroups), [collapsedGroups])
 
   // Mount-scoped handlers keep row props stable. Publish the latest actions
   // after commit, so an abandoned render cannot change a visible row's actions.
@@ -97,18 +142,77 @@ export function ContactList({ onStartChat, onSelectContact, onManageUser, active
   }))
   const onManageUserStable = onManageUser ? rowHandlers.onManageUser : undefined
 
-  // Keyboard navigation works over the flat jid list; onSelect resolves jid -> contact.
-  const [selectByJid] = useState(() => (jid: string) => {
+  // Headers and requests share the contact scroll surface, so they participate
+  // in the same measured window rather than shifting its offsets externally.
+  const hasRequests = subscriptionRequests.length > 0
+  const { rows, navKeys, navJidByKey } = useMemo(() => {
+    const rows: ListRow[] = []
+    const navKeys: string[] = []
+    const navJidByKey = new Map<string, string>()
+    if (hasRequests) rows.push({ kind: 'requests', key: 'requests' })
+    if (groupByRoster) {
+      for (const group of rosterGroups) {
+        const collapsed = query.length === 0 && collapsedGroupSet.has(group.key)
+        rows.push({
+          kind: 'roster-group',
+          key: `group:${group.key}`,
+          groupKey: group.key,
+          title: group.ungrouped ? t('contacts.ungrouped') : group.name,
+          contactCount: group.entries.length,
+          onlineCount: group.onlineCount,
+          collapsed,
+        })
+        if (collapsed) continue
+        group.entries.forEach((entry, index) => {
+          // A contact may appear in several roster groups, so row keys include
+          // the bucket; JSON keeps arbitrary labels and JIDs unambiguous.
+          const key = JSON.stringify([group.key, entry.jid])
+          rows.push({ kind: 'contact', key, jid: entry.jid, group: entry.group, lastInGroup: index === group.entries.length - 1 })
+          navKeys.push(key)
+          navJidByKey.set(key, entry.jid)
+        })
+      }
+    } else {
+      for (const [group, title, jids] of [
+        ['online', t('contacts.online'), online],
+        ['offline', t('contacts.offline'), offline],
+        ['errored', t('contacts.error'), errored],
+      ] as const) {
+        if (jids.length === 0) continue
+        rows.push({ kind: 'header', key: `header:${group}`, title: `${title} — ${jids.length}` })
+        jids.forEach((jid, index) => {
+          rows.push({ kind: 'contact', key: jid, jid, group, lastInGroup: index === jids.length - 1 })
+          navKeys.push(jid)
+          navJidByKey.set(jid, jid)
+        })
+      }
+    }
+    if (navKeys.length === 0 && rosterGroups.length === 0) {
+      rows.push({ kind: 'empty', key: 'empty', hasContacts: entries.length > 0 })
+    }
+    return { rows, navKeys, navJidByKey }
+  }, [hasRequests, groupByRoster, rosterGroups, online, offline, errored, entries.length, t, query, collapsedGroupSet])
+
+  const rowIndexByKey = useMemo(() => new Map(rows.flatMap((row, index) => row.kind === 'contact' ? [[row.key, index] as const] : [])), [rows])
+  const navIndexByKey = useMemo(() => new Map(navKeys.map((key, index) => [key, index] as const)), [navKeys])
+
+  // Keyboard navigation follows the visible contact rows; keys stay unique even
+  // when one contact appears in several roster groups.
+  const navJidRef = useRef(navJidByKey)
+  navJidRef.current = navJidByKey
+  const [selectByNavKey] = useState(() => (navKey: string) => {
+    const jid = navJidRef.current.get(navKey)
+    if (!jid) return
     const contact = rosterStore.getState().contacts.get(jid)
     if (contact) rowHandlers.onSelect(contact)
   })
   const { selectedIndex, isKeyboardNav, getItemProps, getContainerProps } = useListKeyboardNav<string>({
-    items: flatJids,
-    onSelect: selectByJid,
+    items: navKeys,
+    onSelect: selectByNavKey,
     listRef,
     searchInputRef,
-    getItemId: (jid) => jid,
-    itemAttribute: 'data-contact-jid',
+    getItemId: (key) => key,
+    itemAttribute: 'data-contact-key',
     zoneRef,
     enableBounce: true,
     activateOnAltNav: true, // Alt+arrow opens the contact profile
@@ -117,28 +221,8 @@ export function ContactList({ onStartChat, onSelectContact, onManageUser, active
   // Active contact gets the marker-bar treatment (parity with Messages/Rooms).
   // Keyboard-nav highlight is a separate, transient state that can coexist with active.
   const activeJid = activeContactJid ?? null
-  const selectedJid = selectedIndex >= 0 ? (flatJids[selectedIndex] ?? null) : null
-
-  // Headers and requests share the contact scroll surface, so they participate
-  // in the same measured window rather than shifting its offsets externally.
-  const hasRequests = subscriptionRequests.length > 0
-  const rows = useMemo(() => {
-    const rows: ListRow[] = []
-    if (hasRequests) rows.push({ kind: 'requests', key: 'requests' })
-    for (const [group, title, jids] of [
-      ['online', t('contacts.online'), online],
-      ['offline', t('contacts.offline'), offline],
-      ['errored', t('contacts.error'), errored],
-    ] as const) {
-      if (jids.length === 0) continue
-      rows.push({ kind: 'header', key: `header:${group}`, title: `${title} — ${jids.length}` })
-      jids.forEach((jid, index) => rows.push({ kind: 'contact', key: jid, jid, group, lastInGroup: index === jids.length - 1 }))
-    }
-    if (flatJids.length === 0) rows.push({ kind: 'empty', key: 'empty', hasContacts: entries.length > 0 })
-    return rows
-  }, [hasRequests, online, offline, errored, flatJids.length, entries.length, t])
-  const rowIndexByJid = useMemo(() => new Map(rows.flatMap((row, index) => row.kind === 'contact' ? [[row.jid, index] as const] : [])), [rows])
-  const selectedRowIndex = selectedJid ? rowIndexByJid.get(selectedJid) : undefined
+  const selectedKey = selectedIndex >= 0 ? (navKeys[selectedIndex] ?? null) : null
+  const selectedRowIndex = selectedKey ? rowIndexByKey.get(selectedKey) : undefined
 
   const renderRow = (row: ListRow) => {
     if (row.kind === 'requests') return (
@@ -159,13 +243,32 @@ export function ContactList({ onStartChat, onSelectContact, onManageUser, active
     )
     if (row.kind === 'empty') return <ListEmpty icon={row.hasContacts ? Search : Users} title={t(row.hasContacts ? 'contacts.noContactsFound' : 'contacts.noContacts')} />
     if (row.kind === 'header') return <h3 className="px-2 pb-1 text-xs font-semibold text-fluux-muted uppercase">{row.title}</h3>
-    const itemProps = getItemProps(jidToIndex.get(row.jid) ?? -1)
+    if (row.kind === 'roster-group') return (
+      <button
+        type="button"
+        data-roster-group={row.groupKey}
+        aria-expanded={!row.collapsed}
+        onClick={() => toggleGroupCollapsed(row.groupKey)}
+        onKeyDown={(event) => {
+          // Let the button handle Enter/Space itself; the list-wide shortcut
+          // must not open the previously selected contact instead.
+          if (event.key === 'Enter' || event.key === ' ') event.stopPropagation()
+        }}
+        className="w-full flex items-center gap-1 px-2 pt-2 pb-1 text-start text-fluux-muted hover:text-fluux-text"
+      >
+        <ChevronRight aria-hidden="true" className={`size-3.5 shrink-0 transition-transform ${row.collapsed ? '' : 'rotate-90'}`} />
+        <span className="truncate text-xs font-semibold uppercase">{row.title}</span>
+        <span className="shrink-0 text-xs font-normal opacity-70">({row.contactCount})</span>
+        <span className="ms-auto shrink-0 text-[11px] font-normal opacity-80">{t('contacts.groupOnlineCount', { online: row.onlineCount })}</span>
+      </button>
+    )
+    const itemProps = getItemProps(navIndexByKey.get(row.key) ?? -1)
     return (
-      <div data-contact-group={row.group} style={{ paddingBottom: row.lastInGroup ? 16 : 2 }}>
+      <div data-contact-group={row.group} data-contact-key={row.key} style={{ paddingBottom: row.lastInGroup ? 16 : 2 }}>
         <ContactItem
           jid={row.jid}
           isActive={row.jid === activeJid}
-          isSelected={row.jid === selectedJid}
+          isSelected={row.key === selectedKey}
           isKeyboardNav={isKeyboardNav}
           onSelect={rowHandlers.onSelect}
           onStartChat={rowHandlers.onStartChat}
@@ -201,12 +304,20 @@ export function ContactList({ onStartChat, onSelectContact, onManageUser, active
         />
       </div>
 
+      {/* Grouped contacts preference */}
+      <div className="px-2 pb-2">
+        <div className="flex items-center justify-between gap-3 px-1">
+          <span className="text-xs font-medium text-fluux-muted">{t('contacts.groupByRoster')}</span>
+          <Toggle checked={groupByRoster} onChange={setGroupByRoster} aria-label={t('contacts.groupByRoster')} />
+        </div>
+      </div>
+
       {/* Contact list */}
       <ContactListWindow
         rows={rows}
         listRef={listRef}
         containerProps={getContainerProps()}
-        selectedJid={selectedJid}
+        selectedNavKey={selectedKey}
         selectedRowIndex={selectedRowIndex}
         isKeyboardNav={isKeyboardNav}
         renderRow={renderRow}
@@ -230,11 +341,11 @@ export function ContactList({ onStartChat, onSelectContact, onManageUser, active
 // TanStack's mutable instance cannot be memoized by React Compiler. Keep all
 // instance reads/commands here; the required ContactList stays compiled and only
 // passes immutable row data, selection and its renderer across this boundary.
-function ContactListWindow({ rows, listRef, containerProps, selectedJid, selectedRowIndex, isKeyboardNav, renderRow }: {
+function ContactListWindow({ rows, listRef, containerProps, selectedNavKey, selectedRowIndex, isKeyboardNav, renderRow }: {
   rows: ListRow[]
   listRef: React.RefObject<HTMLDivElement | null>
   containerProps: React.HTMLAttributes<HTMLDivElement>
-  selectedJid: string | null
+  selectedNavKey: string | null
   selectedRowIndex: number | undefined
   isKeyboardNav: boolean
   renderRow: (row: ListRow) => React.ReactNode
@@ -244,22 +355,22 @@ function ContactListWindow({ rows, listRef, containerProps, selectedJid, selecte
     count: rows.length,
     getScrollElement: () => listRef.current,
     getItemKey: getRowKey,
-    estimateSize: (index) => rows[index].kind === 'header' ? 20 : 60,
+    estimateSize: (index) => rows[index].kind === 'header' || rows[index].kind === 'roster-group' ? 28 : 60,
     overscan: 6,
   })
   // The shared navigation hook targets mounted nodes synchronously. A keyboard
   // move outside the window has no node yet, so reveal it after selection commits.
   // Track identity rather than position to avoid jumping on a presence reorder.
-  const lastKeyboardJid = useRef<string | null>(null)
+  const lastKeyboardKey = useRef<string | null>(null)
   useLayoutEffect(() => {
     if (!isKeyboardNav) {
-      lastKeyboardJid.current = null
+      lastKeyboardKey.current = null
       return
     }
-    if (selectedJid === lastKeyboardJid.current) return
-    lastKeyboardJid.current = selectedJid
+    if (selectedNavKey === lastKeyboardKey.current) return
+    lastKeyboardKey.current = selectedNavKey
     if (selectedRowIndex !== undefined) virtualizer.scrollToIndex(selectedRowIndex, { align: 'auto' })
-  }, [selectedJid, isKeyboardNav, selectedRowIndex, virtualizer])
+  }, [selectedNavKey, isKeyboardNav, selectedRowIndex, virtualizer])
 
   return (
     // Own the host node so its ref attaches before this component's layout

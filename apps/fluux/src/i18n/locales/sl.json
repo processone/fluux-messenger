@@ -184,6 +184,9 @@
         "messageRequestsHeading": "Zahteve za sporočila"
     },
     "contacts": {
+        "groupByRoster": "Group by roster groups",
+        "ungrouped": "Ungrouped",
+        "groupOnlineCount": "{{online}} online",
         "noContacts": "Še ni stikov",
         "online": "Na spletu",
         "offline": "Brez povezave",

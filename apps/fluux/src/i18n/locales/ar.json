@@ -185,6 +185,9 @@
         "messageRequestsHeading": "طلبات الرسائل"
     },
     "contacts": {
+        "groupByRoster": "Group by roster groups",
+        "ungrouped": "Ungrouped",
+        "groupOnlineCount": "{{online}} online",
         "noContacts": "لا توجد جهات اتصال بعد",
         "online": "متصل",
         "offline": "غير متصل",

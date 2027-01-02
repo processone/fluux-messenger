@@ -182,6 +182,9 @@
         "messageRequestsHeading": "Meddelandeförfrågningar"
     },
     "contacts": {
+        "groupByRoster": "Group by roster groups",
+        "ungrouped": "Ungrouped",
+        "groupOnlineCount": "{{online}} online",
         "noContacts": "Inga kontakter ännu",
         "online": "Online",
         "offline": "Offline",

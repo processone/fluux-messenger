@@ -182,6 +182,9 @@
         "messageRequestsHeading": "Запросы сообщений"
     },
     "contacts": {
+        "groupByRoster": "Группировать по группам ростера",
+        "ungrouped": "Без группы",
+        "groupOnlineCount": "{{online}} в сети",
         "noContacts": "Пока нет контактов",
         "online": "В сети",
         "offline": "Не в сети",

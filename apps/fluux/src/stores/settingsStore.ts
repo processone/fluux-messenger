@@ -53,6 +53,12 @@ interface SettingsState {
   setSoundEnabled: (enabled: boolean) => void
   keepInSystemTray: boolean
   setKeepInSystemTray: (enabled: boolean) => void
+  /** Group the Contacts view by XMPP roster groups (off by default). */
+  contactsGroupByRoster: boolean
+  setContactsGroupByRoster: (enabled: boolean) => void
+  /** Roster groups the user collapsed in the grouped Contacts view. */
+  collapsedContactGroups: string[]
+  toggleContactGroupCollapsed: (groupKey: string) => void
   /**
    * Legacy per-account archiving overrides, retained without migrating or deleting data.
    * These values are inert: only freshly confirmed server preferences govern archiving.
@@ -80,6 +86,8 @@ const READING_WIDTH_KEY = 'fluux-reading-width'
 const READING_WIDTH_ENABLED_KEY = 'fluux-reading-width-enabled'
 const KEEP_IN_TRAY_KEY = 'fluux-keep-in-tray'
 const ARCHIVE_OVERRIDES_KEY = 'fluux-archive-overrides'
+const CONTACTS_GROUP_BY_ROSTER_KEY = 'fluux-contacts-group-by-roster'
+const COLLAPSED_CONTACT_GROUPS_KEY = 'fluux-collapsed-contact-groups'
 
 /**
  * Get initial theme mode from localStorage, default to 'system'
@@ -223,6 +231,23 @@ function getInitialInAppBannerEnabled(): boolean {
     return localStorage.getItem(IN_APP_BANNER_KEY) !== 'false'
   } catch {
     return true
+  }
+}
+
+function getInitialContactsGroupByRoster(): boolean {
+  try {
+    return localStorage.getItem(CONTACTS_GROUP_BY_ROSTER_KEY) === 'true'
+  } catch {
+    return false
+  }
+}
+
+function getInitialCollapsedContactGroups(): string[] {
+  try {
+    const parsed: unknown = JSON.parse(localStorage.getItem(COLLAPSED_CONTACT_GROUPS_KEY) ?? '[]')
+    return Array.isArray(parsed) ? parsed.filter((value): value is string => typeof value === 'string') : []
+  } catch {
+    return []
   }
 }
 
@@ -401,6 +426,24 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
   setKeepInSystemTray: (enabled) => {
     try { localStorage.setItem(KEEP_IN_TRAY_KEY, String(enabled)) } catch { /* localStorage not available */ }
     set({ keepInSystemTray: enabled })
+  },
+
+  contactsGroupByRoster: getInitialContactsGroupByRoster(),
+
+  setContactsGroupByRoster: (enabled) => {
+    try { localStorage.setItem(CONTACTS_GROUP_BY_ROSTER_KEY, String(enabled)) } catch { /* localStorage not available */ }
+    set({ contactsGroupByRoster: enabled })
+  },
+
+  collapsedContactGroups: getInitialCollapsedContactGroups(),
+
+  toggleContactGroupCollapsed: (groupKey) => {
+    const collapsed = get().collapsedContactGroups
+    const next = collapsed.includes(groupKey)
+      ? collapsed.filter((key) => key !== groupKey)
+      : [...collapsed, groupKey]
+    try { localStorage.setItem(COLLAPSED_CONTACT_GROUPS_KEY, JSON.stringify(next)) } catch { /* localStorage not available */ }
+    set({ collapsedContactGroups: next })
   },
 
   archiveOverrides: getInitialArchiveOverrides(),

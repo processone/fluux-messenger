@@ -184,6 +184,9 @@
         "messageRequestsHeading": "Cereri de mesaje"
     },
     "contacts": {
+        "groupByRoster": "Group by roster groups",
+        "ungrouped": "Ungrouped",
+        "groupOnlineCount": "{{online}} online",
         "noContacts": "Niciun contact încă",
         "online": "Online",
         "offline": "Offline",

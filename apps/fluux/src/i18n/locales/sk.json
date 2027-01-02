@@ -183,6 +183,9 @@
         "messageRequestsHeading": "Žiadosti o správy"
     },
     "contacts": {
+        "groupByRoster": "Group by roster groups",
+        "ungrouped": "Ungrouped",
+        "groupOnlineCount": "{{online}} online",
         "noContacts": "Zatiaľ žiadne kontakty",
         "online": "Online",
         "offline": "Offline",

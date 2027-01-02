@@ -182,6 +182,9 @@
         "messageRequestCapNotice": "최신 메시지 {{limit}}개를 표시하고 있습니다. 나머지는 수락하면 채팅으로 이동합니다."
     },
     "contacts": {
+        "groupByRoster": "Group by roster groups",
+        "ungrouped": "Ungrouped",
+        "groupOnlineCount": "{{online}} online",
         "noContacts": "아직 연락처가 없습니다",
         "requestsHeading": "요청",
         "online": "온라인",

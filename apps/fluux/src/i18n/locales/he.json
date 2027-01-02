@@ -183,6 +183,9 @@
         "messageRequestsHeading": "בקשות הודעה"
     },
     "contacts": {
+        "groupByRoster": "Group by roster groups",
+        "ungrouped": "Ungrouped",
+        "groupOnlineCount": "{{online}} online",
         "noContacts": "אין אנשי קשר עדיין",
         "online": "מחובר",
         "offline": "מנותק",

@@ -182,6 +182,9 @@
         "messageRequestsHeading": "Beskedsanmodninger"
     },
     "contacts": {
+        "groupByRoster": "Group by roster groups",
+        "ungrouped": "Ungrouped",
+        "groupOnlineCount": "{{online}} online",
         "noContacts": "Ingen kontakter endnu",
         "online": "Online",
         "offline": "Offline",

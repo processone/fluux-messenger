@@ -182,6 +182,9 @@
         "messageRequestsHeading": "Viestipyynnöt"
     },
     "contacts": {
+        "groupByRoster": "Group by roster groups",
+        "ungrouped": "Ungrouped",
+        "groupOnlineCount": "{{online}} online",
         "noContacts": "Ei yhteystietoja vielä",
         "online": "Paikalla",
         "offline": "Ei linjoilla",
