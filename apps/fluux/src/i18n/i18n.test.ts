@@ -114,7 +114,8 @@ describe('i18n', () => {
     // These strings first shipped with their English text copied into other languages, which the
     // key checks above cannot see: the Forward strings, the encryption on/off texts of the chat
     // header and composer, and the reaction notification for a message with nothing to quote. The
-    // closed-poll preview is listed too: it reached readers in English from the SDK.
+    // closed-poll preview is listed too: it reached readers in English from the SDK. So are the
+    // reply line and the tooltips that were first written in English in the components.
     // Danish and Norwegian "Send" is the language's own word, not a copied placeholder.
     const forwardKeys = enKeys.filter(key => key.startsWith('chat.forward'))
     const copiedFromEnglish = [
@@ -127,6 +128,14 @@ describe('i18n', () => {
       'chat.encryption.plaintextForcedTooltip',
       'reactions.mentionNoPreview',
       'preview.pollClosed',
+      'chat.replyingTo',
+      'chat.searchInConversation',
+      'chat.copyCode',
+      'chat.codeCopied',
+      'chat.expandCode',
+      'console.entryTypeEvents',
+      'console.entryTypePackets',
+      ...enKeys.filter(key => key.startsWith('chat.encryption.tooltip.note.')),
     ]
     const sameAsEnglish: Record<string, string[]> = { da: ['chat.forwardSend'], nb: ['chat.forwardSend'] }
     it.each(nonEnglish)('%s should translate every string first copied from English', (code) => {
@@ -143,6 +152,64 @@ describe('i18n', () => {
       const key = 'settings.encryption.unlockConfirmPassphraseLabel'
       expect(resolveKey(locales['en'], key)).toMatch(/\bconfirm\b/i)
       expect(resolveKey(locales[code], key)).not.toMatch(/\bconfirm\b/i)
+    })
+
+    // The texts that name the passphrase of an OpenPGP key or backup.
+    const passphrasePrompts = [
+      'backupAcknowledgment', 'backupConflictMessage', 'backupCopy', 'backupDescription', 'backupDialogWarning',
+      'backupRegenerate', 'backupReplaceOwnMessage', 'backupReplaceUnconfirmedMessage', 'backupReplaceUnknownMessage',
+      'identityChoice.importFromFileBody', 'identityChoice.restoreFromServerBody', 'identityChoice.restoreFromServerUnknown',
+      'identityChoice.restorePassphraseLabel', 'identityChoice.restorePassphrasePlaceholder', 'importFileDialogBody',
+      'keyFilePassphrasePlaceholder', 'lockedBannerBody', 'notProtectedAtRest', 'rememberPassphrase', 'restoreDialogBody',
+      'restoreFailed', 'restorePassphraseLabel', 'restorePassphrasePlaceholder', 'rotateBackupFailed',
+      'rotateConfirmMessageWithBackup', 'savePassphraseManagerLabel', 'statusLocked', 'unlockConfirmPassphraseLabel',
+      'unlockDialogBody', 'unlockDialogRestoreBody', 'unlockDialogSetupBody', 'unlockNoRecoveryBody',
+      'unlockPassphraseMismatch', 'unlockPassphrasePlaceholder', 'unlockPassphraseTooShort',
+    ]
+    // These also name a password manager or the password of a Mac.
+    const promptsNamingAPassword = ['backupDialogBody', 'exportFileDialogBody', 'recoveryKeyFileBody', 'savePassphraseManagerFallback']
+    // Each language's term for passphrase, then the other terms it must not switch to.
+    const passphraseTerms: Record<string, [term: RegExp, otherTerms: RegExp]> = {
+      ar: [/عبار\S+ (ال)?سري/, /(عبار|كلم)\S+ (ال)?مرور/],
+      be: [/парольн\S+ фраз/i, /парол(?!ьн\S+ фраз)/i],
+      bg: [/парол/i, /паролн\S+ фраз/i],
+      ca: [/frases?( de pas)?/i, /contrasen/i],
+      cs: [/hesl/i, /přístupov\S+ fráz/i],
+      da: [/adgangssætning/i, /adgangskode/i],
+      de: [/passphrase/i, /passwor/i],
+      el: [/φράσ/i, /συνθηματικ|κωδικ/i],
+      en: [/passphrase/i, /password/i],
+      es: [/frases?( de contraseña)?/i, /(?<!frases? de )contraseña/i],
+      et: [/paroolifraas/i, /parool(?!ifraas)/i],
+      fi: [/tunnuslause/i, /sala(sana|lause)/i],
+      fr: [/phrases?( secrètes?)?/i, /(phrase|mot)s? de passe/i],
+      ga: [/ph?asfhrás/i, /pasfhoca|frása (focal )?faire|pharséal/i],
+      he: [/משפטי? ה?סיסמה/, /(?<!משפטי? ה?)סיסמ|הצירוף|צירוף זה/],
+      hr: [/lozin[kc]/i, /zapork|pristupn\S+ fraz/i],
+      hu: [/jelmondat/i, /jelsz/i],
+      is: [/aðgangsorð/i, /lykilorð|lykils?setning|aðgangssetning/i],
+      it: [/passphrase/i, /password/i],
+      ko: [/암호 문구/, /암호문|비밀번호/],
+      lt: [/slaptažodin\S+ fraz/i, /slaptafraz|slaptažod(?!in\S+ fraz)/i],
+      lv: [/paroles frāz/i, /parol(?!es frāz)|ieejas frāz/i],
+      mt: [/frażi(jiet)?( sigriet[ai])?/i, /pass(frażi|phrase|word)|kelma sigrieta/i],
+      nb: [/passordsetning/i, /passord(?!setning)|passfrase|nøkkelfrase/i],
+      nl: [/wachtwoordzin/i, /wachtwoord(?!zin)|wachtzin/i],
+      pl: [/hase?ł/i, /fraz\S* hasł/i],
+      pt: [/frases?-passe/i, /senha|frase (secreta|de acesso)|palavra-passe/i],
+      ro: [/fraz/i, /parol|expresi\S+ de acces/i],
+      ru: [/парольн\S+ фраз/i, /парол(?!ьн\S+ фраз)/i],
+      sk: [/hesl/i, /prístupov\S+ fráz/i],
+      sl: [/gesl/i, /gesl\S* fraz/i],
+      sv: [/lösenfras/i, /lösenord/i],
+      uk: [/парольн\S+ фраз/i, /парол(?!ьн\S+ фраз)/i],
+      'zh-CN': [/密码短语/, /密码(?!短语)|口令/],
+    }
+    it.each(languageCodes)('%s should keep one term for passphrase in the OpenPGP prompts', (code) => {
+      const [term, otherTerms] = passphraseTerms[code]
+      const text = (prompt: string) => String(resolveKey(locales[code], `settings.encryption.${prompt}`))
+      expect([...passphrasePrompts, ...promptsNamingAPassword].filter(prompt => !term.test(text(prompt)))).toEqual([])
+      expect(passphrasePrompts.filter(prompt => otherTerms.test(text(prompt)))).toEqual([])
     })
 
     // 암호문 means ciphertext; 암호 문구 means passphrase.

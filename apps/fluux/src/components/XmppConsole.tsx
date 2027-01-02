@@ -579,8 +579,10 @@ export function XmppConsole() {
           </div>
           {/* Entry type filters */}
           <div className="flex items-center gap-1">
-            {(['message', 'presence', 'iq', 'sm', 'other', 'event'] as FilterType[]).map((type) => (
-              <Tooltip key={type} content={enabledTypes.has(type) ? t('console.hideType', { type: type === 'event' ? 'events' : type + ' packets' }) : t('console.showType', { type: type === 'event' ? 'events' : type + ' packets' })} position="bottom">
+            {(['message', 'presence', 'iq', 'sm', 'other', 'event'] as FilterType[]).map((type) => {
+              const typeLabel = type === 'event' ? t('console.entryTypeEvents') : t('console.entryTypePackets', { type })
+              return (
+              <Tooltip key={type} content={enabledTypes.has(type) ? t('console.hideType', { type: typeLabel }) : t('console.showType', { type: typeLabel })} position="bottom">
                 <button
                   type="button"
                   onClick={() => toggleType(type)}
@@ -593,7 +595,8 @@ export function XmppConsole() {
                   {type}
                 </button>
               </Tooltip>
-            ))}
+              )
+            })}
           </div>
           {/* Search input */}
           <div className="relative">

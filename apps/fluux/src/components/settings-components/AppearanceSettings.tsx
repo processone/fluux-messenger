@@ -52,6 +52,7 @@ function ThemeCard({
   onRemove?: () => void
   isBuiltIn: boolean
 }) {
+  const { t } = useTranslation()
   const swatches = isDark ? theme.swatches?.dark : theme.swatches?.light
 
   return (
@@ -84,7 +85,7 @@ function ThemeCard({
             }
           }}
           className="absolute -top-1.5 -end-1.5 p-0.5 rounded-full bg-fluux-surface text-fluux-muted hover:text-fluux-error hover:bg-fluux-hover transition-colors cursor-pointer"
-          title="Remove"
+          title={t('settings.removeTheme')}
         >
           <Trash2 className="size-3" />
         </div>

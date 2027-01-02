@@ -694,6 +694,7 @@
         "me": "Io",
         "you": "Tu",
         "messageTo": "Messaggio a {{name}}",
+        "searchInConversation": "Cerca nella conversazione",
         "messageRoom": "Messaggio a #{{name}}",
         "editMessage": "Modifica messaggio",
         "failedToSendMessage": "Impossibile inviare il messaggio",
@@ -714,6 +715,7 @@
             "sendOriginal": "Invia l’originale"
         },
         "reply": "Rispondi",
+        "replyingTo": "Risposta a {{name}}",
         "copyMessage": "Copia testo",
         "replyQuoteHiddenEncrypted": "Citazione nascosta: l'originale era cifrato",
         "forwardMessageLink": "Inoltra messaggio",
@@ -820,6 +822,9 @@
         "showLess": "Mostra meno",
         "wrapLines": "A capo automatico",
         "unwrapLines": "Disattiva a capo automatico",
+        "copyCode": "Copia codice",
+        "codeCopied": "Copiato!",
+        "expandCode": "Ingrandisci codice",
         "deliveryFailed": "Messaggio non consegnato",
         "deliveryUnconfirmed": "Consegna non confermata",
         "viewError": "Vedi errore",
@@ -905,6 +910,19 @@
                     "introduced": "presentato",
                     "untrusted": "non verificato",
                     "rejected": "RIFIUTATO: firma non valida"
+                },
+                "note": {
+                    "notDecrypted": "Impossibile decifrare",
+                    "malformed": "Impossibile decifrare (messaggio malformato)",
+                    "notAddressed": "Impossibile decifrare (non indirizzato a questo dispositivo)",
+                    "sessionRepair": "Impossibile decifrare (la sessione va riparata)",
+                    "signatureFailed": "La verifica della firma non è riuscita",
+                    "signatureFailedForKey": "La verifica della firma con la chiave del mittente non è riuscita",
+                    "senderKeyMissing": "Chiave del mittente non salvata — firma non controllata",
+                    "signerNotAccepted": "Firma verificata, ma la chiave del firmatario non è tra quelle accettate",
+                    "recheckFailed": "La nuova verifica non è riuscita",
+                    "signcryptSignatureFailed": "La verifica della firma con la chiave del mittente non è riuscita",
+                    "signcryptSignatureMissing": "Il messaggio non contiene alcuna firma"
                 }
             },
             "couldNotDecryptKeyUnavailable": "Cifrato con una chiave che questo dispositivo non ha",
@@ -1754,6 +1772,8 @@
         "goToLive": "Riprendi scorrimento automatico",
         "showType": "Mostra {{type}}",
         "hideType": "Nascondi {{type}}",
+        "entryTypeEvents": "eventi",
+        "entryTypePackets": "pacchetti {{type}}",
         "invalidXml": "Stanza XML non valida",
         "failedToSend": "Invio non riuscito"
     },

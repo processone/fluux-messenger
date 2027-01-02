@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import i18n from 'i18next'
 import { connectionStore } from '@fluux/sdk/stores'
 import { render, screen, fireEvent, act } from '@testing-library/react'
 import { useToastStore } from '@/stores/toastStore'
@@ -1795,6 +1796,25 @@ describe('MessageComposer', () => {
       )
       const name = screen.getByText(/Replying to/i)
       expect(name.getAttribute('style')).toContain('var(--fluux-brand)')
+    })
+
+    it('words the reply line in the reader language and keeps the name as typed', async () => {
+      i18n.addResource('fr', 'translation', 'chat.replyingTo', 'Réponse à {{name}}')
+      await i18n.changeLanguage('fr')
+      try {
+        render(
+          <MessageComposer
+            placeholder="Type a message"
+            onSend={vi.fn().mockResolvedValue(true)}
+            replyingTo={{ id: '1', from: 'zoe@x.com', senderName: '@Zoë & <Ana>!', body: 'hi' }}
+            onCancelReply={vi.fn()}
+          />
+        )
+        // U+2068 and U+2069 isolate the name, so a right-to-left line cannot move its punctuation.
+        expect(screen.getByText('Réponse à \u2068@Zoë & <Ana>!\u2069')).toBeInTheDocument()
+      } finally {
+        await i18n.changeLanguage('en')
+      }
     })
   })
 

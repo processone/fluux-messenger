@@ -694,6 +694,7 @@
         "me": "Ja",
         "you": "Ty",
         "messageTo": "Wiadomość do {{name}}",
+        "searchInConversation": "Szukaj w rozmowie",
         "messageRoom": "Wiadomość do #{{name}}",
         "editMessage": "Edytuj wiadomość",
         "failedToSendMessage": "Nie udało się wysłać wiadomości",
@@ -714,6 +715,7 @@
             "sendOriginal": "Wyślij oryginał"
         },
         "reply": "Odpowiedz",
+        "replyingTo": "Odpowiedź dla {{name}}",
         "copyMessage": "Kopiuj tekst",
         "replyQuoteHiddenEncrypted": "Cytat ukryty: oryginał był zaszyfrowany",
         "forwardMessageLink": "Przekaż wiadomość",
@@ -821,6 +823,9 @@
         "showLess": "Pokaż mniej",
         "wrapLines": "Zawijaj wiersze",
         "unwrapLines": "Przestań zawijać wiersze",
+        "copyCode": "Kopiuj kod",
+        "codeCopied": "Skopiowano!",
+        "expandCode": "Powiększ kod",
         "deliveryFailed": "Wiadomość niedostarczona",
         "deliveryUnconfirmed": "Dostarczenie niepotwierdzone",
         "viewError": "Zobacz błąd",
@@ -906,6 +911,19 @@
                     "introduced": "przedstawiony",
                     "untrusted": "niezweryfikowane",
                     "rejected": "ODRZUCONO: nieprawidłowy podpis"
+                },
+                "note": {
+                    "notDecrypted": "Nie udało się odszyfrować",
+                    "malformed": "Nie udało się odszyfrować (uszkodzona wiadomość)",
+                    "notAddressed": "Nie udało się odszyfrować (nieprzeznaczona dla tego urządzenia)",
+                    "sessionRepair": "Nie udało się odszyfrować (sesja wymaga naprawy)",
+                    "signatureFailed": "Weryfikacja podpisu nie powiodła się",
+                    "signatureFailedForKey": "Weryfikacja podpisu kluczem nadawcy nie powiodła się",
+                    "senderKeyMissing": "Klucz nadawcy nie jest zapisany — podpis nie został sprawdzony",
+                    "signerNotAccepted": "Podpis zweryfikowany, ale klucz podpisującego nie należy do akceptowanych",
+                    "recheckFailed": "Ponowna weryfikacja nie powiodła się",
+                    "signcryptSignatureFailed": "Weryfikacja podpisu kluczem nadawcy nie powiodła się",
+                    "signcryptSignatureMissing": "Wiadomość nie zawiera podpisu"
                 }
             },
             "couldNotDecryptKeyUnavailable": "Zaszyfrowano kluczem, którego to urządzenie nie posiada",
@@ -1426,7 +1444,7 @@
             "backupReplaceOwnMessage": "Zostanie wygenerowane nowe hasło, a twoja kopia zapasowa na serwerze zostanie nim ponownie zaszyfrowana. Hasło zapisane dla bieżącej kopii zapasowej przestanie działać, także w każdym innym kliencie, w którym je ustawiono. Sam klucz pozostaje bez zmian.",
             "backupReplaceOwnAction": "Zastąp kopię",
             "backupReplaceUnknownTitle": "Zastąpić kopię zapasową na tym serwerze?",
-            "backupReplaceUnconfirmedMessage": "Na tym serwerze jest już zapisana kopia zapasowa. Publikacja ją zastąpi, a zapisana dla niej fraza hasła przestanie działać. Sam klucz pozostanie bez zmian.",
+            "backupReplaceUnconfirmedMessage": "Na tym serwerze jest już zapisana kopia zapasowa. Publikacja ją zastąpi, a zapisane dla niej hasło przestanie działać. Sam klucz pozostanie bez zmian.",
             "backupReplaceUnknownMessage": "Nie udało się sprawdzić, czy na tym serwerze już istnieje kopia zapasowa. Publikacja zastąpi ją, jeśli istnieje, a hasło zapisane dla tej kopii przestanie działać. Sam klucz pozostaje bez zmian.",
             "backupReplaceUnknownAction": "Opublikuj mimo to",
             "rotateLabel": "Zmień klucz szyfrowania",
@@ -1755,6 +1773,8 @@
         "goToLive": "Wznów automatyczne przewijanie",
         "showType": "Pokaż {{type}}",
         "hideType": "Ukryj {{type}}",
+        "entryTypeEvents": "zdarzenia",
+        "entryTypePackets": "pakiety {{type}}",
         "invalidXml": "Nieprawidłowa stanza XML",
         "failedToSend": "Nie udało się wysłać"
     },

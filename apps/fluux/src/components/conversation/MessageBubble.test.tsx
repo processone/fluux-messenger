@@ -1249,7 +1249,7 @@ describe('MessageBubble', () => {
       // Click to reveal the tooltip (triggerMode="click")
       fireEvent.click(trigger!)
 
-      expect(screen.getByRole('tooltip').textContent).toContain('Sender key not cached')
+      expect(screen.getByRole('tooltip').textContent).toContain('chat.encryption.tooltip.note.senderKeyMissing')
 
       rerender(
         <MessageBubble
@@ -1264,8 +1264,8 @@ describe('MessageBubble', () => {
         />,
       )
 
-      expect(screen.getByRole('tooltip').textContent).toContain('Signature did not verify')
-      expect(screen.getByRole('tooltip').textContent).not.toContain('Sender key not cached')
+      expect(screen.getByRole('tooltip').textContent).toContain('chat.encryption.tooltip.note.signatureFailed')
+      expect(screen.getByRole('tooltip').textContent).not.toContain('chat.encryption.tooltip.note.senderKeyMissing')
     })
 
     it('does not re-render when securityContext is referentially different but value-equal', () => {

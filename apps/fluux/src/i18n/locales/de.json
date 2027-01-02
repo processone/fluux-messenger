@@ -693,6 +693,7 @@
         "me": "Ich",
         "you": "Du",
         "messageTo": "Nachricht an {{name}}",
+        "searchInConversation": "In Unterhaltung suchen",
         "messageRoom": "Nachricht an #{{name}}",
         "editMessage": "Nachricht bearbeiten",
         "failedToSendMessage": "Nachricht konnte nicht gesendet werden",
@@ -713,6 +714,7 @@
             "sendOriginal": "Original senden"
         },
         "reply": "Antworten",
+        "replyingTo": "Antwort an {{name}}",
         "copyMessage": "Text kopieren",
         "replyQuoteHiddenEncrypted": "Zitat ausgeblendet: Original war verschlüsselt",
         "forwardMessageLink": "Nachricht weiterleiten",
@@ -818,6 +820,9 @@
         "showLess": "Weniger anzeigen",
         "wrapLines": "Zeilen umbrechen",
         "unwrapLines": "Zeilenumbruch aufheben",
+        "copyCode": "Code kopieren",
+        "codeCopied": "Kopiert!",
+        "expandCode": "Code vergrößern",
         "deliveryFailed": "Nachricht nicht zugestellt",
         "deliveryUnconfirmed": "Zustellung nicht bestätigt",
         "viewError": "Fehler anzeigen",
@@ -903,6 +908,19 @@
                     "introduced": "eingeführt",
                     "untrusted": "nicht verifiziert",
                     "rejected": "ABGELEHNT: ungültige Signatur"
+                },
+                "note": {
+                    "notDecrypted": "Entschlüsselung fehlgeschlagen",
+                    "malformed": "Entschlüsselung fehlgeschlagen (fehlerhafte Nachricht)",
+                    "notAddressed": "Entschlüsselung fehlgeschlagen (nicht an dieses Gerät gerichtet)",
+                    "sessionRepair": "Entschlüsselung fehlgeschlagen (Sitzung muss repariert werden)",
+                    "signatureFailed": "Signaturprüfung fehlgeschlagen",
+                    "signatureFailedForKey": "Signaturprüfung mit dem Absenderschlüssel fehlgeschlagen",
+                    "senderKeyMissing": "Absenderschlüssel nicht gespeichert — Signatur nicht geprüft",
+                    "signerNotAccepted": "Signatur bestätigt, aber der signierende Schlüssel gehört nicht zu den zulässigen",
+                    "recheckFailed": "Erneute Prüfung fehlgeschlagen",
+                    "signcryptSignatureFailed": "Signaturprüfung mit dem Absenderschlüssel fehlgeschlagen",
+                    "signcryptSignatureMissing": "Die Nachricht enthält keine Signatur"
                 }
             },
             "couldNotDecryptKeyUnavailable": "Mit einem Schlüssel verschlüsselt, den dieses Gerät nicht hat",
@@ -1431,7 +1449,7 @@
             "rotateAction": "Schlüssel jetzt rotieren",
             "rotateConfirmTitle": "Verschlüsselungs-Unterschlüssel rotieren?",
             "rotateConfirmMessage": "Ein neuer Verschlüsselungs-Unterschlüssel wird erzeugt und veröffentlicht. Ihre Identität bleibt gleich. Frühere verschlüsselte Nachrichten bleiben auf diesem Gerät lesbar.",
-            "rotateConfirmMessageWithBackup": "Ein neuer Verschlüsselungs-Unterschlüssel wird erzeugt und veröffentlicht. Ihr Server-Backup wird mit einem neuen Passwort neu verschlüsselt. Das alte Passwort funktioniert nicht mehr. Frühere verschlüsselte Nachrichten bleiben auf diesem Gerät lesbar.",
+            "rotateConfirmMessageWithBackup": "Ein neuer Verschlüsselungs-Unterschlüssel wird erzeugt und veröffentlicht. Ihr Server-Backup wird mit einer neuen Passphrase neu verschlüsselt. Die alte Passphrase funktioniert nicht mehr. Frühere verschlüsselte Nachrichten bleiben auf diesem Gerät lesbar.",
             "rotateConfirmAction": "Schlüssel rotieren",
             "rotateSuccess": "Verschlüsselungsschlüssel rotiert",
             "rotateFailed": "Schlüssel konnte nicht rotiert werden. Versuchen Sie es erneut.",
@@ -1752,6 +1770,8 @@
         "goToLive": "Automatisches Scrollen fortsetzen",
         "showType": "{{type}} anzeigen",
         "hideType": "{{type}} ausblenden",
+        "entryTypeEvents": "Ereignisse",
+        "entryTypePackets": "{{type}}-Pakete",
         "invalidXml": "Ungültige XML-Stanza",
         "failedToSend": "Senden fehlgeschlagen"
     },

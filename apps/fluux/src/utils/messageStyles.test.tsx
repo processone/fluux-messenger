@@ -1251,7 +1251,7 @@ describe('code block wrap button', () => {
   it('shows the button left of Expand and starts unwrapped', () => {
     const { container } = render(<div>{renderStyledMessage(body(), undefined, undefined, undefined, undefined, undefined, WRAP_M1)}</div>)
     const buttons = [...container.querySelectorAll('button')]
-    expect(buttons.map((b) => b.title)).toEqual(['chat.wrapLines', 'Expand code', 'Copy code'])
+    expect(buttons.map((b) => b.title)).toEqual(['chat.wrapLines', 'chat.expandCode', 'chat.copyCode'])
     expect(buttons[0].getAttribute('aria-pressed')).toBe('false')
     expect(container.querySelector('pre')?.className).not.toContain('whitespace-pre-wrap')
   })
@@ -1282,19 +1282,20 @@ describe('code block wrap button', () => {
     expect(container.querySelector('pre')?.className).toContain('whitespace-pre-wrap')
   })
 
-  it('copies the original text even while wrapped', () => {
+  it('copies the original text even while wrapped, and says so', async () => {
     const writeText = vi.fn().mockResolvedValue(undefined)
     Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true })
     render(<div>{renderStyledMessage(body(), undefined, undefined, undefined, undefined, undefined, WRAP_M1)}</div>)
     fireEvent.click(screen.getByTitle('chat.wrapLines'))
-    fireEvent.click(screen.getByTitle('Copy code'))
+    fireEvent.click(screen.getByTitle('chat.copyCode'))
     expect(writeText).toHaveBeenCalledWith(longLine + '0')
+    expect(await screen.findByTitle('chat.codeCopied')).toBeTruthy()
   })
 
   it('opens the desktop enlarged view in the block mode, with its own button', () => {
     render(<div>{renderStyledMessage(body(), undefined, undefined, undefined, undefined, undefined, WRAP_M1)}</div>)
     fireEvent.click(screen.getByTitle('chat.wrapLines'))
-    fireEvent.click(screen.getByTitle('Expand code'))
+    fireEvent.click(screen.getByTitle('chat.expandCode'))
     const modalPre = [...document.querySelectorAll('pre')].find((p) => p.className.includes('min-h-full'))!
     expect(modalPre.className).toContain('whitespace-pre-wrap')
     // Desktop shares the inline preference; the phone viewer keeps its own.
@@ -1330,14 +1331,14 @@ describe('code block controls inside a clickable row', () => {
     Object.defineProperty(navigator, 'clipboard', { value: { writeText: vi.fn().mockResolvedValue(undefined) }, configurable: true })
     const onRowClick = renderRow()
     fireEvent.click(screen.getByTitle('chat.wrapLines'))
-    fireEvent.click(screen.getByTitle('Copy code'))
-    fireEvent.click(screen.getByTitle('Expand code'))
+    fireEvent.click(screen.getByTitle('chat.copyCode'))
+    fireEvent.click(screen.getByTitle('chat.expandCode'))
     expect(onRowClick).not.toHaveBeenCalled()
   })
 
   it('enlarged view clicks (portal) do not reach the row, ordinary row clicks still do', () => {
     const onRowClick = renderRow()
-    fireEvent.click(screen.getByTitle('Expand code'))
+    fireEvent.click(screen.getByTitle('chat.expandCode'))
     fireEvent.click(screen.getAllByTitle('chat.wrapLines')[1])
     expect(onRowClick).not.toHaveBeenCalled()
     fireEvent.click(screen.getByText('plain text'))
@@ -1361,7 +1362,7 @@ describe('code block wrap and the live edge', () => {
     fireEvent.click(screen.getByTitle('chat.wrapLines'))
     expect(run).toHaveBeenCalledTimes(1)
     expect(useWrappedCodeBlocksStore.getState().isWrapped(wrapKey('k9'), 0)).toBe(true)
-    fireEvent.click(screen.getByTitle('Expand code'))
+    fireEvent.click(screen.getByTitle('chat.expandCode'))
     fireEvent.click(screen.getAllByTitle('chat.unwrapLines')[1])
     expect(run).toHaveBeenCalledTimes(2)
     expect(useWrappedCodeBlocksStore.getState().isWrapped(wrapKey('k9'), 0)).toBe(false)
