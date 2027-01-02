@@ -122,6 +122,27 @@ describe('useOpenPgpOverviewState', () => {
     await waitFor(() => expect(result.current).toBe('on-backed-up'))
   })
 
+  it.each([
+    ['holds a key', () => Promise.resolve(false)],
+    ['cannot be read', () => Promise.reject(new Error('storage'))],
+  ])('never reads On when opened while a passphrase is being tried and the browser %s', async (_case, answer) => {
+    platformFlags = { nativeOpenpgp: false, keyNeedsSessionPassphrase: true }
+    plugin.getOwnFingerprint = () => null
+    let read!: () => void
+    const opened = new Promise<void>((resolve) => { read = resolve })
+    plugin.hasNoLocalKey = () => opened.then(answer)
+    const seen: string[] = []
+    const { result } = renderHook(() => {
+      const state = useOpenPgpOverviewState()
+      seen.push(state)
+      return state
+    })
+    expect(result.current).toBe('checking')
+    await act(async () => read())
+    await waitFor(() => expect(result.current).toBe('locked'))
+    expect(seen).not.toContain('on')
+  })
+
   it('updates when a key unlock or recovery finishes elsewhere', async () => {
     plugin.getOwnFingerprint = () => null
     plugin.isKeyRecoveryNeeded = () => true

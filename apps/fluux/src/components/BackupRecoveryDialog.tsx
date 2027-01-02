@@ -75,12 +75,13 @@ export function BackupRecoveryDialog({ client, manager, onClose, onRestored }: {
   }
   if (!current()) return null
   if (preview) return <KeyPickerDialog candidates={preview.candidates} recommendedFingerprint={preview.recommendedFingerprint} onConfirm={install} onCancel={onClose}
-    restoreBlocked={preview.restoreBlocked} warning={t('settings.encryption.recoveryWarning', { account: accountJid })} />
+    restoreBlocked={preview.restoreBlocked} warning={t('settings.encryption.recoveryWarning', { account: accountJid })}
+    replaceWarning={source === 'file' ? t('settings.encryption.importFileWarning') : undefined} />
   const question = { title: t('settings.encryption.recoveryTitle'), confirmLabel: t('settings.encryption.recoveryPreview'),
     body: source === 'file' && hasOwnPassphrase(file!) ? t('settings.encryption.recoveryKeyFileBody')
       : t('settings.encryption.recoveryCodeBody', { account: accountJid }),
     onConfirm: readBackup, onCancel: onClose }
-  if (source === 'file') return <KeyFilePassphraseDialog file={file!} {...question} />
+  if (source === 'file') return <KeyFilePassphraseDialog file={file!} hideReplaceWarning {...question} />
   if (source === 'server') return <RestorePassphraseDialog {...question} />
   return <ModalOverlay onClose={onClose} dismissable={!busy} width="max-w-lg">
     <div className="p-5 space-y-4">

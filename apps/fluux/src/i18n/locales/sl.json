@@ -1500,6 +1500,7 @@
             "importFileDialogTitle": "Uvozi ključ OpenPGP iz datoteke",
             "importFileDialogBody": "Vnesite geslo, ki ščiti to datoteko ključa. Datoteka je lahko varnostna kopija Fluux (ustvarjena z „Izvozi v datoteko\") ali zasebni ključ GnuPG, izvožen z `gpg --export-secret-keys --armor`. Uvoženi ključ bo nadomestil tistega, ki je trenutno shranjen na tej napravi.",
             "keyFilePassphrasePlaceholder": "Vnesite geslo tega ključa",
+            "importFileWarning": "Če je na tej napravi drug ključ, sporočil, šifriranih samo zanj, po uvozu tukaj ne bo več mogoče dešifrirati.",
             "importFileSuccess": "Ključ je bil uvožen iz datoteke",
             "importFileFailed": "Izbrane datoteke ni bilo mogoče prebrati",
             "unsupportedKeyAlgorithm": "Uvoženi ključ uporablja algoritem, ki ni več podprt (npr. DSA ali ElGamal). Uporabite sodoben ključ OpenPGP (Curve25519, Ed25519 ali RSA najmanj 2048 bitov).",

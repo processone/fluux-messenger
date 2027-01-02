@@ -12,16 +12,17 @@ import { type EncryptionSubPage } from './encryptionPages'
 import { useOpenPgpOverviewState, type OpenPgpOverviewState } from './openPgpOverviewState'
 
 const OPENPGP_STATE_KEYS: Record<OpenPgpOverviewState, string> = {
-  off: 'stateOff',
-  waiting: 'stateWaiting',
-  locked: 'stateLocked',
-  'needs-attention': 'stateNeedsAttention',
-  on: 'stateOn',
-  'on-backed-up': 'stateOnBackedUp',
-  'on-no-backup': 'stateOnNoBackup',
-  'on-backup-unconfirmed': 'stateOnBackupUnconfirmed',
-  'on-backup-changed': 'stateOnBackupChanged',
-  'on-backup-out-of-date': 'stateOnBackupOutOfDate',
+  off: 'overview.stateOff',
+  waiting: 'overview.stateWaiting',
+  locked: 'overview.stateLocked',
+  checking: 'statusChecking',
+  'needs-attention': 'overview.stateNeedsAttention',
+  on: 'overview.stateOn',
+  'on-backed-up': 'overview.stateOnBackedUp',
+  'on-no-backup': 'overview.stateOnNoBackup',
+  'on-backup-unconfirmed': 'overview.stateOnBackupUnconfirmed',
+  'on-backup-changed': 'overview.stateOnBackupChanged',
+  'on-backup-out-of-date': 'overview.stateOnBackupOutOfDate',
 }
 
 interface EncryptionSettingsProps {
@@ -53,7 +54,7 @@ function EncryptionOverview() {
     setLimitationsDismissed(true)
   }
 
-  const openpgpState = t(`settings.encryption.overview.${openpgpStateKey}`)
+  const openpgpState = t(`settings.encryption.${openpgpStateKey}`)
   const omemoState = omemoEnabled
     ? t(`settings.encryption.overview.${omemoRegistered ? 'stateOn' : omemoFailure ? 'stateNeedsAttention' : 'stateWaiting'}`)
     : deviceCount

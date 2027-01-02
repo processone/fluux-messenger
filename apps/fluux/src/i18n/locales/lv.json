@@ -1497,6 +1497,7 @@
             "importFileDialogTitle": "Importēt OpenPGP atslēgu no faila",
             "importFileDialogBody": "Ievadiet paroli, kas aizsargā šo atslēgas failu. Fails var būt Fluux dublējumkopija (izveidota ar „Eksportēt failā\") vai GnuPG privātā atslēga, kas eksportēta ar `gpg --export-secret-keys --armor`. Importētā atslēga aizstās to, kas pašlaik tiek glabāta šajā ierīcē.",
             "keyFilePassphrasePlaceholder": "Šīs atslēgas paroles frāze",
+            "importFileWarning": "Ja šajā ierīcē ir cita atslēga, pēc importēšanas šeit vairs nevarēs atšifrēt ziņojumus, kas šifrēti tikai tai.",
             "importFileSuccess": "Atslēga importēta no faila",
             "importFileFailed": "Neizdevās nolasīt izvēlēto failu",
             "unsupportedKeyAlgorithm": "Importētā atslēga izmanto algoritmu, kas vairs netiek atbalstīts (piemēram, DSA vai ElGamal). Izmantojiet modernu OpenPGP atslēgu (Curve25519, Ed25519 vai RSA vismaz 2048 bitu).",

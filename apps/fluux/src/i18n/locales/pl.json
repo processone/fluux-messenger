@@ -1500,6 +1500,7 @@
             "importFileDialogTitle": "Importuj klucz OpenPGP z pliku",
             "importFileDialogBody": "Wprowadź hasło chroniące ten plik klucza. Plik może być kopią zapasową Fluux (utworzoną za pomocą „Eksportuj do pliku\") lub kluczem prywatnym GnuPG wyeksportowanym za pomocą `gpg --export-secret-keys --armor`. Zaimportowany klucz zastąpi ten obecnie przechowywany na tym urządzeniu.",
             "keyFilePassphrasePlaceholder": "Wprowadź hasło tego klucza",
+            "importFileWarning": "Jeśli na tym urządzeniu jest inny klucz, po imporcie nie będzie można tu odszyfrować wiadomości zaszyfrowanych tylko dla niego.",
             "importFileSuccess": "Klucz zaimportowany z pliku",
             "importFileFailed": "Nie można odczytać wybranego pliku",
             "unsupportedKeyAlgorithm": "Zaimportowany klucz używa algorytmu, który nie jest już obsługiwany (np. DSA lub ElGamal). Użyj nowoczesnego klucza OpenPGP (Curve25519, Ed25519 lub RSA o długości co najmniej 2048 bitów).",

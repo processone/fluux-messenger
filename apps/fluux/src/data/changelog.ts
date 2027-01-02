@@ -37,7 +37,7 @@ export const changelog: ChangelogEntry[] = [
         'When you unlock, set up or restore your OpenPGP key, screen readers now announce the label of each passphrase field, and clicking a label moves to its field.',
         'In Korean, the OpenPGP dialogs and settings now use the word for passphrase instead of the word for ciphertext. The encryption setup dialog now labels its second passphrase field in your language instead of showing the English word “confirm”.',
         'In the browser and on Android, the OpenPGP row in Settings → Encryption now reads Locked until your key opens, also while a passphrase kept for 24 hours is being tried.',
-        'Importing an OpenPGP key exported by another program, such as GnuPG, now asks for that key’s own passphrase instead of a backup passphrase, also when you import it from the unlock dialog.',
+        'Importing an OpenPGP key exported by another program, such as GnuPG, now asks for that key’s own passphrase instead of a backup passphrase, also when you import it from the unlock dialog. Before an import, Fluux now warns about messages encrypted to a different key already on this device, not about the date of a backup.',
         'When saved messages are full, a new save now waits for a pending removal to finish before deciding whether there is room.',
         'On Android, holding a message opens only the touch action menu; a second, smaller menu no longer appears behind it. Right-clicking with a mouse still opens the message menu.',
         'After a restart or a brief connection loss, Fluux can fill several gaps in a chat even when newer encrypted messages are already saved and waiting to be decrypted.',

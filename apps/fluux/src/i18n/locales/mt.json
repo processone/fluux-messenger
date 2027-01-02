@@ -1502,6 +1502,7 @@
             "importFileDialogTitle": "Importa ċ-ċavetta OpenPGP minn fajl",
             "importFileDialogBody": "Daħħal il-passphrase li tipproteġi dan il-fajl taċ-ċavetta. Il-fajl jista' jkun backup ta' Fluux (maħluq b'„Esporta f'fajl\") jew ċavetta privata GnuPG esportata b'`gpg --export-secret-keys --armor`. Iċ-ċavetta importata se tissostitwixxi dik attwalment maħżuna fuq dan l-apparat.",
             "keyFilePassphrasePlaceholder": "Passphrase ta' din iċ-ċavetta",
+            "importFileWarning": "Jekk dan l-apparat għandu ċavetta differenti, wara l-importazzjoni l-messaġġi kkriptati biss għal dik iċ-ċavetta ma jkunux jistgħu jiġu deċifrati hawn.",
             "importFileSuccess": "Ċavetta importata minn fajl",
             "importFileFailed": "Ma setax jinqara l-fajl magħżul",
             "unsupportedKeyAlgorithm": "Iċ-ċavetta importata tuża algoritmu li m'għadux appoġġjat (eż. DSA jew ElGamal). Uża ċavetta OpenPGP moderna (Curve25519, Ed25519 jew RSA ta' mill-inqas 2048 bit).",

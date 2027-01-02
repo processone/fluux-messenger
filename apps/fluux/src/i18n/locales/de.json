@@ -1497,6 +1497,7 @@
             "importFileDialogTitle": "OpenPGP-Schlüssel aus Datei importieren",
             "importFileDialogBody": "Geben Sie die Passphrase ein, die diese Schlüsseldatei schützt. Die Datei kann eine Fluux-Sicherung sein (erstellt mit „In Datei exportieren\") oder ein mit `gpg --export-secret-keys --armor` exportierter privater GnuPG-Schlüssel. Der importierte Schlüssel ersetzt den aktuell auf diesem Gerät gespeicherten Schlüssel.",
             "keyFilePassphrasePlaceholder": "Passphrase dieses Schlüssels",
+            "importFileWarning": "Falls dieses Gerät einen anderen Schlüssel enthält, können nur für ihn verschlüsselte Nachrichten hier nach dem Import nicht mehr entschlüsselt werden.",
             "importFileSuccess": "Schlüssel aus Datei importiert",
             "importFileFailed": "Die ausgewählte Datei konnte nicht gelesen werden",
             "unsupportedKeyAlgorithm": "Der importierte Schlüssel verwendet einen Algorithmus, der nicht mehr unterstützt wird (z. B. DSA oder ElGamal). Verwenden Sie einen modernen OpenPGP-Schlüssel (Curve25519, Ed25519 oder RSA mit mindestens 2048 Bit).",

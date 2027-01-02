@@ -1498,6 +1498,7 @@
             "importFileDialogTitle": "Importuoti OpenPGP raktą iš failo",
             "importFileDialogBody": "Įveskite slaptafrazę, kuri apsaugo šį rakto failą. Failas gali būti Fluux atsarginė kopija (sukurta naudojant „Eksportuoti į failą\") arba GnuPG privatusis raktas, eksportuotas naudojant `gpg --export-secret-keys --armor`. Importuotas raktas pakeis šiame įrenginyje šiuo metu saugomą raktą.",
             "keyFilePassphrasePlaceholder": "Šio rakto slaptažodinė frazė",
+            "importFileWarning": "Jei šiame įrenginyje yra kitas raktas, po importavimo čia nebus galima iššifruoti žinučių, užšifruotų tik tam raktui.",
             "importFileSuccess": "Raktas importuotas iš failo",
             "importFileFailed": "Nepavyko perskaityti pasirinkto failo",
             "unsupportedKeyAlgorithm": "Importuotas raktas naudoja algoritmą, kuris nebepalaikomas (pvz., DSA arba ElGamal). Naudokite šiuolaikinį OpenPGP raktą (Curve25519, Ed25519 arba bent 2048 bitų RSA).",

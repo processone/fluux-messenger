@@ -1498,6 +1498,7 @@
             "importFileDialogTitle": "Importa la clau OpenPGP des d'un fitxer",
             "importFileDialogBody": "Introduïu la frase de contrasenya que protegeix aquest fitxer de clau. El fitxer pot ser una còpia de seguretat Fluux (creada amb «Exporta a fitxer») o una clau privada GnuPG exportada amb `gpg --export-secret-keys --armor`. La clau importada substituirà la que es troba actualment emmagatzemada en aquest dispositiu.",
             "keyFilePassphrasePlaceholder": "Frase de pas d'aquesta clau",
+            "importFileWarning": "Si aquest dispositiu té una clau diferent, després de la importació no s'hi podran desxifrar els missatges xifrats només per a aquella clau.",
             "importFileSuccess": "Clau importada des del fitxer",
             "importFileFailed": "No s'ha pogut llegir el fitxer seleccionat",
             "unsupportedKeyAlgorithm": "La clau importada utilitza un algoritme que ja no és compatible (per exemple DSA o ElGamal). Utilitzeu una clau OpenPGP moderna (Curve25519, Ed25519 o RSA d'almenys 2048 bits).",

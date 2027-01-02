@@ -502,6 +502,7 @@ describe('OpenPgpSettings PEP support', () => {
       fireEvent.click(await screen.findByRole('button', { name: 'settings.encryption.importFileAction' }))
 
       expect(await screen.findByPlaceholderText(hint)).toBeInTheDocument()
+      expect(screen.getByText('settings.encryption.importFileWarning')).toBeInTheDocument()
     })
   })
 
@@ -1370,9 +1371,13 @@ describe('web key unlocked while the panel is open', () => {
     openTheKey()
   })
 
-  it('reads Locked, then Ready, when opened while a saved passphrase is being tried', async () => {
+  it('looks for the key, then reads Locked, then Ready, when opened while a saved passphrase is being tried', async () => {
     setSessionPassphrase('saved')
+    let answer!: (noLocalKey: boolean) => void
+    mockPlugin!.hasNoLocalKey = () => new Promise<boolean>((resolve) => { answer = resolve })
     await act(async () => { render(<OpenPgpSettings />) })
+    expect(screen.getByText('settings.encryption.statusChecking')).toBeInTheDocument()
+    await act(async () => answer(false))
     expectLocked()
     openTheKey()
   })

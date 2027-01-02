@@ -1499,6 +1499,7 @@
             "importFileDialogTitle": "Importovať kľúč OpenPGP zo súboru",
             "importFileDialogBody": "Zadajte heslo, ktoré chráni tento súbor kľúča. Súbor môže byť zálohou Fluux (vytvorenou pomocou „Exportovať do súboru\") alebo súkromným kľúčom GnuPG exportovaným pomocou `gpg --export-secret-keys --armor`. Importovaný kľúč nahradí ten, ktorý je momentálne uložený na tomto zariadení.",
             "keyFilePassphrasePlaceholder": "Zadajte heslo tohto kľúča",
+            "importFileWarning": "Ak je na tomto zariadení iný kľúč, správy zašifrované iba preň tu po importe nebude možné dešifrovať.",
             "importFileSuccess": "Kľúč bol importovaný zo súboru",
             "importFileFailed": "Nepodarilo sa načítať vybraný súbor",
             "unsupportedKeyAlgorithm": "Importovaný kľúč používa algoritmus, ktorý už nie je podporovaný (napr. DSA alebo ElGamal). Použite moderný kľúč OpenPGP (Curve25519, Ed25519 alebo RSA s aspoň 2048 bitmi).",

@@ -1494,6 +1494,7 @@
             "importFileDialogTitle": "OpenPGP-kulcs importálása fájlból",
             "importFileDialogBody": "Adja meg a kulcsfájlt védő jelszót. A fájl lehet Fluux biztonsági mentés (a „Fájlba exportálás\" funkcióval létrehozva) vagy `gpg --export-secret-keys --armor` paranccsal exportált GnuPG privát kulcs. Az importált kulcs felülírja az ezen az eszközön jelenleg tárolt kulcsot.",
             "keyFilePassphrasePlaceholder": "Adja meg a kulcs jelmondatát",
+            "importFileWarning": "Ha ezen az eszközön másik kulcs van, az importálás után a csak ahhoz titkosított üzenetek itt már nem fejthetők vissza.",
             "importFileSuccess": "A kulcs fájlból lett importálva",
             "importFileFailed": "A kiválasztott fájl nem olvasható",
             "unsupportedKeyAlgorithm": "Az importált kulcs olyan algoritmust használ, amely már nem támogatott (pl. DSA vagy ElGamal). Használjon modern OpenPGP kulcsot (Curve25519, Ed25519 vagy legalább 2048 bites RSA).",

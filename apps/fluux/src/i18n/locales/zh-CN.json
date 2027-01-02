@@ -1494,6 +1494,7 @@
             "importFileDialogTitle": "从文件导入 OpenPGP 密钥",
             "importFileDialogBody": "输入保护此密钥文件的密码短语。文件可以是 Fluux 备份（使用\"导出到文件\"创建）或使用 `gpg --export-secret-keys --armor` 导出的 GnuPG 私钥。导入的密钥将替换当前存储在此设备上的密钥。",
             "keyFilePassphrasePlaceholder": "输入此密钥的密码短语",
+            "importFileWarning": "如果此设备上有不同的密钥，导入后将无法在此解密仅为该密钥加密的消息。",
             "importFileSuccess": "密钥已从文件导入",
             "importFileFailed": "无法读取所选文件",
             "unsupportedKeyAlgorithm": "导入的密钥使用了不再支持的算法（例如 DSA 或 ElGamal）。请使用现代 OpenPGP 密钥（Curve25519、Ed25519 或至少 2048 位的 RSA）。",

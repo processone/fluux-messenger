@@ -137,8 +137,10 @@ describe('inconclusive backup probe', () => {
 })
 
 describe('UnlockEncryptionDialog import from file', () => {
-  it('asks for the passphrase of the chosen file instead of trying the one typed to unlock', async () => {
-    const file = '-----BEGIN PGP PRIVATE KEY BLOCK-----\n'
+  const file = '-----BEGIN PGP PRIVATE KEY BLOCK-----\n'
+
+  /** Opens the dialog, fails to unlock with no backup to fall back on, and chooses a key file. */
+  async function chooseKeyFile() {
     const importKeyFromFile = vi.fn().mockResolvedValue({ fingerprint: 'ab'.repeat(20) })
     const plugin = {
       unlock: vi.fn().mockRejectedValue(new NoRecoveryAvailableError(true)),
@@ -153,13 +155,30 @@ describe('UnlockEncryptionDialog import from file', () => {
     fireEvent.change(screen.getByPlaceholderText('settings.encryption.unlockPassphrasePlaceholder'), { target: { value: 'typed to unlock' } })
     fireEvent.click(screen.getByRole('button', { name: 'settings.encryption.unlockAction' }))
     fireEvent.click(await screen.findByRole('button', { name: 'settings.encryption.importFileAction' }))
-
     const field = await screen.findByPlaceholderText('settings.encryption.keyFilePassphrasePlaceholder')
+    return { importKeyFromFile, onClose, field }
+  }
+
+  it('asks for the passphrase of the chosen file instead of trying the one typed to unlock', async () => {
+    const { importKeyFromFile, onClose, field } = await chooseKeyFile()
     expect(importKeyFromFile).not.toHaveBeenCalled()
-    fireEvent.change(field, { target: { value: 'the passphrase of this key' } })
+    // Spaces around a key's own passphrase are part of it.
+    fireEvent.change(field, { target: { value: '  the passphrase of this key ' } })
     fireEvent.click(screen.getByRole('button', { name: 'settings.encryption.importFileAction' }))
 
     await waitFor(() => expect(onClose).toHaveBeenCalledWith(true))
-    expect(importKeyFromFile).toHaveBeenCalledExactlyOnceWith(file, 'the passphrase of this key')
+    expect(importKeyFromFile).toHaveBeenCalledExactlyOnceWith(file, '  the passphrase of this key ')
+  })
+
+  it.each([
+    ['Cancel', () => fireEvent.click(screen.getByRole('button', { name: 'common.cancel' }))],
+    ['Escape', () => fireEvent.keyDown(document, { key: 'Escape' })],
+  ])('names the prompt as a dialog and returns to the import button on %s', async (_way, leave) => {
+    const { onClose } = await chooseKeyFile()
+    expect(screen.getByRole('dialog', { name: 'settings.encryption.importFileDialogTitle' })).toBeInTheDocument()
+    leave()
+    expect(await screen.findByRole('dialog', { name: 'settings.encryption.unlockDialogTitle' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'settings.encryption.importFileAction' })).toHaveFocus()
+    expect(onClose).not.toHaveBeenCalled()
   })
 })

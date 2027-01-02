@@ -39,6 +39,7 @@ interface UnlockEncryptionDialogProps {
 export function UnlockEncryptionDialog({ client, onClose }: UnlockEncryptionDialogProps) {
   const { t } = useTranslation()
   const inputRef = useRef<HTMLInputElement | null>(null)
+  const importButtonRef = useRef<HTMLButtonElement | null>(null)
   const passphraseId = useId()
   const confirmPassphraseId = useId()
 
@@ -50,6 +51,7 @@ export function UnlockEncryptionDialog({ client, onClose }: UnlockEncryptionDial
   const [recovered, setRecovered] = useState(false)
   const [noRecovery, setNoRecovery] = useState<{ hadLocalKey: boolean } | null>(null)
   const [importFile, setImportFile] = useState<string | null>(null)
+  const [importCancelled, setImportCancelled] = useState(false)
   const [picker, setPicker] = useState<{
     candidates: KeyBundle[]
     backupContext: BackupContext
@@ -233,8 +235,12 @@ export function UnlockEncryptionDialog({ client, onClose }: UnlockEncryptionDial
     return (
       <KeyFilePassphraseDialog
         file={importFile}
+        verbatim
         onConfirm={handleImportKeyFile}
-        onCancel={() => setImportFile(null)}
+        onCancel={() => {
+          setImportCancelled(true)
+          setImportFile(null)
+        }}
       />
     )
   }
@@ -245,7 +251,8 @@ export function UnlockEncryptionDialog({ client, onClose }: UnlockEncryptionDial
       width="max-w-md"
       panelClassName="max-h-[calc(100vh-2rem)] flex flex-col overflow-hidden"
       dismissable={!isWorking}
-      focusRef={inputRef}
+      // The import prompt takes this dialog's place, so a cancelled import reopens it on that button.
+      focusRef={importCancelled ? importButtonRef : inputRef}
       panelProps={{
         role: 'dialog',
         'aria-modal': true,
@@ -341,6 +348,7 @@ export function UnlockEncryptionDialog({ client, onClose }: UnlockEncryptionDial
                   : t('settings.encryption.unlockNoKeyNoBackupBody')}
               </p>
               <button
+                ref={importButtonRef}
                 type="button"
                 onClick={() => { void handlePickKeyFile() }}
                 className="px-3 py-1.5 text-sm bg-fluux-hover hover:bg-fluux-active text-fluux-text rounded transition-colors"

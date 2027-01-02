@@ -58,6 +58,10 @@ describe('BackupRecoveryDialog', () => {
     fireEvent.click(screen.getByRole('button', { name: 'settings.encryption.identityChoice.importFromFileTitle' }))
     expect(await screen.findByText('settings.encryption.recoveryKeyFileBody')).toBeInTheDocument()
     expect(screen.getByPlaceholderText('settings.encryption.keyFilePassphrasePlaceholder')).toBeInTheDocument()
+    // Only the confirmation replaces a key, so the warning waits for it.
+    expect(screen.queryByText(/importFileWarning|restoreDialogWarning/)).not.toBeInTheDocument()
+    await enterCode()
+    expect(screen.getByText('settings.encryption.importFileWarning')).toBeInTheDocument()
   })
   it('R2 carries the typed code alongside a legacy file working code at confirmation', async () => {
     const f = setup()

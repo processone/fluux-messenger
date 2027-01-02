@@ -37,7 +37,7 @@ import {
 } from '@fluux/openpgp-plugin'
 import { platform } from '@/platform'
 import { useWebKeyLocked } from '@/hooks/useWebKeyLocked'
-import { useStoredKeyLocked } from './useStoredKeyLocked'
+import { useStoredKeyState } from './useStoredKeyState'
 
 type PluginStatus =
   | 'recovery-needed'
@@ -245,7 +245,7 @@ export function OpenPgpSettings() {
   // A typed registration failure means no plugin got registered at all —
   // it outranks the web "locked" state, whose unlock flow needs a
   // registered plugin to act on.
-  const webLocked = useStoredKeyLocked(fingerprint)
+  const { locked: webLocked, checking: webChecking } = useStoredKeyState(fingerprint)
   const pluginStatus: PluginStatus = !openpgpEnabled
     ? 'disabled'
     : !online
@@ -260,7 +260,7 @@ export function OpenPgpSettings() {
               ? 'locked'
               : generationFailed
                 ? 'generation-failed'
-                : retrying && keyRetry?.registering
+                : webChecking || (retrying && keyRetry?.registering)
                   ? 'checking'
                   : 'generating'
 

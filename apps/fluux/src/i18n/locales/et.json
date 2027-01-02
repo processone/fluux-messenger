@@ -1496,6 +1496,7 @@
             "importFileDialogTitle": "Impordi OpenPGP võti failist",
             "importFileDialogBody": "Sisestage parool, mis kaitseb seda võtmefaili. Fail võib olla Fluuxi varukoopia (loodud käsuga „Ekspordi faili\") või `gpg --export-secret-keys --armor` käsuga eksporditud GnuPG privaatvõti. Imporditud võti asendab praegu sellesse seadmesse salvestatud võtme.",
             "keyFilePassphrasePlaceholder": "Selle võtme paroolifraas",
+            "importFileWarning": "Kui selles seadmes on teine võti, ei saa ainult sellele krüpteeritud sõnumeid siin pärast importimist enam dekrüpteerida.",
             "importFileSuccess": "Võti imporditi failist",
             "importFileFailed": "Valitud faili ei õnnestunud lugeda",
             "unsupportedKeyAlgorithm": "Imporditud võti kasutab algoritmi, mida enam ei toetata (nt DSA või ElGamal). Kasutage kaasaegset OpenPGP võtit (Curve25519, Ed25519 või vähemalt 2048-bitine RSA).",

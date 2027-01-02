@@ -12,20 +12,23 @@ interface KeyFilePassphraseDialogProps {
   file: string
   onConfirm: (passphrase: string) => Promise<void>
   onCancel: () => void
-  /** The three texts default to the import of a key file. */
   title?: string
   body?: string
   confirmLabel?: string
+  /** Pass the passphrase on exactly as typed, surrounding spaces included. */
+  verbatim?: boolean
+  /** Hide the warning about the key being replaced, for a step that only reads the file. */
+  hideReplaceWarning?: boolean
 }
 
 /**
  * Asks for the passphrase of a chosen key file, whichever program made it.
  *
- * The file settles the field: free text with a reveal toggle, no autofill and
- * trimming, or the masked dashed input for a Fluux backup
+ * The file settles the field: free text with a reveal toggle and no autofill,
+ * or the masked dashed input for a Fluux backup
  * (Passphrase-Format: xep0373).
  */
-export function KeyFilePassphraseDialog({ file, onConfirm, onCancel, title, body, confirmLabel }: KeyFilePassphraseDialogProps) {
+export function KeyFilePassphraseDialog({ file, title, body, confirmLabel, ...rest }: KeyFilePassphraseDialogProps) {
   const { t } = useTranslation()
   return (
     <RestorePassphraseDialog
@@ -35,8 +38,8 @@ export function KeyFilePassphraseDialog({ file, onConfirm, onCancel, title, body
       mode="import"
       isBackupCode={parseArmorPassphraseFormat(file) === 'xep0373'}
       placeholder={hasOwnPassphrase(file) ? t('settings.encryption.keyFilePassphrasePlaceholder') : undefined}
-      onConfirm={onConfirm}
-      onCancel={onCancel}
+      warning={t('settings.encryption.importFileWarning')}
+      {...rest}
     />
   )
 }

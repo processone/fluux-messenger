@@ -1498,6 +1498,7 @@
             "importFileDialogTitle": "Importar clave OpenPGP desde archivo",
             "importFileDialogBody": "Introduzca la frase de contraseña que protege este archivo de clave. El archivo puede ser una copia de seguridad de Fluux (creada con «Exportar a archivo») o una clave privada GnuPG exportada con `gpg --export-secret-keys --armor`. La clave importada reemplazará la actualmente almacenada en este dispositivo.",
             "keyFilePassphrasePlaceholder": "Frase de contraseña de la clave",
+            "importFileWarning": "Si este dispositivo tiene una clave distinta, después de la importación no se podrán descifrar aquí los mensajes cifrados solo para esa clave.",
             "importFileSuccess": "Clave importada desde archivo",
             "importFileFailed": "No se pudo leer el archivo seleccionado",
             "unsupportedKeyAlgorithm": "La clave importada utiliza un algoritmo que ya no es compatible (por ejemplo, DSA o ElGamal). Use una clave OpenPGP moderna (Curve25519, Ed25519 o RSA de al menos 2048 bits).",

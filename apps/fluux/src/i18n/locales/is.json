@@ -1494,6 +1494,7 @@
             "importFileDialogTitle": "Flytja OpenPGP-lykil inn úr skrá",
             "importFileDialogBody": "Sláðu inn lykilorðið sem ver þessa lykilskrá. Skráin getur verið Fluux öryggisafrit (búið til með „Flytja út í skrá\") eða GnuPG einkalykill fluttur út með `gpg --export-secret-keys --armor`. Innfluttur lykill kemur í stað þess sem er nú geymdur á þessu tæki.",
             "keyFilePassphrasePlaceholder": "Aðgangsorð þessa lykils",
+            "importFileWarning": "Ef annar lykill er á þessu tæki verður ekki hægt að afkóða hér, eftir innflutninginn, skilaboð sem voru aðeins dulkóðuð fyrir þann lykil.",
             "importFileSuccess": "Lykill fluttur inn úr skrá",
             "importFileFailed": "Tókst ekki að lesa valda skrá",
             "unsupportedKeyAlgorithm": "Innfluttur lykill notar reiknirit sem er ekki lengur stutt (t.d. DSA eða ElGamal). Notaðu nútíma OpenPGP lykil (Curve25519, Ed25519 eða RSA að minnsta kosti 2048 bita).",

@@ -1329,6 +1329,7 @@
             "importFileDialogTitle": "Import OpenPGP key from file",
             "importFileDialogBody": "Enter the passphrase that protects this key file. The file can be a Fluux backup (created with \"Export to file\") or a GnuPG private key exported with `gpg --export-secret-keys --armor`. The imported key will replace the one currently stored on this device.",
             "keyFilePassphrasePlaceholder": "Enter this key's passphrase",
+            "importFileWarning": "If this device holds a different key, messages encrypted only to that key can't be decrypted here after the import.",
             "importFileSuccess": "Key imported from file",
             "importFileFailed": "Could not read the selected file",
             "unsupportedKeyAlgorithm": "Imported key uses an algorithm that is no longer supported (e.g. DSA or ElGamal). Use a modern OpenPGP key (Curve25519, Ed25519, or RSA at least 2048 bits).",

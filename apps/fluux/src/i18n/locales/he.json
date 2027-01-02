@@ -1497,6 +1497,7 @@
             "importFileDialogTitle": "ייבוא מפתח OpenPGP מקובץ",
             "importFileDialogBody": "הזן את הסיסמה שמגנה על קובץ המפתח הזה. הקובץ יכול להיות גיבוי של Fluux (שנוצר באמצעות \"ייצוא לקובץ\") או מפתח פרטי של GnuPG שיוצא באמצעות `gpg --export-secret-keys --armor`. המפתח המיובא יחליף את זה שמאוחסן כעת במכשיר זה.",
             "keyFilePassphrasePlaceholder": "משפט הסיסמה של המפתח הזה",
+            "importFileWarning": "אם במכשיר זה יש מפתח אחר, לאחר הייבוא לא יהיה ניתן לפענח כאן הודעות שהוצפנו רק עבור אותו מפתח.",
             "importFileSuccess": "המפתח יובא מהקובץ",
             "importFileFailed": "לא ניתן היה לקרוא את הקובץ שנבחר",
             "unsupportedKeyAlgorithm": "המפתח המיובא משתמש באלגוריתם שאינו נתמך עוד (למשל DSA או ElGamal). השתמש במפתח OpenPGP מודרני (Curve25519, Ed25519 או RSA של לפחות 2048 ביט).",
