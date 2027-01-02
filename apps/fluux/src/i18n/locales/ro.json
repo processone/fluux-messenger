@@ -1382,6 +1382,8 @@
             "recoveryErrorDetails": "Detalii tehnice",
             "recoveryFailed": "Copia de siguranță nu a putut fi restaurată.",
             "storeMissing": "Lipsesc datele locale de încredere. Restaurează-le și încearcă din nou.",
+            "profileBusy": "Fluux este deja deschis pe acest profil, așa că criptarea este dezactivată aici. Folosește Fluux deja deschis sau închide-l și repornește-l pe acesta.",
+            "keysUnconfirmed": "Fluux nu a putut confirma că cheile de criptare încărcate sunt încă actuale, așa că criptarea este dezactivată aici. Deschide Setări → Criptare, apoi OMEMO sau OpenPGP, și alege „Încearcă din nou”; dacă se repetă, închide Fluux și redeschide-l.",
             "resetTrust": "Resetează încrederea locală",
             "resetTrustWarning": "Cheile respinse pot primi din nou mesajele tale. Cheia ta privată nu se va modifica.",
             "keychainRetry": {

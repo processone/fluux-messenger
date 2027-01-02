@@ -4,6 +4,7 @@ import { ChevronRight, LockKeyhole, LockKeyholeOpen, ShieldAlert } from 'lucide-
 import { getStorageScopeJid, useXMPPContext, type OmemoRoomDevices, type OmemoRoomDeviceIssue } from '@fluux/sdk'
 import { setRoomOmemo, type RoomProtocol, type useRoomOmemoPolicy } from '@/e2ee/roomOmemoPolicy'
 import { useEncryptionSettingsStore } from '@/stores/encryptionSettingsStore'
+import { profileAccessMessage } from '@/e2ee/keychainAccess'
 import { ModalShell } from './ModalShell'
 import { ConfirmDialog } from './ConfirmDialog'
 
@@ -44,6 +45,7 @@ export function RoomOmemoControl({ account, room, policy, connected, revision, o
   const { t } = useTranslation()
   const { client } = useXMPPContext()
   const registered = useEncryptionSettingsStore(s => s.omemoEnabled && s.omemoRegistered)
+  const profileAccess = useEncryptionSettingsStore(s => profileAccessMessage(s.omemoRegistrationError?.code))
   const [open, setOpen] = useState(false)
   const [confirm, setConfirm] = useState(false)
   const [failed, setFailed] = useState(false)
@@ -172,7 +174,7 @@ export function RoomOmemoControl({ account, room, policy, connected, revision, o
         <div role="status" className="mt-3">
           {failed || policy === 'unknown' ? t('contacts.encryption.unavailableNowTitle')
             : !connected ? t('settings.encryption.omemoDevices.offline')
-            : !registered ? t('settings.categories.encryption') + ' → ' + t('settings.encryption.omemo.label')
+            : !registered ? profileAccess ? t(profileAccess) : t('settings.categories.encryption') + ' → ' + t('settings.encryption.omemo.label')
             : checking ? t('settings.encryption.omemoDevices.loading')
             : mixed ? t('rooms.omemoMixed')
             : !ready ? issues.length ? t('chat.encryption.blocked') : t('rooms.omemoIncomplete')

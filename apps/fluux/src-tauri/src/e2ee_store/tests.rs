@@ -15,6 +15,7 @@ struct Memory {
     read: Option<&'static str>,
     write: Option<&'static str>,
     erase: Option<&'static str>,
+    stale: bool,
 }
 
 #[derive(Clone, Default)]
@@ -47,6 +48,13 @@ impl SecretStore for TestSecrets {
             return Err(error.into());
         }
         state.values.remove(account);
+        Ok(())
+    }
+
+    fn verify_cached_current(&self) -> Result<(), String> {
+        if self.0.lock().unwrap().stale {
+            return Err("Secrets changed; quit and reopen this app".into());
+        }
         Ok(())
     }
 
@@ -561,13 +569,30 @@ type Invoke = dyn Fn(&str, Value) -> Result<Value, Value>;
 type InvokeActions<'a> = dyn Fn(&Invoke) + 'a;
 
 fn with_desktop_ipc(store: Store, actions: impl FnOnce(&Invoke, &std::sync::atomic::AtomicUsize)) {
+    with_desktop_app(store, |_, invoke, changes| actions(invoke, changes));
+}
+
+fn with_desktop_app(
+    store: Store,
+    actions: impl FnOnce(&tauri::AppHandle<tauri::test::MockRuntime>, &Invoke, &std::sync::atomic::AtomicUsize),
+) {
     use std::sync::atomic::{AtomicUsize, Ordering};
     use tauri::test::{get_ipc_response, mock_builder, mock_context, noop_assets, INVOKE_KEY};
     use tauri::Listener as _;
+    let openpgp = crate::openpgp::OpenpgpState::for_testing(store.root.with_file_name("openpgp-state"));
     let app = mock_builder()
         .manage(store)
         .manage(StorageModes::default())
+        .manage(ProfileLock::default())
+        .manage(Arc::new(openpgp))
         .invoke_handler(tauri::generate_handler![
+            crate::openpgp::openpgp_ensure_key,
+            crate::openpgp::openpgp_prewarm,
+            crate::openpgp::openpgp_retry_keychain_access,
+            crate::openpgp::openpgp_backup_import,
+            crate::openpgp::openpgp_backup_import_selected,
+            crate::openpgp::openpgp_forget_account,
+            crate::openpgp::openpgp_rotate_encryption_subkey,
             #[cfg(target_os = "macos")]
             commands::e2ee_store_retry_keychain_access,
             commands::e2ee_store_account_key,
@@ -590,7 +615,8 @@ fn with_desktop_ipc(store: Store, actions: impl FnOnce(&Invoke, &std::sync::atom
         assert_eq!(event.payload(), "null");
         observed.fetch_add(1, Ordering::Relaxed);
     });
-    actions(&move |cmd, body| {
+    let handle = app.handle().clone();
+    actions(&handle, &move |cmd, body| {
         get_ipc_response(
             &view,
             tauri::webview::InvokeRequest {
@@ -607,6 +633,8 @@ fn with_desktop_ipc(store: Store, actions: impl FnOnce(&Invoke, &std::sync::atom
         )
         .map(|body| body.deserialize().unwrap())
     }, &changes);
+    // The mock app outlives this call; its process would have ended here.
+    tauri::Manager::state::<ProfileLock>(&app).release();
 }
 
 // FLM-1201 part 1: isolated command routing, byte round-trip and explicit account erasure.
@@ -907,4 +935,75 @@ fn omemo_refusals_from_older_profiles_are_preserved_on_owner_discovery() {
     fs::rename(profile, fixture.root.join("old")).unwrap();
     let recovered = store.get(ALICE, NS, &key).unwrap().expect("inactive contact");
     assert_eq!(serde_json::from_slice::<Value>(&recovered).unwrap(), row);
+}
+
+#[test]
+fn desktop_ipc_admits_only_the_profile_lock_holder_with_current_keys() {
+    use super::profile_lock::acquire;
+    use crate::openpgp::{OpenpgpState, PublicKeyInfo};
+    let fixture = Fixture::new();
+    let store = fixture.store(None);
+    let root = store.root.clone();
+    let openpgp_dir = root.with_file_name("openpgp-state");
+    let mut other = super::profile_lock::tests::hold_in_child(&root);
+    let busy = |error: &str| error.starts_with("e2ee-profile-busy:");
+    let unconfirmed = |error: Value| error.as_str().unwrap().starts_with("e2ee-keys-unconfirmed:");
+    with_desktop_app(store, |app, invoke, _| {
+        let put = || invoke("e2ee_store_put", json!({"account": ALICE, "namespace": NS, "key": REFUSAL, "valueB64": B64.encode(DECISION)}));
+        let get = || invoke("e2ee_store_get", json!({"account": ALICE, "namespace": NS, "key": REFUSAL}));
+        assert!(busy(put().unwrap_err().as_str().unwrap()));
+        assert!(busy(get().unwrap_err().as_str().unwrap()));
+        // The holder saves an OpenPGP key and rotates its subkey.
+        let holder = std::sync::Arc::new(OpenpgpState::for_testing(openpgp_dir));
+        holder.ensure_key_sync(ALICE, &format!("xmpp:{ALICE}")).unwrap();
+        let rotated = tauri::async_runtime::block_on(holder.rotate_encryption_subkey(ALICE.into())).unwrap();
+        // Nor may this process unlock, replace or delete that key before the holder quits.
+        let user = format!("xmpp:{ALICE}");
+        let backup = json!({"accountJid": ALICE, "backupMessage": "", "passphrase": "", "selectedFingerprint": ""});
+        for (command, args) in [
+            ("openpgp_prewarm", json!({"accountJid": ALICE, "userId": user})),
+            ("openpgp_ensure_key", json!({"accountJid": ALICE, "userId": user})),
+            ("openpgp_retry_keychain_access", json!({"accountJid": ALICE})),
+            ("openpgp_backup_import", backup.clone()),
+            ("openpgp_backup_import_selected", backup),
+            ("openpgp_forget_account", json!({"accountJid": ALICE})),
+            ("openpgp_rotate_encryption_subkey", json!({"accountJid": ALICE})),
+        ] {
+            assert!(busy(invoke(command, args).unwrap_err().as_str().unwrap()), "{command}");
+        }
+        let state = tauri::Manager::state::<std::sync::Arc<OpenpgpState>>(app).inner().clone();
+        assert!(!state.prewarm_for_profile(app, ALICE.into()));
+        other.kill().unwrap();
+        other.wait().unwrap();
+        // Keys cached before taking over are checked before startup unlocks
+        // anything; a refused admission keeps no lock.
+        fixture.secrets.0.lock().unwrap().stale = true;
+        assert!(!state.prewarm_for_profile(app, ALICE.into()));
+        assert!(state.unlocked_key(ALICE).is_none());
+        drop(acquire(&root).unwrap());
+        assert!(unconfirmed(get().unwrap_err()));
+        drop(acquire(&root).unwrap());
+        // With current keys, startup is this process's first admission: it
+        // keeps the lock and unlocks the key the holder last saved.
+        fixture.secrets.0.lock().unwrap().stale = false;
+        assert!(state.prewarm_for_profile(app, ALICE.into()));
+        assert!(busy(&acquire(&root).unwrap_err().to_string()));
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        let unlocked = loop {
+            if let Some(key) = state.unlocked_key(ALICE) {
+                break key;
+            }
+            assert!(std::time::Instant::now() < deadline, "startup never unlocked the key");
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        };
+        assert_eq!(
+            serde_json::to_value(PublicKeyInfo::from(&unlocked)).unwrap(),
+            serde_json::to_value(PublicKeyInfo::from(&rotated)).unwrap()
+        );
+        // Holding the lock, the check does not run again.
+        fixture.secrets.0.lock().unwrap().stale = true;
+        put().unwrap();
+        assert_eq!(get().unwrap(), json!(B64.encode(DECISION)));
+    });
+    println!("the sealed store and OpenPGP commands refused a profile another process held, or keys cached before taking over, and startup, as the first admitted operation, kept the lock and unlocked the last saved key");
 }

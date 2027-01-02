@@ -1378,6 +1378,8 @@
             "recoveryErrorDetails": "Tekniset tiedot",
             "recoveryFailed": "Varmuuskopiota ei voitu palauttaa.",
             "storeMissing": "Paikalliset luottamustiedot puuttuvat. Palauta ne ja yritä uudelleen.",
+            "profileBusy": "Fluux on jo auki tässä profiilissa, joten salaus on täällä pois päältä. Käytä jo avointa Fluuxia tai sulje se ja käynnistä tämä uudelleen.",
+            "keysUnconfirmed": "Fluux ei voinut varmistaa, että sen lataamat salausavaimet ovat yhä ajan tasalla, joten salaus on täällä pois päältä. Avaa Asetukset → Salaus, sitten OMEMO tai OpenPGP, ja valitse ”Yritä uudelleen”; jos tämä toistuu, sulje Fluux ja avaa se uudelleen.",
             "resetTrust": "Nollaa paikallinen luottamus",
             "resetTrustWarning": "Hylätyt avaimet voivat taas vastaanottaa viestejäsi. Yksityinen avaimesi ei muutu.",
             "keychainRetry": {

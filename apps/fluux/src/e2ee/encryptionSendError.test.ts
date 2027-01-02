@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import { E2EEEncryptionRequiredError, E2EEPluginError } from '@fluux/sdk'
-import { encryptionSendErrorKey } from './encryptionSendError'
+import { encryptionSendErrorKey, encryptionUnavailableCopy } from './encryptionSendError'
 
 describe('encryptionSendErrorKey', () => {
   it('maps E2EEEncryptionRequiredError to the generic encryption-required key', () => {
@@ -66,5 +66,13 @@ describe('encryptionSendErrorKey', () => {
 
   it('returns null for a non-encryption error (caller logs instead)', () => {
     expect(encryptionSendErrorKey(new Error('network down'))).toBeNull()
+  })
+})
+
+describe('encryptionUnavailableCopy', () => {
+  it.each([['profile-busy', 'profileBusy'], ['keys-unconfirmed', 'keysUnconfirmed']] as const)('explains %s', (reason, message) => {
+    expect(encryptionUnavailableCopy(reason)).toEqual({
+      title: 'contacts.encryption.unavailableNowTitle', description: `settings.encryption.${message}`,
+    })
   })
 })

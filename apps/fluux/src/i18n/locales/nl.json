@@ -1378,6 +1378,8 @@
             "recoveryErrorDetails": "Technische details",
             "recoveryFailed": "De back-up kon niet worden hersteld.",
             "storeMissing": "Lokale vertrouwensgegevens ontbreken. Herstel ze en probeer het opnieuw.",
+            "profileBusy": "Fluux is al geopend op dit profiel, dus versleuteling staat hier uit. Gebruik de Fluux die al open is, of sluit die af en start deze opnieuw.",
+            "keysUnconfirmed": "Fluux kon niet bevestigen dat de geladen versleutelingssleutels nog actueel zijn, dus versleuteling staat hier uit. Open Instellingen → Versleuteling, daarna OMEMO of OpenPGP, en kies ‘Opnieuw proberen’; blijft dit gebeuren, sluit Fluux dan af en open het opnieuw.",
             "resetTrust": "Lokaal vertrouwen opnieuw instellen",
             "resetTrustWarning": "Geweigerde sleutels kunnen weer berichten ontvangen. Je privésleutel blijft ongewijzigd.",
             "keychainRetry": {

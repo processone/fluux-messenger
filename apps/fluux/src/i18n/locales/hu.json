@@ -1378,6 +1378,8 @@
             "recoveryErrorDetails": "Technikai részletek",
             "recoveryFailed": "A biztonsági másolatot nem sikerült visszaállítani.",
             "storeMissing": "Hiányoznak a helyi megbízhatósági adatok. Állítsa vissza őket, és próbálja újra.",
+            "profileBusy": "A Fluux már meg van nyitva ezen a profilon, ezért itt a titkosítás ki van kapcsolva. Használja a már megnyitott Fluuxot, vagy lépjen ki belőle, és indítsa újra ezt.",
+            "keysUnconfirmed": "A Fluux nem tudta megerősíteni, hogy a betöltött titkosítási kulcsok még érvényesek, ezért itt a titkosítás ki van kapcsolva. Nyisd meg: Beállítások → Titkosítás, majd OMEMO vagy OpenPGP, és válaszd a(z) „Újrapróbálás” lehetőséget; ha továbbra is előfordul, lépj ki a Fluuxból, majd nyisd meg újra.",
             "resetTrust": "Helyi bizalom alaphelyzetbe állítása",
             "resetTrustWarning": "A korábban elutasított kulcsok ismét megkaphatják az üzeneteit. A privát kulcsa nem változik.",
             "keychainRetry": {

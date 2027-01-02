@@ -23,6 +23,15 @@ mod openpgp;
 mod openpgp_backup;
 #[path = "../src/openpgp_storage.rs"]
 mod openpgp_storage;
+// One process owns this disposable profile, so the desktop profile lock that
+// OpenPGP commands claim always admits here.
+mod e2ee_store {
+    pub mod commands {
+        pub fn claim_profile<R: tauri::Runtime>(_app: &tauri::AppHandle<R>) -> Result<(), String> {
+            Ok(())
+        }
+    }
+}
 
 #[cfg(target_os = "macos")]
 mod host {

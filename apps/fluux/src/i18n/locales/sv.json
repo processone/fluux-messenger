@@ -1378,6 +1378,8 @@
             "recoveryErrorDetails": "Tekniska detaljer",
             "recoveryFailed": "Säkerhetskopian kunde inte återställas.",
             "storeMissing": "Lokala tillitsdata saknas. Återställ dem och försök igen.",
+            "profileBusy": "Fluux är redan öppet på den här profilen, så kryptering är av här. Använd det Fluux som redan är öppet, eller avsluta det och starta om det här.",
+            "keysUnconfirmed": "Fluux kunde inte bekräfta att de inlästa krypteringsnycklarna fortfarande är aktuella, så kryptering är avstängd här. Öppna Inställningar → Kryptering, sedan OMEMO eller OpenPGP, och välj ”Försök igen”; om det fortsätter, avsluta Fluux och öppna det igen.",
             "resetTrust": "Nollställ lokal tillit",
             "resetTrustWarning": "Avvisade nycklar kan ta emot dina meddelanden igen. Din privata nyckel ändras inte.",
             "keychainRetry": {
