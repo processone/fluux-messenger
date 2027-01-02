@@ -75,6 +75,7 @@ import {
   readBackedUpFingerprint,
   writeBackedUpFingerprint,
 } from './backupMarker'
+import { BackupNotOpenedError } from './backupNotOpenedError'
 import {
   backupIdentityStatus,
   normalizeBackupFingerprints,
@@ -345,16 +346,6 @@ type OwnKeyFreshness = () => boolean
 class OutdatedOwnKeyWork extends Error {
   constructor() {
     super('outdated by a change of our own key')
-  }
-}
-
-/**
- * A restore failed before the server backup opened: it could not be fetched,
- * read or decrypted. Keeps the kind, code and message of the failure it marks.
- */
-export class BackupNotOpenedError extends E2EEPluginError {
-  static rethrow(err: unknown): never {
-    throw err instanceof E2EEPluginError ? new BackupNotOpenedError(err.kind, err.code, err.message, err) : err
   }
 }
 
@@ -2088,7 +2079,7 @@ export abstract class OpenPGPPluginBase implements E2EEPlugin {
       items = await ctx.xmpp.queryPEP(ctx.account.jid, SECRET_KEY_NODE, 1)
     } catch (err) {
       if (isItemNotFoundError(err)) return null
-      throw this.toPluginError('fetchSecretKeyBackup', err)
+      throw this.toPluginError('fetchSecretKeyBackup', new BackupNotOpenedError('lookup', err))
     }
     for (const item of items) {
       let armored: string | null
@@ -2098,7 +2089,7 @@ export abstract class OpenPGPPluginBase implements E2EEPlugin {
         // We DID find a `<secretkey>` item — there is something on the
         // server, we just cannot decode it. Reporting absence here would
         // let a caller overwrite that something with a fresh key.
-        throw this.toPluginError('fetchSecretKeyBackup', err)
+        throw this.toPluginError('fetchSecretKeyBackup', new BackupNotOpenedError('data', err))
       }
       if (armored) return armored
     }
@@ -2128,7 +2119,7 @@ export abstract class OpenPGPPluginBase implements E2EEPlugin {
   async restoreSecretKey(passphrase: string, recovery?: BackupRecoveryMode): Promise<RestoreResult> {
     const ctx = this.requireCtx()
     this.assertRecoveryAccount(recovery)
-    const armoredMessage = await this.fetchSecretKeyBackup().catch(BackupNotOpenedError.rethrow)
+    const armoredMessage = await this.fetchSecretKeyBackup()
     if (this.ctx !== ctx) throw new E2EEPluginError('permanent', 'recovery-account-changed', 'Backup restore account changed')
     if (!armoredMessage) {
       throw new E2EEPluginError(
@@ -2144,7 +2135,7 @@ export abstract class OpenPGPPluginBase implements E2EEPlugin {
         armoredMessage,
         passphrase,
         'restoreSecretKey',
-      ).catch(BackupNotOpenedError.rethrow)
+      )
 
     if (this.ctx !== ctx) throw new E2EEPluginError('permanent', 'recovery-account-changed', 'Backup restore account changed')
     const selection = await this.selectKeyFromBackup(bundles)

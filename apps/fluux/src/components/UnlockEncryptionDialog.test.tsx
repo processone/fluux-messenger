@@ -50,6 +50,7 @@ describe('a wrong passphrase', () => {
   it.each([
     ['wrong-passphrase', 'settings.encryption.wrongPassphrase'],
     ['wrong-passphrase-backup-unchecked', 'settings.encryption.wrongPassphraseBackupUnchecked'],
+    ['wrong-passphrase-backup-unreadable', 'settings.encryption.wrongPassphrase settings.encryption.recoveryFailed'],
   ])('says what failed for %s, without the plugin detail, and allows a retry', async (code, message) => {
     const unlock = vi.fn().mockRejectedValueOnce(new E2EEPluginError('permanent', code, 'WebOpenPGPPlugin: wrong passphrase'))
       .mockResolvedValue({ recovered: false })

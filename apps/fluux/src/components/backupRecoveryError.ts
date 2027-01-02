@@ -1,11 +1,13 @@
 import { E2EEPluginError } from '@fluux/sdk'
 import type { TFunction } from 'i18next'
 
-/** Translated copy for a passphrase that was refused, or null for any other failure. */
 export function wrongPassphraseMessage(error: unknown, t: TFunction): string | null {
   if (!(error instanceof E2EEPluginError)) return null
   if (error.code === 'wrong-passphrase') return t('settings.encryption.wrongPassphrase')
   if (error.code === 'wrong-passphrase-backup-unchecked') return t('settings.encryption.wrongPassphraseBackupUnchecked')
+  if (error.code === 'wrong-passphrase-backup-unreadable') {
+    return `${t('settings.encryption.wrongPassphrase')} ${t('settings.encryption.recoveryFailed')}`
+  }
   return null
 }
 
