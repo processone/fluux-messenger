@@ -26,6 +26,7 @@ export const changelog: ChangelogEntry[] = [
     }, {
       type: 'fixed',
       items: [
+        'The contact list that opens in Imported shares no longer hides your rooms, and in New message it no longer hides Add Contact and Manage contacts. The list now takes its own space in the dialog.',
         'In Admin, the Add User focus outline now surrounds both the name you type and the server domain beside it.',
         'When saved messages are full, a new save now waits for a pending removal to finish before deciding whether there is room.',
         'On Android, holding a message opens only the touch action menu; a second, smaller menu no longer appears behind it. Right-clicking with a mouse still opens the message menu.',

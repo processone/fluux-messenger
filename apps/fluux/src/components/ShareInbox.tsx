@@ -155,7 +155,7 @@ function SharedItemDialog({ item, api, onRemoved }: {
     <div className="p-4 space-y-3 overflow-y-auto min-h-0">
       <p className="text-sm text-fluux-muted">{sent ? t('sharing.sent') : t('sharing.choose')}</p>
       {!target && !sent && <>
-        <ContactSelector selectedContacts={[]} onSelectionChange={() => {}}
+        <ContactSelector inlineList selectedContacts={[]} onSelectionChange={() => {}}
           onPick={value => selectTarget({ jid: value, name: value, type: 'chat' })} />
         {Array.from(rooms.values()).filter(room => room.joined && room.selfOccupant?.role !== 'visitor').map(room =>
           <button type="button" key={room.jid} className="block w-full rounded p-2 text-start hover:bg-fluux-hover break-words" onClick={() => selectTarget({ jid: room.jid, name: room.name, type: 'groupchat' })}>{room.name}</button>)}

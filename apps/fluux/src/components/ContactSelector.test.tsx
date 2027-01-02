@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { act, render, screen, fireEvent, waitFor, within } from '@testing-library/react'
 import { ContactSelector } from './ContactSelector'
 import { ModalOverlay } from './ModalOverlay'
@@ -769,6 +769,71 @@ describe('ContactSelector', () => {
         fireEvent.keyDown(input, { key: 'Tab', shiftKey: true })
 
         expect(screen.getByRole('button', { name: 'Cancel' })).toHaveFocus()
+      })
+
+      it('lets Tab pass an inline list that offers a typed address', () => {
+        Element.prototype.scrollIntoView = vi.fn()
+        render(
+          <ModalShell title="Share" onClose={mockOnClose}>
+            <ContactSelector inlineList selectedContacts={[]} onSelectionChange={mockOnSelectionChange} />
+            <button type="button">Team room</button>
+          </ModalShell>
+        )
+        const input = screen.getByPlaceholderText('Search contacts...')
+        fireEvent.change(input, { target: { value: 'someone@example.org' } })
+        expect(screen.getByText('contacts.pressEnterToAdd')).toBeInTheDocument()
+
+        fireEvent.keyDown(input, { key: 'Tab' })
+
+        expect(screen.getByRole('button', { name: 'Team room' })).toHaveFocus()
+      })
+
+      describe('an inline list during a press', () => {
+        const held = { pointerId: 1, isPrimary: true }
+
+        beforeEach(() => {
+          vi.useFakeTimers()
+          Element.prototype.scrollIntoView = vi.fn()
+        })
+        afterEach(() => vi.useRealTimers())
+
+        /** Press a control below the list for longer than the list takes to close. */
+        function pressRoom() {
+          render(
+            <ModalShell title="Share" onClose={mockOnClose}>
+              <ContactSelector inlineList selectedContacts={[]} onSelectionChange={mockOnSelectionChange} />
+              <button type="button">Team room</button>
+            </ModalShell>
+          )
+          const room = screen.getByRole('button', { name: 'Team room' })
+          fireEvent.pointerDown(room, held)
+          act(() => room.focus())
+          act(() => vi.advanceTimersByTime(1000))
+          expect(suggestions()).toBeInTheDocument()
+          return room
+        }
+
+        it.each([
+          { end: 'is released', finish: (room: HTMLElement) => fireEvent.pointerUp(room, held) },
+          { end: 'is cancelled', finish: (room: HTMLElement) => fireEvent.pointerCancel(room, held) },
+          { end: 'opens a context menu', finish: (room: HTMLElement) => fireEvent.contextMenu(room) },
+          { end: 'is left behind by a window switch', finish: () => fireEvent.blur(window) },
+        ])('closes once the press $end', ({ finish }) => {
+          finish(pressRoom())
+          act(() => vi.advanceTimersByTime(150))
+
+          expect(suggestions()).not.toBeInTheDocument()
+        })
+
+        it('waits without a running timer, and only for the pointer that pressed', () => {
+          const room = pressRoom()
+          expect(vi.getTimerCount()).toBe(0)
+
+          fireEvent.pointerUp(room, { pointerId: 2 })
+          act(() => vi.advanceTimersByTime(1000))
+
+          expect(suggestions()).toBeInTheDocument()
+        })
       })
 
       it('Escape closes only the list, and the next Escape closes the window', async () => {
