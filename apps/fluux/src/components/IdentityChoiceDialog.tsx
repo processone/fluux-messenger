@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { AlertTriangle, Loader2, Server, FileUp, RotateCcw } from 'lucide-react'
 import { backupRecoveryError } from './backupRecoveryError'
@@ -81,6 +81,7 @@ export function IdentityChoiceDialog({
       ? 'settings.encryption.identityChoice.bodyKeyUnrecoverable'
       : 'settings.encryption.identityChoice.body'
   const passphraseInputRef = useRef<HTMLInputElement | null>(null)
+  const passphraseId = useId()
 
   const [phase, setPhase] = useState<Phase>('choose')
   const [passphrase, setPassphrase] = useState('')
@@ -221,10 +222,11 @@ export function IdentityChoiceDialog({
 
           {phase === 'restoring' && (
             <>
-              <label className="block text-sm text-fluux-text mb-1">
+              <label htmlFor={passphraseId} className="block text-sm text-fluux-text mb-1">
                 {t('settings.encryption.identityChoice.restorePassphraseLabel')}
               </label>
               <input
+                id={passphraseId}
                 ref={passphraseInputRef}
                 type="password"
                 value={passphrase}

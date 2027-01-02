@@ -17,6 +17,16 @@ vi.mock('react-i18next', () => ({
 
 const noop = () => {}
 
+it.each([
+  { isBackupCode: true, field: 'backup-code' },
+  { isBackupCode: false, field: 'passphrase' },
+])('names the $field field by its visible label', ({ isBackupCode, field }) => {
+  render(<RestorePassphraseDialog isBackupCode={isBackupCode} onConfirm={async () => {}} onCancel={noop} />)
+  expect(
+    screen.getByLabelText('settings.encryption.restorePassphraseLabel'),
+  ).toHaveAttribute('name', field)
+})
+
 describe('RestorePassphraseDialog import mode', () => {
   it('renders a free-text passphrase field with autofill disabled and no hidden username', () => {
     const { container } = render(

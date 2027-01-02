@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { AlertTriangle, Eye, EyeOff, Loader2 } from 'lucide-react'
 import { USE_V6_KEYS } from '@fluux/openpgp-plugin'
@@ -92,6 +92,7 @@ export function RestorePassphraseDialog({
 }: RestorePassphraseDialogProps) {
   const { t } = useTranslation()
   const inputRef = useRef<HTMLInputElement | null>(null)
+  const passphraseId = useId()
   const backupCursorRef = useRef<number>(0)
 
   const isImport = mode === 'import'
@@ -210,11 +211,12 @@ export function RestorePassphraseDialog({
             </div>
           )}
 
-          <label className="block text-sm text-fluux-text mb-1">
+          <label htmlFor={passphraseId} className="block text-sm text-fluux-text mb-1">
             {t('settings.encryption.restorePassphraseLabel')}
           </label>
           {useBackupCode ? (
             <input
+              id={passphraseId}
               ref={inputRef}
               type="text"
               name="backup-code"
@@ -233,6 +235,7 @@ export function RestorePassphraseDialog({
           ) : (
             <div className="relative mb-4">
               <input
+                id={passphraseId}
                 ref={inputRef}
                 type={showPassphrase ? 'text' : 'password'}
                 name="passphrase"
