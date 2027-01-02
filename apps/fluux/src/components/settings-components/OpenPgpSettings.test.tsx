@@ -18,6 +18,7 @@ import { render, screen, waitFor, fireEvent, act } from '@testing-library/react'
 import { E2EEManager, E2EEPluginError, InMemoryStorageBackend } from '@fluux/sdk'
 import type { XMPPClient } from '@fluux/sdk/core'
 import { registerE2EEPlugins } from '@/e2ee/registerPlugins'
+import { setOpenPGPTrustView } from '@/e2ee/openpgpTrustView'
 import { OpenPgpSettings } from './OpenPgpSettings'
 import { useEncryptionSettingsStore } from '@/stores/encryptionSettingsStore'
 import { useToastStore } from '@/stores/toastStore'
@@ -50,6 +51,7 @@ const mockClient = {
     if (event === 'e2ee:key-unlocked') keyUnlockedListeners.add(listener)
     return () => { keyUnlockedListeners.delete(listener) }
   },
+  notifyE2EEKeyUnlocked: vi.fn(),
 }
 
 vi.mock('@fluux/sdk', async (importOriginal) => {
@@ -245,6 +247,47 @@ describe('OpenPgpSettings PEP support', () => {
         }))
         expect(useEncryptionSettingsStore.getState().openpgpEnabled).toBe(true)
       } finally {
+        setStorageScopeJid(null)
+      }
+    })
+
+    // Review of the trust reset: the reset keeps the key already on this device, so the wait while
+    // OpenPGP registers again is a check of that key, never the creation of a new one.
+    it('says it is checking the key, not generating one, while a trust reset registers again', async () => {
+      usePlatform('desktop')
+      setStorageScopeJid('me@example.com')
+      let registered: () => void = () => {}
+      lifecycleManager = {
+        ...mockE2EE,
+        register: () => new Promise<void>(resolve => { registered = resolve }),
+        onConversationSecurityChanged: () => () => {},
+      } as unknown as E2EEManager
+      try {
+        useEncryptionSettingsStore.setState({
+          openpgpEnabled: true,
+          registrationError: { kind: 'transient', code: 'e2ee-store-missing' },
+        })
+        vi.mocked(invoke).mockResolvedValue(undefined)
+        render(<OpenPgpSettings />)
+        const reset = 'settings.encryption.resetTrust'
+        fireEvent.click(screen.getByRole('button', { name: reset }))
+        fireEvent.click(screen.getAllByRole('button', { name: reset }).at(-1)!)
+        expect(await screen.findByText('settings.encryption.statusChecking')).toBeVisible()
+        expect(screen.queryByText('settings.encryption.statusGenerating')).toBeNull()
+        expect(invoke).toHaveBeenCalledWith('openpgp_trust_reset_missing', { account: 'me@example.com', confirmed: true })
+        // The registered plugin is also the app's trust view; this one has nothing to report.
+        const verdict = { status: 'uninitialized' }
+        mockPlugin = {
+          getOwnFingerprint: () => ALICE_FP,
+          getTrustState: () => verdict, getOwnKeyConflict: () => null, getKeyDecisions: () => ({}),
+          subscribeTrustView: () => () => {},
+        }
+        await act(async () => { registered() })
+        expect(await screen.findByText('settings.encryption.statusReady')).toBeVisible()
+        expect(screen.queryByText('settings.encryption.statusChecking')).toBeNull()
+      } finally {
+        setOpenPGPTrustView(null)
+        lifecycleManager = undefined
         setStorageScopeJid(null)
       }
     })

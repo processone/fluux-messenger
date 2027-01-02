@@ -1302,6 +1302,7 @@
             "statusLabel": "Stanje",
             "statusWaitingOnline": "Čakanje na povezavo...",
             "statusGenerating": "Ustvarjanje vašega ključa...",
+            "statusChecking": "Preverjanje vašega ključa...",
             "statusReady": "Vaš ključ je pripravljen in objavljen.",
             "unlockDialogRestoreTitle": "Obnovi šifriranje od konca do konca",
             "unlockDialogRestoreBody": "Vnesite obstoječo geslo frazo, da obnovite ključ na tej napravi iz varnostne kopije strežnika.",

@@ -1302,6 +1302,7 @@
             "statusLabel": "Stádas",
             "statusWaitingOnline": "Ag fanacht le nasc...",
             "statusGenerating": "Do eochair á giniúint...",
+            "statusChecking": "Do eochair á seiceáil...",
             "statusReady": "Tá d'eochair réidh agus foilsithe.",
             "unlockDialogRestoreTitle": "Criptú Dé-Chinn a Aiséileamh",
             "unlockDialogRestoreBody": "Cuir isteach do pharséal ró atá ann cheana féin chun do eochair a aiséileamh ar an gfeiste seo ó do chúhltásc freastalaí.",

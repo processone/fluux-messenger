@@ -1301,6 +1301,7 @@
             "statusLabel": "Stato",
             "statusWaitingOnline": "In attesa di connessione...",
             "statusGenerating": "Generazione della tua chiave...",
+            "statusChecking": "Verifica della tua chiave...",
             "statusReady": "La tua chiave è pronta e pubblicata.",
             "unlockDialogRestoreTitle": "Ripristina la crittografia end-to-end",
             "unlockDialogRestoreBody": "Inserisci la tua passphrase esistente per ripristinare la tua chiave su questo dispositivo dal backup del server.",

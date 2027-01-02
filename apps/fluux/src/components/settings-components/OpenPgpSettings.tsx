@@ -43,6 +43,7 @@ type PluginStatus =
   | 'disabled'
   | 'locked'
   | 'generating'
+  | 'checking'
   | 'ready'
   | 'waiting-online'
   | 'generation-failed'
@@ -133,6 +134,8 @@ export function OpenPgpSettings() {
   const [isDeleting, setIsDeleting] = useState(false)
   const [recoveryNeeded, setRecoveryNeeded] = useState(false)
   const [generationFailed, setGenerationFailed] = useState(false)
+  // A retry re-registers the key setup already on this device: until its fingerprint reads, the wait is a check, not a new key.
+  const [checkingKey, setCheckingKey] = useState(false)
   const [showBackupDialog, setShowBackupDialog] = useState(false)
   const [showRestoreDialog, setShowRestoreDialog] = useState(false)
   const [showRotateConfirm, setShowRotateConfirm] = useState(false)
@@ -222,9 +225,11 @@ export function OpenPgpSettings() {
           if (!current()) return
         }
       } else if (!await retryKeychainAccess(client, account, enabled)) return
+      setCheckingKey(true)
       await registerE2EEPlugins(client)
       if (client.e2ee === manager && enabled() && manager.getPlugin('openpgp')) client.notifyE2EEKeyUnlocked()
     } catch (error) {
+      setCheckingKey(false)
       if (missingStore && client.e2ee === manager) setRetryError('contacts.encryption.unavailableNowTitle')
       else if (client.e2ee === manager) setRetryError(keychainFailure(error)?.code === 'e2ee-keychain-refused'
         ? 'settings.encryption.keychainRetry.refusedAgain' : 'settings.encryption.keychainRetry.failed')
@@ -251,7 +256,9 @@ export function OpenPgpSettings() {
               ? 'locked'
               : generationFailed
                 ? 'generation-failed'
-                : 'generating'
+                : checkingKey
+                  ? 'checking'
+                  : 'generating'
 
   // Proactive PEP probe (XEP-0163): OpenPGP (XEP-0373) publishes keys to
   // PEP nodes on the account bare JID, so a server without PEP can never
@@ -310,6 +317,7 @@ export function OpenPgpSettings() {
       setFingerprint(null)
       setGenerationFailed(false)
       setRecoveryNeeded(false)
+      setCheckingKey(false)
       return
     }
     // Registration already failed with a typed error — the status line
@@ -333,6 +341,7 @@ export function OpenPgpSettings() {
       if (fp) {
         setFingerprint(fp)
         setGenerationFailed(false)
+        setCheckingKey(false)
         return
       }
       if (plugin?.isKeyRecoveryNeeded?.()) {
@@ -1149,6 +1158,7 @@ export function OpenPgpSettings() {
                   t('settings.encryption.statusLocked')}
                 {pluginStatus === 'generating' &&
                   t('settings.encryption.statusGenerating')}
+                {pluginStatus === 'checking' && t('settings.encryption.statusChecking')}
                 {pluginStatus === 'ready' && t('settings.encryption.statusReady')}
                 {pluginStatus === 'generation-failed' &&
                   t('settings.encryption.statusGenerationFailed')}

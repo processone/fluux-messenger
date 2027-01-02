@@ -1299,6 +1299,7 @@
             "statusLabel": "מצב",
             "statusWaitingOnline": "ממתין לחיבור...",
             "statusGenerating": "יוצר את המפתח שלך...",
+            "statusChecking": "בודק את המפתח שלך...",
             "statusReady": "המפתח שלך מוכן ופורסם.",
             "unlockDialogRestoreTitle": "שחזור הצפנות קצה לקצה",
             "unlockDialogRestoreBody": "הזן את הצירוף הקיים שלך כדי לשחזר את המפתח שלך במכשיר זה מהגיבוי בשרת.",

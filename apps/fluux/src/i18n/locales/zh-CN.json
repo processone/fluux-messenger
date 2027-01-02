@@ -1296,6 +1296,7 @@
             "statusLabel": "状态",
             "statusWaitingOnline": "等待连接…",
             "statusGenerating": "正在生成您的密钥…",
+            "statusChecking": "正在检查您的密钥…",
             "statusReady": "您的密钥已准备就绪并已发布。",
             "unlockDialogRestoreTitle": "恢复端到端加密",
             "unlockDialogRestoreBody": "输入您现有的密码短语，以从服务器备份恢复此设备上的密钥。",

@@ -1296,6 +1296,7 @@
             "statusLabel": "Status",
             "statusWaitingOnline": "Väntar på anslutning...",
             "statusGenerating": "Genererar din nyckel...",
+            "statusChecking": "Kontrollerar din nyckel...",
             "statusReady": "Din nyckel är klar och publicerad.",
             "unlockDialogRestoreTitle": "Återställ end-to-end-kryptering",
             "unlockDialogRestoreBody": "Ange din befintliga lösenfras för att återställa din nyckel på den här enheten från din säkerhetskopia på servern.",

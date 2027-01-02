@@ -1296,6 +1296,7 @@
             "statusLabel": "Staða",
             "statusWaitingOnline": "Bíður eftir tengingu...",
             "statusGenerating": "Lykillinn þinn er í smíðum...",
+            "statusChecking": "Verið er að athuga lykilinn þinn...",
             "statusReady": "Lykillinn þinn er tilbúinn og birtur.",
             "unlockDialogRestoreTitle": "Endurheimta enda-til-enda dulkóðun",
             "unlockDialogRestoreBody": "Sláðu inn núverandi aðgangsorðið þitt til að endurheimta lykil þinn á þessum tæki frá öryggisafrit þínum á þjóninum.",

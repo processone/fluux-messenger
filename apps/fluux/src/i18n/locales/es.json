@@ -1300,6 +1300,7 @@
             "statusLabel": "Estado",
             "statusWaitingOnline": "Esperando la conexión...",
             "statusGenerating": "Generando tu clave...",
+            "statusChecking": "Comprobando tu clave...",
             "statusReady": "Tu clave está lista y publicada.",
             "unlockDialogRestoreTitle": "Restaurar el cifrado de extremo a extremo",
             "unlockDialogRestoreBody": "Introduce tu frase de contraseña existente para restaurar tu clave en este dispositivo desde la copia de seguridad del servidor.",

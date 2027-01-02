@@ -1299,6 +1299,7 @@
             "statusLabel": "Status",
             "statusWaitingOnline": "Warten auf Verbindung...",
             "statusGenerating": "Ihr Schlüssel wird generiert...",
+            "statusChecking": "Ihr Schlüssel wird geprüft...",
             "statusReady": "Ihr Schlüssel ist bereit und veröffentlicht.",
             "unlockDialogRestoreTitle": "Ende-zu-Ende-Verschlüsselung wiederherstellen",
             "unlockDialogRestoreBody": "Geben Sie Ihre vorhandene Passphrase ein, um Ihren Schlüssel auf diesem Gerät aus Ihrer Serversicherung wiederherzustellen.",

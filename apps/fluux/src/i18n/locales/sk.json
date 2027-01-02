@@ -1301,6 +1301,7 @@
             "statusLabel": "Stav",
             "statusWaitingOnline": "Čaká sa na pripojenie...",
             "statusGenerating": "Generuje sa váš kľúč...",
+            "statusChecking": "Kontroluje sa váš kľúč...",
             "statusReady": "Váš kľúč je pripravený a zverejnený.",
             "unlockDialogRestoreTitle": "Obnoviť šifrovanie od konca po koniec",
             "unlockDialogRestoreBody": "Zadajte existujúcu prístupovú frázu na obnovenie klúča na tomto zariadení zo zálohy na serveri.",

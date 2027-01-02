@@ -1300,6 +1300,7 @@
             "statusLabel": "Стан",
             "statusWaitingOnline": "Чаканне падключэння...",
             "statusGenerating": "Стварэнне вашага ключа...",
+            "statusChecking": "Праверка вашага ключа...",
             "statusReady": "Ваш ключ гатовы і апублікаваны.",
             "unlockDialogRestoreTitle": "Аднавіць сквазное шыфраванне",
             "unlockDialogRestoreBody": "Увядзіце вашу існуючую фразу для аднаўлення ключа на гэтай прыладе з рэзервнай копіі на серверы.",

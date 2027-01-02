@@ -1296,6 +1296,7 @@
             "statusLabel": "Állapot",
             "statusWaitingOnline": "Várakozás a kapcsolatra...",
             "statusGenerating": "A kulcsa generálása...",
+            "statusChecking": "A kulcsa ellenőrzése...",
             "statusReady": "A kulcsa elkészült és közzé lett téve.",
             "unlockDialogRestoreTitle": "Végponttól végpontig tartó titkosítás visszaállítása",
             "unlockDialogRestoreBody": "Adja meg meglévő jelszavát, hogy visszaállítsa kulcsát ezen az eszközön a szerver biztonsági másolatából.",

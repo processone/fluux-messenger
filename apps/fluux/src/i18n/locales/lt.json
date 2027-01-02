@@ -1300,6 +1300,7 @@
             "statusLabel": "Būsena",
             "statusWaitingOnline": "Laukiama prisijungimo...",
             "statusGenerating": "Jūsų raktas generuojamas...",
+            "statusChecking": "Jūsų raktas tikrinamas...",
             "statusReady": "Jūsų raktas paruoštas ir paskelbtas.",
             "unlockDialogRestoreTitle": "Atkurti visapusišką šifravimą",
             "unlockDialogRestoreBody": "Įveskite savo esamą slaptažodžio frazę, kad atkurtumėte raktą šiame įrenginyje iš serverio atsarginės kopijos.",
