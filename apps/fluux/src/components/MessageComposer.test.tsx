@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import i18n from 'i18next'
 import { connectionStore } from '@fluux/sdk/stores'
 import { render, screen, fireEvent, act } from '@testing-library/react'
 import { useToastStore } from '@/stores/toastStore'
@@ -1795,6 +1796,24 @@ describe('MessageComposer', () => {
       )
       const name = screen.getByText(/Replying to/i)
       expect(name.getAttribute('style')).toContain('var(--fluux-brand)')
+    })
+
+    it('words the reply line in the reader language and keeps the name as typed', async () => {
+      i18n.addResource('fr', 'translation', 'chat.replyingTo', 'Réponse à {{name}}')
+      await i18n.changeLanguage('fr')
+      try {
+        render(
+          <MessageComposer
+            placeholder="Type a message"
+            onSend={vi.fn().mockResolvedValue(true)}
+            replyingTo={{ id: '1', from: 'zoe@x.com', senderName: 'Zoë & <Ana>', body: 'hi' }}
+            onCancelReply={vi.fn()}
+          />
+        )
+        expect(screen.getByText('Réponse à Zoë & <Ana>')).toBeInTheDocument()
+      } finally {
+        await i18n.changeLanguage('en')
+      }
     })
   })
 

@@ -134,6 +134,12 @@ describe('Appearance customization hierarchy', () => {
     expect(screen.getByRole('button', { name: 'settings.advancedCustomization' })).toHaveAttribute('aria-expanded', 'false')
   })
 
+  it('labels the remove button of an imported theme in the reader language', () => {
+    themeState.themes.push({ ...themeState.themes[0], id: 'custom', name: 'My theme' })
+    render(<AppearanceSettings />)
+    expect(screen.getByTitle('settings.removeTheme')).toBeVisible()
+  })
+
   it('does not show an active customization summary for disabled CSS and a built-in theme', () => {
     themeState.snippets = [{ id: 'a', filename: 'inactive.css', enabled: false, css: '' }]
     render(<AppearanceSettings />)

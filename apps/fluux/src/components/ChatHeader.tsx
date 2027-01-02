@@ -130,7 +130,7 @@ export function ChatHeader({
     overflowEntries.push({ kind: 'action', key: 'copyAddress', label: t('contacts.copyAddress'), icon: Copy, onSelect: () => { void copyToClipboard(jid) } })
   }
   if (onSearchInConversation) {
-    overflowEntries.push({ kind: 'action', key: 'search', label: t('chat.searchInConversation', 'Search in conversation'), icon: Search, onSelect: onSearchInConversation, kebabClassName: kebabClass('search') })
+    overflowEntries.push({ kind: 'action', key: 'search', label: t('chat.searchInConversation'), icon: Search, onSelect: onSearchInConversation, kebabClassName: kebabClass('search') })
   }
   if (onJumpToDate) {
     overflowEntries.push({ kind: 'action', key: 'jumpToDate', label: t('chat.jumpToDate.title'), icon: CalendarDays, onSelect: onJumpToDate })
@@ -286,8 +286,8 @@ export function ChatHeader({
               type="button"
               onClick={onSearchInConversation}
               className="p-1.5 rounded hover:bg-fluux-hover text-fluux-muted hover:text-fluux-text transition-colors tap-target"
-              aria-label={t('chat.searchInConversation', 'Search in conversation')}
-              title={t('chat.searchInConversation', 'Search in conversation')}
+              aria-label={t('chat.searchInConversation')}
+              title={t('chat.searchInConversation')}
             >
               <Search className="size-4" />
             </button>

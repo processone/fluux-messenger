@@ -367,6 +367,7 @@ import { copyToClipboard } from './clipboard'
 
 /** Copy button with checkmark feedback */
 function CopyButton({ text, className = '' }: { text: string; className?: string }) {
+  const { t } = useTranslation()
   const [copied, setCopied] = useState(false)
 
   const handleCopy = async () => {
@@ -380,7 +381,7 @@ function CopyButton({ text, className = '' }: { text: string; className?: string
       type="button"
       onClick={handleCopy}
       className={`p-1 rounded hover:bg-fluux-hover text-fluux-muted hover:text-fluux-text transition-colors ${className}`}
-      title={copied ? 'Copied!' : 'Copy code'}
+      title={copied ? t('chat.codeCopied') : t('chat.copyCode')}
     >
       {copied ? (
         <svg className="size-3.5 text-green-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -488,6 +489,7 @@ function CodeExpandModal({
  * Code block component with copy button, expand button, and syntax highlighting
  */
 function CodeBlock({ code, language, keyProp, wrapIdentity, blockIndex }: { code: string; language?: string; keyProp: string; wrapIdentity?: WrapIdentity; blockIndex: number }): React.ReactElement {
+  const { t } = useTranslation()
   const [expanded, setExpanded] = useState(false)
   // Wrapping is remembered per message block in the session store; without a
   // message id (previews, console) it is plain local state.
@@ -521,7 +523,7 @@ function CodeBlock({ code, language, keyProp, wrapIdentity, blockIndex }: { code
               type="button"
               onClick={() => setExpanded(true)}
               className="p-1 rounded hover:bg-fluux-hover text-fluux-muted hover:text-fluux-text transition-colors"
-              title="Expand code"
+              title={t('chat.expandCode')}
             >
               <Maximize2 className="size-3.5" />
             </button>

@@ -127,6 +127,7 @@ void i18n.use(initReactI18next).init({
           copyLinkChoose: 'Copy which link?',
           openInBrowser: 'Open in browser',
           copyMessage: 'Copy text',
+          replyingTo: 'Replying to {{name}}',
         },
         // Empty state primary actions (ChatLayout EmptyState tests)
         emptyState: {

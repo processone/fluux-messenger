@@ -197,12 +197,12 @@ export function RoomHeader({
         {/* Search — inline copy (search tier) */}
         {onSearchInConversation && (
           <div className={inlineClass('search')}>
-            <Tooltip content={t('chat.searchInConversation', 'Search in conversation')} position="bottom">
+            <Tooltip content={t('chat.searchInConversation')} position="bottom">
               <button
                 type="button"
                 onClick={onSearchInConversation}
                 className="p-1.5 rounded hover:bg-fluux-hover text-fluux-muted hover:text-fluux-text transition-colors tap-target"
-                aria-label={t('chat.searchInConversation', 'Search in conversation')}
+                aria-label={t('chat.searchInConversation')}
               >
                 <Search className="size-4" />
               </button>
@@ -220,7 +220,7 @@ export function RoomHeader({
                 ? [{ kind: 'action', key: 'saved', label: `${t('saved.title')} (${savedCount})`, icon: Bookmark, onSelect: onShowSavedInConversation } as OverflowEntry]
                 : []),
               ...(onSearchInConversation
-                ? [{ kind: 'action', key: 'search', label: t('chat.searchInConversation', 'Search in conversation'), icon: Search, onSelect: onSearchInConversation, kebabClassName: kebabClass('search') } as OverflowEntry]
+                ? [{ kind: 'action', key: 'search', label: t('chat.searchInConversation'), icon: Search, onSelect: onSearchInConversation, kebabClassName: kebabClass('search') } as OverflowEntry]
                 : []),
               ...(onJumpToDate
                 ? [{ kind: 'action', key: 'jumpToDate', label: t('chat.jumpToDate.title'), icon: CalendarDays, onSelect: onJumpToDate } as OverflowEntry]

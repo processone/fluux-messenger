@@ -114,7 +114,8 @@ describe('i18n', () => {
     // These strings first shipped with their English text copied into other languages, which the
     // key checks above cannot see: the Forward strings, the encryption on/off texts of the chat
     // header and composer, and the reaction notification for a message with nothing to quote. The
-    // closed-poll preview is listed too: it reached readers in English from the SDK.
+    // closed-poll preview is listed too: it reached readers in English from the SDK. So are the
+    // reply line and the tooltips that were first written in English in the components.
     // Danish and Norwegian "Send" is the language's own word, not a copied placeholder.
     const forwardKeys = enKeys.filter(key => key.startsWith('chat.forward'))
     const copiedFromEnglish = [
@@ -127,6 +128,13 @@ describe('i18n', () => {
       'chat.encryption.plaintextForcedTooltip',
       'reactions.mentionNoPreview',
       'preview.pollClosed',
+      'chat.replyingTo',
+      'chat.searchInConversation',
+      'chat.copyCode',
+      'chat.codeCopied',
+      'chat.expandCode',
+      'console.entryTypeEvents',
+      'console.entryTypePackets',
     ]
     const sameAsEnglish: Record<string, string[]> = { da: ['chat.forwardSend'], nb: ['chat.forwardSend'] }
     it.each(nonEnglish)('%s should translate every string first copied from English', (code) => {
@@ -143,6 +151,57 @@ describe('i18n', () => {
       const key = 'settings.encryption.unlockConfirmPassphraseLabel'
       expect(resolveKey(locales['en'], key)).toMatch(/\bconfirm\b/i)
       expect(resolveKey(locales[code], key)).not.toMatch(/\bconfirm\b/i)
+    })
+
+    // Each language's word for passphrase, then its other words for a passphrase or a password.
+    // Where the word is a phrase, its noun alone ("la frase") counts as the same word.
+    const passphraseWords: Record<string, [word: RegExp, otherWords: RegExp]> = {
+      ar: [/العبارة السرية|عبارة سرية|العبارتان السريتان/g, /عبار|مرور/g],
+      be: [/парольн\S+ фраз/gi, /парол|фраз/gi],
+      bg: [/парол/gi, /фраз/gi],
+      ca: [/frases?( de pas)?/gi, /contrasen/gi],
+      cs: [/hesl/gi, /fráz/gi],
+      da: [/adgangssætning/gi, /adgangskode|sætning/gi],
+      de: [/passphrase/gi, /passwort/gi],
+      el: [/φράσ\S*( πρόσβασ\S*)?/gi, /συνθηματικ|κωδικ/gi],
+      en: [/passphrase/gi, /password/gi],
+      es: [/frases?( de contraseña)?/gi, /contraseña/gi],
+      et: [/paroolifraas/gi, /parool|lause/gi],
+      fi: [/tunnuslause/gi, /salasana|lause/gi],
+      fr: [/phrases?( secrètes?)?/gi, /passe/gi],
+      ga: [/ph?asfhrás/gi, /pasfhoca|frása|faire|pharséal/gi],
+      he: [/משפטי? ה?סיסמה/g, /סיסמה|סיסמאות|ביטוי|צירוף/g],
+      hr: [/lozin[kc]/gi, /zapork|fraz/gi],
+      hu: [/jelmondat/gi, /jelsz/gi],
+      is: [/aðgangsorð/gi, /lykilor|setning/gi],
+      it: [/passphrase/gi, /password/gi],
+      ko: [/암호 문구/g, /암호문|비밀번호/g],
+      lt: [/slaptažodin\S+ fraz/gi, /slapt|fraz/gi],
+      lv: [/paroles frāz/gi, /parol|frāz/gi],
+      mt: [/frażi(jiet)?( sigriet[ai])?/gi, /pass|kelma/gi],
+      nb: [/passordsetning/gi, /passord|frase/gi],
+      nl: [/wachtwoordzin/gi, /wachtwoord|wachtzin/gi],
+      pl: [/hase?ł/gi, /fraz/gi],
+      pt: [/frases?-passe/gi, /senha|frase|palavra/gi],
+      ro: [/fraz/gi, /parol|expresi/gi],
+      ru: [/парольн\S+ фраз/gi, /парол|фраз/gi],
+      sk: [/hesl/gi, /fráz/gi],
+      sl: [/gesl/gi, /fraz/gi],
+      sv: [/lösenfras/gi, /lösenord|fras/gi],
+      uk: [/парольн\S+ фраз/gi, /парол|фраз/gi],
+      'zh-CN': [/密码短语/g, /密码|口令/g],
+    }
+    it.each(languageCodes)('%s should use one word for passphrase', (code) => {
+      const [word, otherWords] = passphraseWords[code]
+      const english = (key: string) => String(resolveKey(locales['en'], key))
+      const mixed = enKeys.filter(key => /passphrase/i.test(english(key))).filter(key => {
+        const text = String(resolveKey(locales[code], key))
+        const rest = text.replace(word, '')
+        // Another word is right only where the English text says password, as in "password manager".
+        const allowed = english(key).match(/password/gi)?.length ?? 0
+        return rest === text || (rest.match(otherWords)?.length ?? 0) > allowed
+      })
+      expect(mixed).toEqual([])
     })
 
     // 암호문 means ciphertext; 암호 문구 means passphrase.
