@@ -61,7 +61,7 @@ function rememberMeHintKey(usesKeychain: boolean) {
   switch (platform().os) {
     case 'android': return 'login.protectedByAndroidKeystore'
     case 'windows': return 'login.storedInWindowsCredentialManager'
-    case 'linux': return 'login.storedViaSecretService'
+    case 'linux': return 'login.storedInSystemKeyring'
     case 'ios':
     case 'macos': return 'login.storedInKeychain'
     default: return 'login.staySignedIn'

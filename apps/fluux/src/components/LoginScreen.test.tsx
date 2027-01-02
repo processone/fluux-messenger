@@ -246,7 +246,7 @@ describe('LoginScreen', () => {
     it.each([
         ['mobile', 'android', 'login.protectedByAndroidKeystore'],
         ['desktop', 'windows', 'login.storedInWindowsCredentialManager'],
-        ['desktop', 'linux', 'login.storedViaSecretService'],
+        ['desktop', 'linux', 'login.storedInSystemKeyring'],
         ['desktop', 'macos', 'login.storedInKeychain'],
         ['mobile', 'ios', 'login.storedInKeychain'],
         ['web', 'android', 'login.staySignedIn'],
