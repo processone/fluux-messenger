@@ -729,7 +729,7 @@
         "forwardDestination": "Klepet ali soba",
         "forwardChoose": "Izberite klepet ali sobo",
         "forwardUnavailable": "Cilj ni na voljo",
-        "forwardOmemoRoom": "Sporočil ni mogoče posredovati v sobo z vklopljenim OMEMO.",
+        "forwardOmemoRoom": "Povezav in datotek ni mogoče posredovati v sobo z vklopljenim OMEMO.",
         "forwardComment": "Komentar (neobvezno)",
         "forwardSend": "Pošlji",
         "forwardSending": "Pošiljanje …",

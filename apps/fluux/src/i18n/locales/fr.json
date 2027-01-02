@@ -727,7 +727,7 @@
         "forwardDestination": "Discussion ou salon",
         "forwardChoose": "Choisir une discussion ou un salon",
         "forwardUnavailable": "Destination indisponible",
-        "forwardOmemoRoom": "Les messages ne peuvent pas être transférés vers un salon où OMEMO est activé.",
+        "forwardOmemoRoom": "Les liens et les fichiers ne peuvent pas être transférés vers un salon où OMEMO est activé.",
         "forwardComment": "Commentaire (facultatif)",
         "forwardSend": "Envoyer",
         "forwardSending": "Envoi…",

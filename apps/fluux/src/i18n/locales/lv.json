@@ -727,7 +727,7 @@
         "forwardDestination": "Saruna vai istaba",
         "forwardChoose": "Izvēlieties sarunu vai istabu",
         "forwardUnavailable": "Galamērķis nav pieejams",
-        "forwardOmemoRoom": "Ziņas nevar pārsūtīt uz istabu, kurā ir ieslēgts OMEMO.",
+        "forwardOmemoRoom": "Saites un failus nevar pārsūtīt uz istabu, kurā ir ieslēgts OMEMO.",
         "forwardComment": "Komentārs (neobligāts)",
         "forwardSend": "Sūtīt",
         "forwardSending": "Sūta…",

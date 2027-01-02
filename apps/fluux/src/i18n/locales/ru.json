@@ -727,7 +727,7 @@
         "forwardDestination": "Чат или конференция",
         "forwardChoose": "Выберите чат или конференцию",
         "forwardUnavailable": "Назначение недоступно",
-        "forwardOmemoRoom": "Сообщения нельзя переслать в комнату с включённым OMEMO.",
+        "forwardOmemoRoom": "Ссылки и файлы нельзя переслать в комнату с включённым OMEMO.",
         "forwardComment": "Комментарий (необязательно)",
         "forwardSend": "Отправить",
         "forwardSending": "Отправка…",

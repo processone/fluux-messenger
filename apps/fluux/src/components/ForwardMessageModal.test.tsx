@@ -360,9 +360,13 @@ describe('ForwardMessageModal', () => {
       restorePlatform()
     })
 
-    it('says forwarding into it is not supported and sends nothing', () => {
+    // The SDK refuses a link or a file there (Chat.sendMessage), while a quote alone goes out encrypted.
+    it.each([
+      ['a room message with its link', { link, source: unreadable }],
+      ['a one-to-one photo', { source: fromBob('Photo from the offsite'), attachment: { url: 'https://upload.fluux.chat/offsite.jpg', name: 'offsite.jpg' } }],
+    ])('says why %s cannot go there and sends nothing', (_, props) => {
       setRoomOmemo('you@fluux.chat', roomJid, true, 'omemo2')
-      render(<ForwardMessageModal link={link} source={unreadable} onClose={vi.fn()} />)
+      render(<ForwardMessageModal {...props} onClose={vi.fn()} />)
       choose('des')
       expect(screen.getByText('chat.forwardOmemoRoom')).toBeInTheDocument()
       expect(screen.getByRole('button', { name: 'chat.forwardSend' })).toBeDisabled()
@@ -374,7 +378,20 @@ describe('ForwardMessageModal', () => {
       expect(comment).toHaveValue('Forwarded at the narrow width')
     })
 
-    it('gives the same reason when OMEMO is turned on after the room was picked', async () => {
+    it('forwards a one-to-one text quote there', async () => {
+      setRoomOmemo('you@fluux.chat', roomJid, true, 'omemo2')
+      const onClose = vi.fn()
+      const source = fromBob('Lunch at noon?')
+      render(<ForwardMessageModal source={source} onClose={onClose} />)
+      choose('des')
+      expect(screen.queryByText('chat.forwardOmemoRoom')).toBeNull()
+      fireEvent.change(screen.getByLabelText('chat.forwardComment'), { target: { value: 'For the team' } })
+      send()
+      await waitFor(() => expect(onClose).toHaveBeenCalledOnce())
+      expect(fixture.forward).toHaveBeenCalledExactlyOnceWith(roomJid, source, sent({ comment: 'For the team' }))
+    })
+
+    it('gives the reason once when OMEMO is turned on after the room was picked, and not for the next destination', async () => {
       const { E2EEEncryptionRequiredError } = await vi.importActual<typeof import('@fluux/sdk')>('@fluux/sdk')
       fixture.forward.mockImplementation(async () => {
         setRoomOmemo('you@fluux.chat', roomJid, true, 'omemo2')
@@ -384,10 +401,34 @@ describe('ForwardMessageModal', () => {
       render(<ForwardMessageModal link={link} source={unreadable} onClose={onClose} />)
       choose('des')
       send()
-      expect(await screen.findByRole('alert')).toHaveTextContent('chat.forwardOmemoRoom')
+      await waitFor(() => expect(screen.getByRole('button', { name: 'chat.forwardSend' })).toBeDisabled())
+      expect(screen.getAllByText('chat.forwardOmemoRoom')).toHaveLength(1)
+      expect(screen.queryByRole('alert')).toBeNull()
       expect(fixture.forward).toHaveBeenCalledOnce()
       expect(onClose).not.toHaveBeenCalled()
+      act(() => setRoomOmemo('you@fluux.chat', roomJid, false))
+      expect(screen.queryByText('chat.forwardOmemoRoom')).toBeNull()
+      expect(screen.queryByRole('alert')).toBeNull()
+      send()
+      await waitFor(() => expect(screen.getByRole('button', { name: 'chat.forwardSend' })).toBeDisabled())
+      expect(screen.getAllByText('chat.forwardOmemoRoom')).toHaveLength(1)
+      choose('emma')
+      expect(screen.getByText('Emma')).toBeInTheDocument()
+      expect(screen.queryByText('chat.forwardOmemoRoom')).toBeNull()
+      expect(screen.queryByRole('alert')).toBeNull()
+      expect(screen.getByRole('button', { name: 'chat.forwardSend' })).toBeEnabled()
     })
+  })
+
+  it('drops a failed send’s reason once another destination is picked', async () => {
+    fixture.forward.mockRejectedValueOnce(new Error('Disconnected'))
+    render(<ForwardMessageModal link={link} source={unreadable} onClose={vi.fn()} />)
+    choose('emma')
+    send()
+    expect(await screen.findByRole('alert')).toHaveTextContent('chat.forwardFailed')
+    choose('james')
+    expect(screen.getByText('James')).toBeInTheDocument()
+    expect(screen.queryByRole('alert')).toBeNull()
   })
 
   it('keeps failed selections and comments, and prevents duplicate sends while pending', async () => {

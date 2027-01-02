@@ -728,7 +728,7 @@
         "forwardDestination": "Chat oder Raum",
         "forwardChoose": "Chat oder Raum auswählen",
         "forwardUnavailable": "Ziel nicht verfügbar",
-        "forwardOmemoRoom": "Nachrichten können nicht in einen Raum mit eingeschaltetem OMEMO weitergeleitet werden.",
+        "forwardOmemoRoom": "Links und Dateien können nicht in einen Raum mit eingeschaltetem OMEMO weitergeleitet werden.",
         "forwardComment": "Kommentar (optional)",
         "forwardSend": "Senden",
         "forwardSending": "Wird gesendet…",

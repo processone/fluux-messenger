@@ -728,7 +728,7 @@
         "forwardDestination": "Čet alebo miestnosť",
         "forwardChoose": "Vyberte čet alebo miestnosť",
         "forwardUnavailable": "Cieľ nie je dostupný",
-        "forwardOmemoRoom": "Správy nemožno preposlať do miestnosti so zapnutým OMEMO.",
+        "forwardOmemoRoom": "Odkazy a súbory nemožno preposlať do miestnosti so zapnutým OMEMO.",
         "forwardComment": "Komentár (voliteľný)",
         "forwardSend": "Odoslať",
         "forwardSending": "Odosiela sa…",

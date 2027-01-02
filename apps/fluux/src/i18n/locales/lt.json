@@ -727,7 +727,7 @@
         "forwardDestination": "Pokalbis arba kambarys",
         "forwardChoose": "Pasirinkite pokalbį arba kambarį",
         "forwardUnavailable": "Paskirties vieta nepasiekiama",
-        "forwardOmemoRoom": "Žinučių negalima persiųsti į kambarį su įjungtu OMEMO.",
+        "forwardOmemoRoom": "Nuorodų ir failų negalima persiųsti į kambarį su įjungtu OMEMO.",
         "forwardComment": "Komentaras (nebūtinas)",
         "forwardSend": "Siųsti",
         "forwardSending": "Siunčiama…",

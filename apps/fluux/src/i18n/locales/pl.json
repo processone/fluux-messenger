@@ -729,7 +729,7 @@
         "forwardDestination": "Rozmowa lub pokój",
         "forwardChoose": "Wybierz rozmowę lub pokój",
         "forwardUnavailable": "Miejsce docelowe niedostępne",
-        "forwardOmemoRoom": "Wiadomości nie można przekazać do pokoju z włączonym OMEMO.",
+        "forwardOmemoRoom": "Linków i plików nie można przekazać do pokoju z włączonym OMEMO.",
         "forwardComment": "Komentarz (opcjonalnie)",
         "forwardSend": "Wyślij",
         "forwardSending": "Wysyłanie…",

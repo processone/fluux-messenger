@@ -728,7 +728,7 @@
         "forwardDestination": "Xat o sala",
         "forwardChoose": "Tria un xat o una sala",
         "forwardUnavailable": "Destinació no disponible",
-        "forwardOmemoRoom": "Els missatges no es poden reenviar a una sala amb l’OMEMO activat.",
+        "forwardOmemoRoom": "Els enllaços i els fitxers no es poden reenviar a una sala amb l’OMEMO activat.",
         "forwardComment": "Comentari (opcional)",
         "forwardSend": "Envia",
         "forwardSending": "S'està enviant…",

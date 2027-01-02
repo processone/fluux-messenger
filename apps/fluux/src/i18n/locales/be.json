@@ -727,7 +727,7 @@
         "forwardDestination": "Чат або пакой",
         "forwardChoose": "Выберыце чат або пакой",
         "forwardUnavailable": "Месца прызначэння недаступнае",
-        "forwardOmemoRoom": "Паведамленні нельга перанакіраваць у пакой з уключаным OMEMO.",
+        "forwardOmemoRoom": "Спасылкі і файлы нельга перанакіраваць у пакой з уключаным OMEMO.",
         "forwardComment": "Каментарый (неабавязкова)",
         "forwardSend": "Адправіць",
         "forwardSending": "Адпраўка…",

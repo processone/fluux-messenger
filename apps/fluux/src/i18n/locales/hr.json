@@ -726,7 +726,7 @@
         "forwardDestination": "Razgovor ili soba",
         "forwardChoose": "Odaberite razgovor ili sobu",
         "forwardUnavailable": "Odredište nije dostupno",
-        "forwardOmemoRoom": "Poruke se ne mogu proslijediti u sobu s uključenim OMEMO-om.",
+        "forwardOmemoRoom": "Poveznice i datoteke ne mogu se proslijediti u sobu s uključenim OMEMO-om.",
         "forwardComment": "Komentar (neobavezno)",
         "forwardSend": "Pošalji",
         "forwardSending": "Slanje…",

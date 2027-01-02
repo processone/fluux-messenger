@@ -725,7 +725,7 @@
         "forwardDestination": "聊天或房间",
         "forwardChoose": "选择聊天或房间",
         "forwardUnavailable": "目标不可用",
-        "forwardOmemoRoom": "无法将消息转发到已开启 OMEMO 的聊天室。",
+        "forwardOmemoRoom": "无法将链接和文件转发到已开启 OMEMO 的聊天室。",
         "forwardComment": "评论（可选）",
         "forwardSend": "发送",
         "forwardSending": "正在发送…",

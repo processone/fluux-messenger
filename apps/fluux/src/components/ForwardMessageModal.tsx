@@ -51,7 +51,7 @@ export function ForwardMessageModal({ link, source, attachment, onClose }: Forwa
       chats.set(conversation.id, conversation.name || conversation.id)
     }
   }
-  // An encrypted message never goes to a room: a forward into a room is never encrypted.
+  // The SDK keeps an encrypted message's quote encrypted only through the copy a chat takes, so it never forwards one into a room.
   const encryptedSource = forwardRequiresEncryption(source) && !!forwardQuoteText(source, attachment).trim()
   const joinedRooms = encryptedSource ? [] : Array.from(rooms.values()).filter(item => item.joined && item.selfOccupant?.role !== 'visitor')
   const validDestination = destination.startsWith('room:')
@@ -59,8 +59,19 @@ export function ForwardMessageModal({ link, source, attachment, onClose }: Forwa
     : destination.startsWith('chat:') && chats.has(destination.slice(5))
   const account = getStorageScopeJid()
   const roomPolicy = useRoomOmemoPolicy(account, destination.startsWith('room:') ? destination.slice(5) : undefined)
-  // A forward carries a reference to its source, which a room with OMEMO turned on refuses.
-  const omemoRoom = roomPolicy !== 'off' && roomPolicy !== 'unknown'
+  // A room with OMEMO turned on takes a quote alone, encrypted, but refuses a forward's link or file.
+  const carriesLinkOrFile = !!link || !!attachment
+  const omemoRoom = carriesLinkOrFile && roomPolicy !== 'off' && roomPolicy !== 'unknown'
+  const destinationNote = !destination ? null
+    : !validDestination ? 'chat.forwardUnavailable' : omemoRoom ? 'chat.forwardOmemoRoom' : null
+  // A failed send's reason holds only for the destination, and the room's OMEMO setting, it was sent with.
+  const failureScope = `${destination}\n${omemoRoom}`
+  const [failedScope, setFailedScope] = useState(failureScope)
+  if (failedScope !== failureScope) {
+    setFailedScope(failureScope)
+    setFailed(null)
+    setHeldPeer(null)
+  }
   // The picker lists roster contacts itself; offer the other chats and the joined rooms beside them,
   // and hide roster entries that are rooms you cannot speak in.
   const suggestions = [
@@ -102,7 +113,7 @@ export function ForwardMessageModal({ link, source, attachment, onClose }: Forwa
       if (destination.startsWith('chat:') && isKeysAwaitingDecision(err)) setHeldPeer(destination.slice(5))
       const refusal = encryptionSendErrorKey(err)
       // OMEMO can be turned on for the room after it was picked.
-      const refusedByRoom = !!refusal && destination.startsWith('room:') && !!account && roomOmemoOn(account, destination.slice(5))
+      const refusedByRoom = !!refusal && carriesLinkOrFile && destination.startsWith('room:') && !!account && roomOmemoOn(account, destination.slice(5))
       setFailed(refusedByRoom ? 'chat.forwardOmemoRoom' : refusal ?? 'chat.forwardFailed')
     } finally {
       inFlight.current = false
@@ -123,8 +134,7 @@ export function ForwardMessageModal({ link, source, attachment, onClose }: Forwa
             onSelectionChange={jids => { if (jids.length === 0) setDestination('') }} onPick={pick}
             extraSuggestions={suggestions} excludeJids={hiddenRooms} allowTypedJid={false} disabled={sending}
             placeholder={t('chat.forwardChoose')} addMorePlaceholder="" />
-          {destination && !validDestination && <p className="mt-1 text-xs text-fluux-error">{t('chat.forwardUnavailable')}</p>}
-          {validDestination && omemoRoom && <p className="mt-1 text-xs text-fluux-error">{t('chat.forwardOmemoRoom')}</p>}
+          {destinationNote && <p className="mt-1 text-xs text-fluux-error">{t(destinationNote)}</p>}
         </div>
         <label className="block text-sm text-fluux-text">
           {t('chat.forwardComment')}
@@ -142,7 +152,8 @@ export function ForwardMessageModal({ link, source, attachment, onClose }: Forwa
         </label>
         {attachment && <p className="text-xs text-fluux-muted break-all">{attachment.name ?? attachment.url}</p>}
         {link && <p className="text-xs text-fluux-muted break-all">{link}</p>}
-        {failed && heldPeer ? (
+        {/* A refusal the note under the picker already gives is not repeated. */}
+        {failed === destinationNote ? null : failed && heldPeer ? (
           <div role="alert" className="text-sm text-fluux-error space-y-2">
             <p><bdi>{chats.get(heldPeer) ?? heldPeer}</bdi> · {t('contacts.encryption.needsDecisionDescription')}</p>
             <button type="button" onClick={() => { requestContactSecurity(heldPeer); onClose() }}

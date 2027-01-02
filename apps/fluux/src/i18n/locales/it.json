@@ -729,7 +729,7 @@
         "forwardDestination": "Chat o stanza",
         "forwardChoose": "Scegli una chat o una stanza",
         "forwardUnavailable": "Destinazione non disponibile",
-        "forwardOmemoRoom": "I messaggi non possono essere inoltrati in una stanza con OMEMO attivo.",
+        "forwardOmemoRoom": "Link e file non possono essere inoltrati in una stanza con OMEMO attivo.",
         "forwardComment": "Commento (facoltativo)",
         "forwardSend": "Invia",
         "forwardSending": "Invio in corso…",

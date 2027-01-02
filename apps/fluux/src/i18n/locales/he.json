@@ -727,7 +727,7 @@
         "forwardDestination": "שיחה או חדר",
         "forwardChoose": "בחר שיחה או חדר",
         "forwardUnavailable": "היעד אינו זמין",
-        "forwardOmemoRoom": "אי אפשר להעביר הודעות לחדר שבו OMEMO מופעל.",
+        "forwardOmemoRoom": "אי אפשר להעביר קישורים וקבצים לחדר שבו OMEMO מופעל.",
         "forwardComment": "תגובה (אופציונלי)",
         "forwardSend": "שליחה",
         "forwardSending": "שולח…",

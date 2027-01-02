@@ -732,7 +732,7 @@
         "forwardDestination": "محادثة أو غرفة",
         "forwardChoose": "اختر محادثة أو غرفة",
         "forwardUnavailable": "الوجهة غير متاحة",
-        "forwardOmemoRoom": "لا يمكن إعادة توجيه الرسائل إلى غرفة مفعّل فيها OMEMO.",
+        "forwardOmemoRoom": "لا يمكن إعادة توجيه الروابط والملفات إلى غرفة مفعّل فيها OMEMO.",
         "forwardComment": "تعليق (اختياري)",
         "forwardSend": "إرسال",
         "forwardSending": "جارٍ الإرسال…",
