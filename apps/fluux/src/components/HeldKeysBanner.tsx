@@ -43,6 +43,15 @@ export function HeldKeysBanner({ state, peerName, onReview }: HeldKeysBannerProp
   const notice = heldKeysNotice(state)
   if (!notice) return null
 
+  // When every key is held, no strategy may be in use. Keep the method
+  // that requested the decision and ignore other methods' device history.
+  const group = (notice === 'partial' || notice === 'all') &&
+    (state.kind === 'encrypted' || state.kind === 'unsupported')
+    ? state.groups?.find(g => state.protocolId ? g.protocolId === state.protocolId : g.inUse)
+    : undefined
+  const reasons = new Set(group?.identities.flatMap(identity =>
+    identity.notUsedReason === 'awaiting-decision' && identity.decisionReason ? [identity.decisionReason] : []))
+
   return (
     <div
       role="alert"
@@ -51,7 +60,17 @@ export function HeldKeysBanner({ state, peerName, onReview }: HeldKeysBannerProp
       <AlertTriangle className="size-4 text-fluux-yellow flex-shrink-0 mt-0.5" />
       <div className="flex-1 min-w-0">
         <p className="text-sm text-fluux-text leading-snug">
-          {t(`chat.encryption.heldKeys.${notice}`, { name: peerName })}
+          {reasons.size ? (
+            <>
+              <bdi>{peerName}</bdi>
+              {[...reasons].map(reason => (
+                <span key={reason} className="block">{t(`contacts.encryption.notUsedReason.${reason}`)}</span>
+              ))}
+              <span className="block">{t(notice === 'all'
+                ? 'contacts.encryption.needsDecisionDescription'
+                : 'contacts.encryption.receivesNoMessages')}</span>
+            </>
+          ) : t(`chat.encryption.heldKeys.${notice}`, { name: peerName })}
         </p>
         {onReview && (
           <button

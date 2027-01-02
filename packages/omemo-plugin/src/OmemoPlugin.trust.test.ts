@@ -7,7 +7,8 @@ import { fetchBundle, publishBundle, publishDeviceList } from './pep'
 import { fingerprint, OmemoAccount } from '@fluux/omemo'
 import { NS_LEGACY_DEVICELIST } from './namespaces'
 import { setVerified } from './verifiedDevices'
-import { E2EEManager, E2EEEncryptionRequiredError, InMemoryStorageBackend } from '@fluux/sdk'
+import { xml } from '@xmpp/client'
+import { serializePayloadEnvelope, E2EEManager, E2EEEncryptionRequiredError, InMemoryStorageBackend } from '@fluux/sdk'
 import type { PluginStorage } from '@fluux/sdk'
 
 const hex = (u: Uint8Array) => [...u].map((b) => b.toString(16).padStart(2, '0')).join('')
@@ -322,8 +323,6 @@ describe('OmemoPlugin identities: first contact, reachability and decisions', ()
 
   it('a device with an established session is used, and not used once its record holds another key', async () => {
     const { bob, pa, bobDeviceId } = await twoParty()
-    const { xml } = await import('@xmpp/client')
-    const { serializePayloadEnvelope } = await import('@fluux/sdk')
     const handle = await pa.openConversation({ kind: 'direct', peer: 'bob@x' })
     await pa.encrypt(handle, new TextEncoder().encode(serializePayloadEnvelope([xml('body', {}, 'hi')])))
     expect((await pa.listPeerIdentities('bob@x'))[0]).toMatchObject({ usedForEncryption: true })
@@ -355,10 +354,31 @@ describe('plaintext to an OMEMO contact, through the manager and the real plugin
   }
   const target = { kind: 'direct' as const, peer: 'bob@x' }
 
+  it('invalidates prepared ciphertext when a recipient is refused before writing', async () => {
+    const { manager, plugin, bobDeviceId } = await managed()
+    try {
+      const prepared = await manager.encryptOutbound(target, new TextEncoder().encode(serializePayloadEnvelope([xml('body', {}, 'hi')])))
+      expect(prepared).not.toBeNull()
+      prepared!.assertCurrent()
+      await plugin.setIdentityTrust(target.peer, String(bobDeviceId), 'untrusted')
+      expect(() => prepared!.assertCurrent()).toThrow()
+    } finally { await manager.shutdown() }
+  })
+
   it('blocks plaintext to a contact with a usable never-verified device (tofu)', async () => {
     const { manager } = await managed()
     expect(await manager.hasEstablishedTrust('bob@x')).toBe(true)
     await expect(manager.assertPlaintextPermitted(target)).rejects.toBeInstanceOf(E2EEEncryptionRequiredError)
+  })
+
+  it('keeps blocking plaintext after a verified contact withdraws the last device', async () => {
+    const { manager, plugin, bob, bobDeviceId } = await managed()
+    try {
+      await plugin.setIdentityTrust('bob@x', String(bobDeviceId), 'verified')
+      await bob.ctx.xmpp.deletePEP(NS_LEGACY_DEVICELIST)
+      await publishDeviceList(bob.ctx.xmpp, [])
+      await expect(manager.assertPlaintextPermitted(target)).rejects.toBeInstanceOf(E2EEEncryptionRequiredError)
+    } finally { await manager.shutdown() }
   })
 
   it('blocks plaintext to a contact whose only device was refused', async () => {

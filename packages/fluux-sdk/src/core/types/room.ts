@@ -5,6 +5,7 @@
  * @module Types/Room
  */
 
+import type { IdentityDecisionReason } from './identity'
 import type { PresenceShow } from './roster'
 import type { MentionReference } from './chat'
 import type { BaseMessage } from './message-base'
@@ -274,6 +275,8 @@ export interface RoomEntity {
   /** True if the room is non-anonymous (`muc_nonanonymous`): every occupant can
    *  see every other occupant's real JID. Drives the real-JID-exposure warning. */
   isNonAnonymous?: boolean
+  /** Last discovery confirmed a hidden, non-anonymous, members-only room. */
+  omemoEligible?: boolean
   /** True if the room is deliberately private — members-only or hidden
    *  (`muc_membersonly`/`muc_hidden`). Used to suppress the exposure warning. */
   isPrivate?: boolean
@@ -420,6 +423,7 @@ export interface RoomFeatures {
   supportsHats: boolean
   /** Room is non-anonymous (`muc_nonanonymous`): real JIDs visible to all occupants */
   isNonAnonymous: boolean
+  omemoEligible?: boolean
   /** Room is deliberately private — members-only or hidden (`muc_membersonly`/`muc_hidden`) */
   isPrivate: boolean
   /** Room is an IRC gateway channel (Biboumi et al.), detected via a conference/irc
@@ -433,3 +437,50 @@ export interface RoomFeatures {
   /** Display name from the conference identity, if advertised */
   name?: string
 }
+
+/** A failed membership check never carries partial recipient data. */
+export type OmemoRoomBlockReason =
+  | 'not-joined' | 'ineligible' | 'forbidden' | 'unavailable'
+  | 'invalid-response' | 'incomplete' | 'not-affiliated' | 'stale'
+
+/** Account-level recipients, including our own account for sibling devices. */
+export type OmemoRoomRecipients =
+  | { readonly status: 'blocked'; readonly reason: OmemoRoomBlockReason }
+  | {
+      readonly status: 'ready'
+      readonly roomJid: string
+      readonly account: string
+      readonly jids: readonly string[]
+      /** Recheck after asynchronous work and immediately before the stream write. */
+      readonly isCurrent: () => boolean
+    }
+
+/** One allowed destination. Discovery alone does not record first use as trust. */
+export interface OmemoRoomDevice {
+  readonly jid: string
+  readonly deviceId: number
+  readonly version: 'omemo2' | 'legacy'
+  readonly trust: 'first-use' | 'tofu' | 'verified'
+}
+
+export interface OmemoRoomDeviceIssue {
+  /** The same explanation as in the contact's device list for trust-required issues. */
+  readonly decisionReason?: IdentityDecisionReason
+  readonly jid: string
+  readonly deviceId?: number
+  readonly code: 'list-unavailable' | 'no-devices' | 'all-refused' | 'trust-required'
+    | 'downgrade' | 'unreachable' | 'device-limit' | 'legacy-id-collision' | 'protocol-mismatch'
+}
+
+/** A discovery result, never permission to bypass the final trust check at encryption. */
+export type OmemoRoomDevices =
+  | { readonly status: 'blocked'; readonly reason: OmemoRoomBlockReason | 'disabled' | 'no-identity' | 'no-recipients' }
+  | { readonly status: 'blocked'; readonly reason: 'coverage'; readonly issues: readonly OmemoRoomDeviceIssue[] }
+  | {
+      readonly status: 'ready'
+      readonly roomJid: string
+      readonly account: string
+      readonly devices: readonly OmemoRoomDevice[]
+      readonly excluded: readonly Pick<OmemoRoomDevice, 'jid' | 'deviceId'>[]
+      readonly isCurrent: () => boolean
+    }

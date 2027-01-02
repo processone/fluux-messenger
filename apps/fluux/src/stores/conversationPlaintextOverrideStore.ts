@@ -68,6 +68,12 @@ export const useConversationPlaintextOverrideStore = create<ConversationPlaintex
   }),
 )
 
+export function forgetPlaintextOverrides(account: string): void {
+  const key = buildScopedStorageKey(STORAGE_KEY_BASE, account)
+  localStorage.removeItem(key)
+  if (key === getScopedKey()) useConversationPlaintextOverrideStore.setState({ plaintextJids: {} })
+}
+
 export function rehydratePlaintextOverrides(): void {
   useConversationPlaintextOverrideStore.getState().rehydrate()
 }

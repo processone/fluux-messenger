@@ -448,7 +448,8 @@ const { MockMessageComposer, mockComposerCallbacks } = vi.hoisted(() => {
   return {
     mockComposerCallbacks,
     MockMessageComposer: function MockMessageComposer(
-      { placeholder, onSend, editingMessage, pendingAttachment, onRemovePendingAttachment, onEncryptionClick, onComposingChange, onCancelEdit, replyingTo, replyQuoteHidden }: {
+      { placeholder, onSend, editingMessage, pendingAttachment, onRemovePendingAttachment, onEncryptionClick, onComposingChange, onCancelEdit, replyingTo, replyQuoteHidden, encryptionStatusInHeader }: {
+        encryptionStatusInHeader?: boolean
         onCancelEdit?: () => void
         replyingTo?: { body: string } | null
         replyQuoteHidden?: boolean
@@ -461,7 +462,7 @@ const { MockMessageComposer, mockComposerCallbacks } = vi.hoisted(() => {
         onRemovePendingAttachment?: () => void
       },
     ) {
-      mockComposerCallbacks({ onEncryptionClick, onComposingChange, onCancelEdit, replyingTo })
+      mockComposerCallbacks({ onEncryptionClick, onComposingChange, onCancelEdit, replyingTo, encryptionStatusInHeader })
       return React.createElement('div', { 'data-testid': 'message-composer', 'data-edit-id': editingMessage?.id, 'data-edit-row-id': editingMessage?.rowId },
         replyQuoteHidden && React.createElement('span', null, 'chat.replyQuoteHiddenEncrypted'),
         pendingAttachment && React.createElement('div', { 'data-testid': 'pending-attachment' },
@@ -525,6 +526,15 @@ describe('ChatView', () => {
     // Reset mock functions
     vi.clearAllMocks()
     mockUploadFile.mockReset()
+  })
+
+  // The header shows the checking status of a direct chat; the composer must not show it a second time.
+  it('shows the encryption check once, in the header', () => {
+    mockActiveConversation = { id: 'alice@example.com', name: 'Alice', type: 'chat', unreadCount: 0 }
+    mockEncryptionState = { kind: 'checking' }
+    render(<ChatView />)
+    expect(screen.getAllByRole('status', { name: 'chat.encryption.checking' })).toHaveLength(1)
+    expect(mockComposerCallbacks.mock.calls.at(-1)![0].encryptionStatusInHeader).toBe(true)
   })
 
   // Source: the callback-stabilization audit. This owns callback identities and
@@ -1238,7 +1248,7 @@ describe('ChatView', () => {
     // FLM-311: keys that wait for the trust data of an earlier version are
     // refused with their own reason, not as a changed key.
     it.each([
-      ['every key waits for a decision', { kind: 'unsupported', needsDecision: true } as const, 'chat.encryption.sendBlockedKeyChanged'],
+      ['every key waits for a decision', { kind: 'unsupported', needsDecision: true } as const, 'contacts.encryption.needsDecisionDescription'],
       [
         'every key waits for the trust data of an earlier version',
         { kind: 'unsupported', needsDecision: true, waiting: 1, pending: 1 } as const,
@@ -1296,6 +1306,37 @@ describe('ChatView', () => {
       ] }] }
       render(<ChatView onShowProfile={vi.fn()} />)
       expect(screen.getByRole('alert')).toHaveTextContent('chat.encryption.heldKeys.downgraded')
+    })
+
+    it.each(['omemo:2', 'openpgp'])('shows the reason for blocked %s when no key can receive messages', protocolId => {
+      const held = { id: '2', fingerprint: 'FP', trust: 'unknown' as const, usedForEncryption: false,
+        notUsedReason: 'awaiting-decision' as const, allowedDecisions: [] }
+      mockEncryptionState = {
+        kind: 'unsupported', protocolId, needsDecision: true, waiting: 1,
+        groups: [
+          { protocolId: 'other', displayName: 'Other', inUse: false, identities: [{ ...held, decisionReason: 'new-key' }] },
+          { protocolId, displayName: protocolId === 'openpgp' ? 'OpenPGP' : 'OMEMO', inUse: false, identities: [{ ...held, decisionReason: 'returning-device' }] },
+        ],
+      }
+      render(<ChatView onShowProfile={vi.fn()} />)
+      const notice = screen.getByRole('alert')
+      expect(notice).toHaveTextContent('contacts.encryption.notUsedReason.returning-device')
+      expect(notice).toHaveTextContent('contacts.encryption.needsDecisionDescription')
+      expect(notice).not.toHaveTextContent('notUsedReason.new-key')
+    })
+
+    it.each(['returning-device', 'changed-key', 'new-key'] as const)('explains %s without assuming prior verification', decisionReason => {
+      mockEncryptionState = {
+        kind: 'encrypted', protocolId: 'omemo:2', displayName: 'OMEMO', trust: 'tofu', waiting: 1,
+        groups: [{ protocolId: 'omemo:2', displayName: 'OMEMO', inUse: true, identities: [
+          { id: '2', fingerprint: 'FP', trust: 'unknown', usedForEncryption: false,
+            notUsedReason: 'awaiting-decision', decisionReason, allowedDecisions: ['verified'] },
+        ] }],
+      }
+      render(<ChatView onShowProfile={vi.fn()} />)
+      const notice = screen.getByRole('alert')
+      expect(notice).toHaveTextContent(`contacts.encryption.notUsedReason.${decisionReason}`)
+      expect(notice).not.toHaveTextContent('heldKeys.partial')
     })
 
     it('explains a verified contact\'s new key and opens their Security details to review it', () => {

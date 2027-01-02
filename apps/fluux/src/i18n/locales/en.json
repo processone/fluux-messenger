@@ -272,6 +272,9 @@
                 "untrusted": "Not trusted"
             },
             "notUsedReason": {
+                "new-key": "New device key",
+                "changed-key": "The device’s identity key has changed",
+                "returning-device": "A removed device is listed again. Its return is unconfirmed",
                 "awaiting-decision": "waiting for your decision",
                 "distrusted": "you don't trust it",
                 "no-key": "the contact no longer publishes it",
@@ -282,6 +285,8 @@
             },
             "trustButton": "Trust this key",
             "resetSession": "Reset session",
+            "confirmRepair": "Repair session",
+            "repairPrompt": "Send a direct key exchange to this device to start a new session? Previously unreadable messages will remain unreadable.",
             "resetSessionDone": "New session started. Messages that could not be opened before stay unreadable.",
             "resetSessionFailed": "Couldn't reset the session. Check your connection and try again.",
             "acceptDowngradeButton": "Allow the older OMEMO version",
@@ -290,6 +295,15 @@
         "actionsMenu": "More actions"
     },
     "rooms": {
+        "omemoInfo": "Text only. The server sees members and message times.",
+        "omemoDisable": "Turn off OMEMO for this room on this device? Future messages will be sent in plaintext.",
+        "omemoProtocol": "Sending protocol on this device",
+        "omemoAuto": "Automatic",
+        "omemoMismatch": "This device does not support the selected version.",
+        "omemoMixed": "Sending is paused because the devices need different OMEMO versions.",
+        "omemoIncomplete": "Could not confirm encrypted delivery to every member.",
+        "omemoRetryKept": "{{room}}: Delivery unconfirmed. You can retry it from the room.",
+        "deliveryUnconfirmed": "{{room}}: Delivery unconfirmed",
         "moderationSpam": "Spam: hide from conversation",
         "moderationSpamHint": "Spam hides messages completely in Fluux. Other reasons, or no reason, leave a “Message removed” notice.",
         "bulkModerationSender": "Remove multiple messages from {{nick}}…",
@@ -708,6 +722,7 @@
         "forwardDestination": "Chat or room",
         "forwardChoose": "Choose a chat or room",
         "forwardUnavailable": "Destination unavailable",
+        "forwardOmemoRoom": "Links and files can't be forwarded into a room with OMEMO turned on.",
         "forwardComment": "Comment (optional)",
         "forwardSend": "Send",
         "forwardSending": "Sending…",
@@ -1066,7 +1081,7 @@
                     "localFileExplanation": "The key is stored in a file protected by Linux file permissions, not by the OS keyring."
                 },
                 "eraseAction": "Erase local OMEMO data",
-                "eraseWarning": "This permanently removes the OMEMO keys, sessions and trust decisions stored for this account on this device. You may lose access to unread messages.",
+                "eraseWarning": "This permanently removes the OMEMO keys, sessions and trust decisions stored for this account on this device. Messages encrypted only for this device may become permanently unreadable.",
                 "erased": "This account's local OMEMO data was erased.",
                 "eraseFailed": "Couldn't erase this account's local OMEMO data."
             },
@@ -1113,6 +1128,7 @@
             "statusLabel": "Status",
             "statusWaitingOnline": "Waiting for connection...",
             "statusGenerating": "Generating your key...",
+            "statusChecking": "Checking for your key...",
             "statusReady": "Your key is ready and published.",
             "unlockDialogRestoreTitle": "Restore End-to-End Encryption",
             "unlockDialogRestoreBody": "Enter your existing passphrase to restore your key on this device from your server backup.",
@@ -1192,7 +1208,11 @@
             "recoveryPreviewInvalid": "The backup preview could not be verified. No key was confirmed.",
             "recoveryErrorDetails": "Technical details",
             "recoveryFailed": "The backup could not be restored.",
+            "storeMissing": "Local trust data is missing. Restore it and try again.",
+            "resetTrust": "Reset local trust",
+            "resetTrustWarning": "Keys you previously rejected may receive your messages again. Your private key will stay unchanged.",
             "keychainRetry": {
+                "locked": "Fluux can’t access the macOS keychain. Unlock it and try again.",
                 "title": "Advanced: ask the keychain again",
                 "body": "macOS refused access to this key in the keychain, so the key stays locked. If you have no backup, you can ask macOS once more. macOS may ask for your login keychain password, which can be an earlier password of this Mac.",
                 "backupHint": "If you have a backup code or a backup file, use {{action}} instead.",
@@ -1589,6 +1609,9 @@
         "logOut": "Log out",
         "logoutConfirm": "Are you sure you want to disconnect?",
         "disconnect": "Disconnect",
+        "omemoCacheWarning": "Clearing the cache may make some encrypted messages permanently unreadable on this device. Your OMEMO keys will be kept.",
+        "removeOmemoDevice": "Also remove this device from the server’s OMEMO lists and erase its keys",
+        "omemoLogoutFailed": "OMEMO removal was incomplete. Check your connection and try again.",
         "cleanLocalData": "Clear local data (messages, cache)"
     },
     "changelog": {

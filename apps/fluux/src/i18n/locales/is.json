@@ -271,6 +271,9 @@
                 "untrusted": "Ekki treyst"
             },
             "notUsedReason": {
+                "new-key": "Nýr tækislykill",
+                "changed-key": "Auðkennislykill tækisins hefur breyst",
+                "returning-device": "Fjarlægt tæki er aftur á listanum. Endurkoma þess er óstaðfest",
                 "awaiting-decision": "bíður ákvörðunar þinnar",
                 "distrusted": "þú treystir honum ekki",
                 "no-key": "tengiliðurinn birtir hann ekki lengur",
@@ -281,6 +284,8 @@
             },
             "trustButton": "Treysta þessum lykli",
             "resetSession": "Endurstilla lotu",
+            "confirmRepair": "Gera við lotu",
+            "repairPrompt": "Skiptast á lyklum beint við þetta tæki til að hefja nýja lotu? Ólæsileg skilaboð verða áfram ólæsileg.",
             "resetSessionDone": "Ný lota er hafin. Skilaboð sem ekki var hægt að opna áður verða áfram ólæsileg.",
             "resetSessionFailed": "Ekki tókst að endurstilla lotuna. Athugaðu tenginguna og reyndu aftur.",
             "acceptDowngradeButton": "Leyfa eldri útgáfu OMEMO",
@@ -290,6 +295,15 @@
         "requestsHeading": "Beiðnir"
     },
     "rooms": {
+        "omemoInfo": "Aðeins texti. Þjónninn sér meðlimi og sendingartíma.",
+        "omemoDisable": "Slökkva á OMEMO fyrir þetta herbergi á þessu tæki? Ný skilaboð verða send ódulkóðuð.",
+        "omemoProtocol": "Sendingarsamskiptaregla í þessu tæki",
+        "omemoAuto": "Sjálfvirkt",
+        "omemoMismatch": "Þetta tæki styður ekki valda útgáfu.",
+        "omemoMixed": "Sending stöðvuð því tækin krefjast mismunandi útgáfa af OMEMO.",
+        "omemoIncomplete": "Ekki tókst að staðfesta að allir meðlimir geti tekið við dulkóðuðum skilaboðum.",
+        "omemoRetryKept": "{{room}}: Afhending óstaðfest. Þú getur reynt aftur úr herberginu.",
+        "deliveryUnconfirmed": "{{room}}: Afhending óstaðfest",
         "moderationSpam": "Ruslpóstur: fela í samtali",
         "moderationSpamHint": "Ástæðan Spam felur skilaboð alveg í Fluux. Með annarri ástæðu eða án ástæðu birtist áfram tilkynning um að skilaboðunum hafi verið eytt.",
         "bulkModerationSender": "Eyða mörgum skilaboðum frá {{nick}}…",
@@ -708,6 +722,7 @@
         "forwardDestination": "Spjall eða herbergi",
         "forwardChoose": "Veldu spjall eða herbergi",
         "forwardUnavailable": "Áfangastaður ekki tiltækur",
+        "forwardOmemoRoom": "Ekki er hægt að áframsenda tengla og skrár í herbergi þar sem kveikt er á OMEMO.",
         "forwardComment": "Athugasemd (valfrjálst)",
         "forwardSend": "Senda",
         "forwardSending": "Sendi…",
@@ -1231,7 +1246,7 @@
                     "localFileExplanation": "Lykillinn er geymdur í skrá sem er varin með skráarheimildum Linux, ekki í lyklakippu kerfisins."
                 },
                 "eraseAction": "Eyða staðbundnum OMEMO-gögnum",
-                "eraseWarning": "OMEMO-lyklum, lotum og traustsákvörðunum reikningsins verður eytt varanlega af þessu tæki. Þú gætir misst aðgang að ólesnum skilaboðum.",
+                "eraseWarning": "OMEMO-lyklum, lotum og traustsákvörðunum reikningsins verður eytt varanlega af þessu tæki. Skilaboð sem eru aðeins dulrituð fyrir þetta tæki geta orðið varanlega ólæsileg.",
                 "erased": "Staðbundnum OMEMO-gögnum reikningsins var eytt.",
                 "eraseFailed": "Ekki tókst að eyða staðbundnum OMEMO-gögnum reikningsins."
             },
@@ -1278,6 +1293,7 @@
             "statusLabel": "Staða",
             "statusWaitingOnline": "Bíður eftir tengingu...",
             "statusGenerating": "Lykillinn þinn er í smíðum...",
+            "statusChecking": "Verið er að leita að lyklinum þínum...",
             "statusReady": "Lykillinn þinn er tilbúinn og birtur.",
             "unlockDialogRestoreTitle": "Endurheimta enda-til-enda dulkóðun",
             "unlockDialogRestoreBody": "Sláðu inn núverandi aðgangsorðið þitt til að endurheimta lykil þinn á þessum tæki frá öryggisafrit þínum á þjóninum.",
@@ -1357,7 +1373,11 @@
             "recoveryPreviewInvalid": "Ekki tókst að staðfesta forskoðun afritsins. Enginn lykill var staðfestur.",
             "recoveryErrorDetails": "Tæknilegar upplýsingar",
             "recoveryFailed": "Ekki tókst að endurheimta öryggisafritið.",
+            "storeMissing": "Staðbundin traustsgögn vantar. Endurheimtu þau og reyndu aftur.",
+            "resetTrust": "Núllstilla staðbundið traust",
+            "resetTrustWarning": "Lyklar sem þú hafnaðir geta aftur fengið skilaboðin þín. Einkalykillinn þinn breytist ekki.",
             "keychainRetry": {
+                "locked": "Fluux hefur ekki aðgang að lyklakippu macOS. Aflæstu henni og reyndu aftur.",
                 "title": "Ítarlegt: spyrja lyklakippuna aftur",
                 "body": "macOS hafnaði aðgangi að þessum lykli í lyklakippunni, svo lykillinn er enn læstur. Ef þú átt ekkert öryggisafrit geturðu spurt macOS einu sinni enn. macOS gæti beðið um lykilorð innskráningarlyklakippunnar, sem getur verið eldra lykilorð þessarar Mac-tölvu.",
                 "backupHint": "Ef þú átt öryggisafritskóða eða öryggisafritsskrá skaltu frekar nota „{{action}}“.",
@@ -1589,6 +1609,9 @@
         "logOut": "Útskrá",
         "logoutConfirm": "Ertu viss um að þú viljir aftengja?",
         "disconnect": "Aftengja",
+        "omemoCacheWarning": "Ef skyndiminnið er tæmt geta sum dulrituð skilaboð orðið varanlega ólæsileg í þessu tæki. OMEMO-lyklarnir verða varðveittir.",
+        "removeOmemoDevice": "Fjarlægja tækið líka af OMEMO-listum þjónsins og eyða lyklum þess",
+        "omemoLogoutFailed": "Ekki tókst að fjarlægja öll OMEMO-gögn. Athugaðu tenginguna og reyndu aftur.",
         "cleanLocalData": "Hreinsa staðbundin gögn (skilaboð, skyndiminni)"
     },
     "changelog": {

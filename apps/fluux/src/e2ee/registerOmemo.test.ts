@@ -11,8 +11,8 @@ import { DummyPlaintextPlugin } from '../../../../packages/fluux-sdk/src/core/e2
 import { configureAccountEncryption } from './registerPlugins'
 import { setStorageScopeJid } from '../../../../packages/fluux-sdk/src/utils/storageScope'
 import { prepareAccountEncryption } from './sealedAccountIdentity'
-import { assertPlaintextWithoutE2EE } from './omemoSendPolicy'
-import { endOmemoSleep, OMEMO_ID, pauseOmemoForSleep, registerOmemo, resumeOmemoMaintenance, turnOffOmemo } from './registerOmemo'
+import { assertPlaintextWithoutE2EE } from './encryptionSendPolicy'
+import { eraseOmemoForLogout, endOmemoSleep, OMEMO_ID, pauseOmemoForSleep, registerOmemo, resumeOmemoMaintenance, turnOffOmemo } from './registerOmemo'
 
 vi.unmock('@fluux/sdk')
 
@@ -35,6 +35,7 @@ function setup(host: Parameters<typeof setPlatformForTesting>[0], availability =
       mobileOptIn = args.enabled
       return undefined
     }
+    if (command === 'e2ee_store_erase_account' && args.account === owner) return records.clear()
     if (args.account !== owner || args.namespace !== 'omemo') throw new Error('Wrong sealed store scope')
     switch (command) {
       case 'e2ee_store_get': return records.get(args.key) ?? null
@@ -79,6 +80,28 @@ describe('Desktop OMEMO opt-in (FLM-1201 part 3)', () => {
       setStorageScopeJid(null)
       restore()
     }
+  })
+
+  it('withdraws this device before erasing the sealed account at logout', async () => {
+    const { client, manager, ctx, records, restore } = setup({ shell: 'desktop', os: 'macos' })
+    try {
+      setStorageScopeJid(account)
+      await prepareAccountEncryption(account)
+      await registerOmemo(client)
+      await expect(eraseOmemoForLogout(client, 'other@example.org', () => true)).rejects.toThrow()
+      await expect(eraseOmemoForLogout(client, account, () => false)).rejects.toThrow()
+      expect(await ctx.xmpp.queryPEP(account, NS_BUNDLES)).toHaveLength(1)
+      const retract = vi.spyOn(ctx.xmpp, 'retractPEP').mockRejectedValueOnce(new Error('offline'))
+      await expect(eraseOmemoForLogout(client, account, () => true)).rejects.toThrow()
+      expect(records.has('e2ee/omemo:2\0identity')).toBe(true)
+      expect(manager.getPlugin(OMEMO_ID)).not.toBeNull()
+      retract.mockRestore()
+      await eraseOmemoForLogout(client, account, () => true)
+      expect(await ctx.xmpp.queryPEP(account, NS_BUNDLES)).toEqual([])
+      expect(records.size).toBe(0)
+      expect(native.invoke).toHaveBeenCalledWith('e2ee_store_erase_account', { account, confirmed: true })
+      expect(manager.getPlugin(OMEMO_ID)).toBeNull()
+    } finally { setStorageScopeJid(null); restore() }
   })
 
   it('uses the account’s sealed adapter and leaves the other registered method alone when withdrawn', async () => {
@@ -276,6 +299,27 @@ it.each(['reconnect', 'wake'])('replays a ready %s after the prior registration 
   }
 })
 
+it('blocks implicit plaintext while opted-in OpenPGP is unavailable', async () => {
+  const { manager, restore } = setup({ shell: 'desktop', os: 'macos' })
+  const target = { kind: 'direct' as const, peer: 'robin@example.org' }
+  setStorageScopeJid(account)
+  try {
+    await prepareAccountEncryption(account)
+    useEncryptionSettingsStore.getState().setOpenpgpEnabled(true)
+    // The account's opt-in can precede React rehydrating its settings.
+    useEncryptionSettingsStore.setState({ openpgpEnabled: false })
+    configureAccountEncryption(manager)
+    await expect(manager.assertPlaintextPermitted(target)).rejects.toMatchObject({ name: 'E2EEEncryptionRequiredError' })
+    expect(() => assertPlaintextWithoutE2EE(account, target.peer)).toThrow()
+    manager.setForcedPlaintext(target, true)
+    await expect(manager.assertPlaintextPermitted(target)).resolves.toBeUndefined()
+  } finally {
+    useEncryptionSettingsStore.getState().setOpenpgpEnabled(false)
+    setStorageScopeJid(null)
+    restore()
+  }
+})
+
 it('blocks plaintext before OMEMO starts or when sealed reads fail, but preserves an explicit override (FLM-1201 part 3)', async () => {
   const { client, manager, restore } = setup({ shell: 'desktop', os: 'macos' })
   const overrideKey = buildScopedStorageKey('fluux-e2ee-plaintext-overrides', account)
@@ -369,7 +413,10 @@ it.each([true, false])('recovers account policy without assuming opt-in=%s on a 
   }
 })
 
-it('preserves a native refusal without publishing or automatically requesting keychain access', async () => {
+it.each([
+  ['e2ee-keychain-refused: access to protected items was refused', 'e2ee-keychain-refused'],
+  ['e2ee-store-tampered: missing-initialized-store', 'e2ee-store-missing'],
+])('preserves %s without publishing or automatically requesting keychain access', async (message, code) => {
   const { client, manager, ctx, restore } = setup({ shell: 'desktop', os: 'macos' })
   const status = connectionStore.getState().status
   try {
@@ -378,10 +425,10 @@ it('preserves a native refusal without publishing or automatically requesting ke
     connectionStore.getState().setStatus('online')
     const invoke = native.invoke.getMockImplementation()!
     native.invoke.mockImplementation((command, args) => command === 'e2ee_store_get'
-      ? Promise.reject('e2ee-keychain-refused: access to protected items was refused')
+      ? Promise.reject(message)
       : invoke(command, args))
     await registerOmemo(client)
-    expect(useEncryptionSettingsStore.getState().omemoRegistrationError?.code).toBe('e2ee-keychain-refused')
+    expect(useEncryptionSettingsStore.getState().omemoRegistrationError?.code).toBe(code)
     expect(await ctx.xmpp.queryPEP(account, NS_BUNDLES)).toEqual([])
     const plugin = manager.getPlugin(OMEMO_ID) as OmemoPlugin
     const maintenance = vi.spyOn(plugin, 'resumeSignedPreKeyMaintenance')

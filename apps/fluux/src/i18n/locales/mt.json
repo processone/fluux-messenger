@@ -273,6 +273,9 @@
                 "untrusted": "Mhux fdat"
             },
             "notUsedReason": {
+                "new-key": "Ċavetta ġdida tal-apparat",
+                "changed-key": "Inbidlet iċ-ċavetta tal-identità tal-apparat",
+                "returning-device": "Apparat imneħħi reġa’ deher fil-lista. Ir-ritorn tiegħu għadu mhux ikkonfermat",
                 "awaiting-decision": "jistenna d-deċiżjoni tiegħek",
                 "distrusted": "ma tafdahx",
                 "no-key": "il-kuntatt m'għadux jippubblikah",
@@ -283,6 +286,8 @@
             },
             "trustButton": "Afda din iċ-ċavetta",
             "resetSession": "Irrisettja s-sessjoni",
+            "confirmRepair": "Sewwi s-sessjoni",
+            "repairPrompt": "Trid tiskambja ċ-ċwievet direttament ma’ dan l-apparat biex tibda sessjoni ġdida? Il-messaġġi li ma setgħux jinqraw se jibqgħu hekk.",
             "resetSessionDone": "Inbdiet sessjoni ġdida. Il-messaġġi li ma setgħux jinfetħu qabel jibqgħu ma jistgħux jinqraw.",
             "resetSessionFailed": "Is-sessjoni ma setgħetx tiġi rrisettjata. Iċċekkja l-konnessjoni tiegħek u erġa’ pprova.",
             "acceptDowngradeButton": "Ħalli l-verżjoni l-qadima ta’ OMEMO",
@@ -292,6 +297,15 @@
         "requestsHeading": "Talbiet"
     },
     "rooms": {
+        "omemoInfo": "Test biss. Is-server jara l-membri u l-ħinijiet meta jintbagħtu l-messaġġi.",
+        "omemoDisable": "Titfi OMEMO għal din il-kamra fuq dan l-apparat? Messaġġi ġodda jintbagħtu mingħajr kriptaġġ.",
+        "omemoProtocol": "Protokoll biex tibgħat fuq dan l-apparat",
+        "omemoAuto": "Awtomatiku",
+        "omemoMismatch": "Dan l-apparat ma jappoġġjax il-verżjoni magħżula.",
+        "omemoMixed": "Il-bgħit twaqqaf għax l-apparati jeħtieġu verżjonijiet differenti ta’ OMEMO.",
+        "omemoIncomplete": "Ma setax jiġi kkonfermat li kull membru jista’ jirċievi messaġġi kriptati.",
+        "omemoRetryKept": "{{room}}: Il-kunsinna mhix ikkonfermata. Tista' terġa' tipprova mill-kamra.",
+        "deliveryUnconfirmed": "{{room}}: Il-kunsinna mhix ikkonfermata",
         "moderationSpam": "Spam: aħbi mill-konversazzjoni",
         "moderationSpamHint": "Ir-raġuni Spam taħbi l-messaġġi kompletament fi Fluux. B’raġuni oħra jew mingħajr raġuni, jibqa’ avviż li l-messaġġ tneħħa.",
         "bulkModerationSender": "Neħħi diversi messaġġi minn {{nick}}…",
@@ -713,6 +727,7 @@
         "forwardDestination": "Chat jew kamra",
         "forwardChoose": "Agħżel chat jew kamra",
         "forwardUnavailable": "Id-destinazzjoni mhix disponibbli",
+        "forwardOmemoRoom": "Il-links u l-fajls ma jistgħux jiġu mgħoddija 'l quddiem lejn kamra b'OMEMO mixgħul.",
         "forwardComment": "Kumment (mhux obbligatorju)",
         "forwardSend": "Ibgħat",
         "forwardSending": "Qed jintbagħat…",
@@ -1239,7 +1254,7 @@
                     "localFileExplanation": "Iċ-ċavetta tinħażen f’fajl protett mill-permessi tal-fajls ta’ Linux, mhux fiċ-ċwievet tas-sistema."
                 },
                 "eraseAction": "Ħassar id-data lokali OMEMO",
-                "eraseWarning": "Iċ-ċwievet, is-sessjonijiet u d-deċiżjonijiet dwar il-fiduċja OMEMO ta’ dan il-kont se jitħassru għal dejjem minn dan l-apparat. Tista’ titlef l-aċċess għall-messaġġi mhux moqrija.",
+                "eraseWarning": "Iċ-ċwievet, is-sessjonijiet u d-deċiżjonijiet dwar il-fiduċja OMEMO ta’ dan il-kont se jitħassru għal dejjem minn dan l-apparat. Messaġġi kriptati biss għal dan l-apparat jistgħu ma jibqgħux jinqraw għal dejjem.",
                 "erased": "Id-data lokali OMEMO ta’ dan il-kont tħassret.",
                 "eraseFailed": "Id-data lokali OMEMO ta’ dan il-kont ma setgħetx titħassar."
             },
@@ -1286,6 +1301,7 @@
             "statusLabel": "Stat",
             "statusWaitingOnline": "Qed nistennew konnessjoni...",
             "statusGenerating": "Qed niġġeneraw iċ-ċavetta tiegħek...",
+            "statusChecking": "Qed infittxu ċ-ċavetta tiegħek...",
             "statusReady": "Iċ-ċavetta tiegħek hija lesta u ppubblikata.",
             "unlockDialogRestoreTitle": "Irrestawra l-Encryption Minn Tarf għal Tarf",
             "unlockDialogRestoreBody": "Daħħal il-passphrase eżistenti tiegħek biex tirrestawra ċ-ċavetta tiegħek f'din l-apparat mill-backup tas-server tiegħek.",
@@ -1365,7 +1381,11 @@
             "recoveryPreviewInvalid": "Il-previżjoni tal-backup ma setgħetx tiġi vverifikata. Ma ġiet ikkonfermata ebda ċavetta.",
             "recoveryErrorDetails": "Dettalji tekniċi",
             "recoveryFailed": "Il-backup ma setax jiġi rrestawrat.",
+            "storeMissing": "Id-data lokali tal-fiduċja hija nieqsa. Irrestawraha u erġa’ pprova.",
+            "resetTrust": "Irrisettja l-fiduċja lokali",
+            "resetTrustWarning": "Iċ-ċwievet li rrifjutajt jistgħu jerġgħu jirċievu l-messaġġi tiegħek. Iċ-ċavetta privata tiegħek ma tinbidilx.",
             "keychainRetry": {
+                "locked": "Fluux ma jistax jaċċessa l-ġabra taċ-ċwievet ta’ macOS. Iftaħha u erġa’ pprova.",
                 "title": "Avvanzat: erġa’ staqsi lill-keychain",
                 "body": "macOS ċaħad l-aċċess għal din iċ-ċavetta fil-keychain, għalhekk iċ-ċavetta tibqa’ msakkra. Jekk m’għandekx backup, tista’ terġa’ tistaqsi lil macOS darba oħra. macOS jista’ jitlob il-password tal-keychain tal-login, li tista’ tkun password preċedenti ta’ dan il-Mac.",
                 "backupHint": "Jekk għandek kodiċi jew fajl ta’ backup, uża “{{action}}” minflok.",
@@ -1597,6 +1617,9 @@
         "logOut": "Oħroġ",
         "logoutConfirm": "Żgur li trid tidiskonnettja?",
         "disconnect": "Diskonnettja",
+        "omemoCacheWarning": "Jekk tbattal il-cache, xi messaġġi kriptati jistgħu ma jibqgħux jinqraw fuq dan l-apparat għal dejjem. Iċ-ċwievet OMEMO jinżammu.",
+        "removeOmemoDevice": "Neħħi wkoll dan l-apparat mil-listi OMEMO tas-server u ħassar iċ-ċwievet tiegħu",
+        "omemoLogoutFailed": "It-tneħħija tad-data OMEMO ma tlestietx. Iċċekkja l-konnessjoni u erġa’ pprova.",
         "cleanLocalData": "Iċċalja d-data lokali (messaġġi, cache)"
     },
     "changelog": {

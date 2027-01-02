@@ -3,6 +3,7 @@ import { E2EEPluginError, InMemoryStorageBackend, createPluginStorage, type Plug
 import {
   TRUST_SEAL_STORAGE_KEY,
   canonicalJson,
+  prepareTrustSeal,
   sealTrustState,
   verifyTrustStateSeal,
 } from './trustStateIntegrity'
@@ -87,6 +88,33 @@ describe('verifyTrustStateSeal: key-unavailable classification', () => {
   })
 })
 
+describe('recovery of signed verification changes', () => {
+  it('accepts a matching prepared seal after the records write and checks later changes', async () => {
+    records.setDecision(PEER, PEER_FP, 'verified')
+    await seal()
+    await records.saveDecisions([{ peer: PEER, fingerprint: PEER_FP, decision: 'untrusted' }])
+    await prepareTrustSeal(storage, records, passthroughEncrypt, OWN_PUBLIC)
+    expect(await verify()).toEqual({ status: 'sealed' })
+    records.setDecision(PEER, PEER_FP, 'verified')
+    expect((await verify()).status).toBe('compromised')
+  })
+
+  it('detects removal of a pending publication even when its decision is intact', async () => {
+    await records.saveDecisions([{ peer: PEER, fingerprint: PEER_FP, decision: 'verified' }])
+    await seal()
+    await records.acknowledgePublication(records.publicationToken())
+    expect(await verify()).toEqual({ status: 'compromised', details: ['pending verification publications differ'] })
+  })
+
+  it('keeps a later removal pending when a previous verification is acknowledged', async () => {
+    await records.saveDecisions([{ peer: PEER, fingerprint: PEER_FP, decision: 'verified' }])
+    const earlier = records.publicationToken()
+    await records.saveDecisions([{ peer: PEER, fingerprint: PEER_FP, decision: 'tofu' }])
+    await records.acknowledgePublication(earlier)
+    expect(records.pendingPublications()).toEqual({ [PEER]: [PEER_FP] })
+  })
+})
+
 describe('verifyTrustStateSeal: no seal and tamper verdicts', () => {
   it('is uninitialized when there is no seal and no decision', async () => {
     expect(await verify()).toEqual({ status: 'uninitialized' })
@@ -141,6 +169,19 @@ describe('verifyTrustStateSeal: no seal and tamper verdicts', () => {
       signaturePresent: true,
     })
     expect((await verify(earlier)).details).toEqual(['Trust state seal payload is malformed'])
+  })
+
+  it('seals withdrawals independently of verification and detects removal of the hold', async () => {
+    records.setDecision(PEER, PEER_FP, 'verified')
+    await seal()
+    records.holdReturns(PEER, [PEER_FP])
+    expect(await verify()).toEqual({ status: 'pending-seal' })
+    await seal()
+    expect(await verify()).toEqual({ status: 'sealed' })
+    const edited = emptyTrustRecords()
+    edited.peers[PEER] = { [PEER_FP]: { decision: 'verified', decidedAt: '2024-01-01T00:00:00Z' } }
+    records.replace(edited)
+    expect(await verify()).toMatchObject({ status: 'compromised' })
   })
 
   it('names a decision changed behind the plugin', async () => {

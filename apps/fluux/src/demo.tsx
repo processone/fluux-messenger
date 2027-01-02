@@ -29,6 +29,7 @@ import { ThemeProvider } from './providers/ThemeProvider'
 import { useThemeStore } from './stores/themeStore'
 import { useSettingsStore } from './stores/settingsStore'
 import { useToastStore } from './stores/toastStore'
+import { useRoomRetryStore } from './stores/roomRetryStore'
 import { useArrivalJumpStore } from './stores/arrivalJumpStore'
 import { useEncryptionSettingsStore } from './stores/encryptionSettingsStore'
 import { setOpenPGPTrustView, type OpenPGPTrustView } from './e2ee/openpgpTrustView'
@@ -38,6 +39,7 @@ import { StorageOutdatedBanner } from './components/StorageOutdatedBanner'
 import { WindowControls } from './components/WindowControls'
 import { ROUTER_USE_TRANSITIONS } from './config/routerTransitions'
 import { DemoTutorialProvider } from './demo/tutorial/DemoTutorialProvider'
+import { ROOM_OMEMO_PREFIX } from './e2ee/roomOmemoPolicy'
 import { buildDemoData, buildDemoAnimation } from './demo/demoData'
 import { buildShowcaseData, seedShowcaseSaved, SHOWCASE_SELF_NAME } from './demo/showcase'
 import { DESIGN_ROOM, EMMA } from './demo/showcase/constants'
@@ -86,6 +88,7 @@ if (Number.isFinite(windowParam) && windowParam > 0) {
 // real app or from a previous demo reload.
 const DEMO_STORAGE_PREFIXES = ['fluux:', 'fluux-', 'xmpp-']
 for (const key of Object.keys(localStorage)) {
+  if (key.startsWith(ROOM_OMEMO_PREFIX)) continue
   if (DEMO_STORAGE_PREFIXES.some(prefix => key.startsWith(prefix))) {
     localStorage.removeItem(key)
   }
@@ -242,6 +245,8 @@ setSessionPassphrase('demo')
 ;(window as any).__eventsStore = eventsStore
 ;(window as any).__arrivalJumpStore = useArrivalJumpStore
 ;(window as any).__toastStore = useToastStore
+;(window as any).__roomRetryStore = useRoomRetryStore
+;(window as any).__setDemoStorageScope = setDemoStorageScope
 ;(window as unknown as { __cacheMigrationStore: typeof cacheMigrationStore }).__cacheMigrationStore = cacheMigrationStore
 ;(window as any).__themeStore = useThemeStore
 ;(window as any).__settingsStore = useSettingsStore

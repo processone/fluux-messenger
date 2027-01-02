@@ -9,6 +9,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { Profiler, useRef, useSyncExternalStore } from 'react'
 import { render, screen, fireEvent, act, within } from '@testing-library/react'
 import { AccountMenu, DEGRADED_STATUS_GRACE_MS } from './AccountMenu'
+import { setPlatformForTesting } from '@/platform'
 import { EscapeModal } from '@/test-utils/escapeModal'
 import { useAdvancedModeStore } from '@/stores/advancedModeStore'
 import { useModalStore } from '@/stores/modalStore'
@@ -475,6 +476,33 @@ describe('AccountMenu row and menu', () => {
     fireEvent.click(screen.getByRole('menuitem', { name: 'sidebar.viewProfile' }))
     expect(onOpenProfile).toHaveBeenCalledTimes(1)
     expect(screen.queryByRole('menu')).not.toBeInTheDocument()
+  })
+
+  it('requires fresh consent to remove the OMEMO device and keys at logout', () => {
+    const restore = setPlatformForTesting({ shell: 'desktop', os: 'macos' })
+    try {
+      const onLogout = vi.fn()
+      render(<AccountMenu onLogout={onLogout} onOpenProfile={vi.fn()} onOpenAbout={vi.fn()} />)
+      const open = () => {
+        fireEvent.click(row())
+        fireEvent.click(screen.getByRole('menuitem', { name: 'menu.logOut' }))
+      }
+      open()
+      const clean = screen.getByLabelText('menu.cleanLocalData')
+      if (!(clean as HTMLInputElement).checked) fireEvent.click(clean)
+      expect(screen.getByText('menu.omemoCacheWarning')).toBeInTheDocument()
+      const remove = () => screen.getByLabelText('menu.removeOmemoDevice')
+      expect(remove()).not.toBeChecked()
+      fireEvent.click(remove())
+      expect(screen.getByText('settings.encryption.omemo.eraseWarning')).toBeInTheDocument()
+      fireEvent.click(clean)
+      expect(screen.queryByLabelText('menu.removeOmemoDevice')).toBeNull()
+      fireEvent.click(clean)
+      expect(remove()).not.toBeChecked()
+      fireEvent.click(remove())
+      fireEvent.click(screen.getByRole('button', { name: 'menu.disconnect' }))
+      expect(onLogout).toHaveBeenCalledWith(true, true)
+    } finally { restore() }
   })
 
   it('logs out only after confirming', () => {

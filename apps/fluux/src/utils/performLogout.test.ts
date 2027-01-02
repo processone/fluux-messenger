@@ -7,12 +7,13 @@ import type { Message } from '@fluux/sdk'
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { chatStore, roomStore, hasFastToken, ROOM_READ_MARKERS_STORAGE_KEY } from '@fluux/sdk'
 import roomFixture from '../../../../packages/fluux-sdk/src/core/modules/fixtures/roomReadMarkers.json'
-import { PartialLogoutCleanupError, performLogout } from './performLogout'
+import { OmemoLogoutError, PartialLogoutCleanupError, performLogout } from './performLogout'
 import { deleteCredentials, markCredentialErasePending } from '@/utils/keychain'
 import { setPlatformForTesting } from '@/platform'
 import { AndroidPushInvalidationError, endAndroidPushAccount } from '@/platform/android/push'
 import { getReconnectIntent, logoutPreparation, markConnectActive } from './reconnectIntent'
 import { saveSession, getSession } from '@/utils/sessionStorage'
+import { useRoomRetryStore, roomRetryKey } from '@/stores/roomRetryStore'
 
 // Keep real reconnectIntent / clearAutoReconnectCredentials / clearSession (the
 // behaviours under test). Only stub the heavy/native edges.
@@ -356,6 +357,47 @@ describe('performLogout', () => {
     expect(await messageCache.getTotalMessageCount('chat')).toBe(1)
   })
 
+  it('only forgets room protection for the departing account after full removal', async () => {
+    const restore = setPlatformForTesting({ shell: 'desktop', os: 'macos' })
+    const omemo = await import('@/e2ee/registerOmemo')
+    const { setRoomOmemo, roomProtocol } = await import('@/e2ee/roomOmemoPolicy')
+    const remove = vi.spyOn(omemo, 'eraseOmemoForLogout').mockResolvedValue(undefined)
+    const client = {} as Parameters<typeof omemo.eraseOmemoForLogout>[0]
+    const other = 'other@example.com'
+    const room = 'group@conference.example.com'
+    try {
+      setRoomOmemo(JID, room, true, 'legacy')
+      setRoomOmemo(other, room, true, 'omemo2')
+      // performLogout carries on after a failed disconnect, so the reading is asserted after it returns.
+      let protocolAtDisconnect: string | undefined
+      const disconnect = vi.fn(async () => { protocolAtDisconnect = roomProtocol(JID, room) })
+      await performLogout({ jid: JID, shouldCleanLocalData: true, disconnect, removeOmemoDevice: client })
+      expect(protocolAtDisconnect).toBe('legacy')
+      expect(remove).toHaveBeenCalledBefore(disconnect)
+      expect(roomProtocol(JID, room)).toBeUndefined()
+      expect(roomProtocol(other, room)).toBe('omemo2')
+    } finally { restore() }
+  })
+
+  it('leaves messages and the connection intact when OMEMO withdrawal fails', async () => {
+    const restore = setPlatformForTesting({ shell: 'desktop', os: 'macos' })
+    const disconnect = vi.fn(async () => {})
+    const omemo = await import('@/e2ee/registerOmemo')
+    const remove = vi.spyOn(omemo, 'eraseOmemoForLogout').mockRejectedValueOnce(new Error('withdrawal failed'))
+    const client = {} as Parameters<typeof omemo.eraseOmemoForLogout>[0]
+    try {
+      await messageCache.saveMessages('chat', [reviewMessage])
+      await expect(performLogout({
+        jid: JID, shouldCleanLocalData: true, disconnect, removeOmemoDevice: client,
+      })).rejects.toBeInstanceOf(OmemoLogoutError)
+      expect(remove).toHaveBeenCalledWith(client, JID, expect.any(Function))
+      expect(disconnect).not.toHaveBeenCalled()
+      expect(getReconnectIntent()).toBe('active')
+      expect(logoutPreparation.getState()).toBe(false)
+      expect(await messageCache.getTotalMessageCount('chat')).toBe(1)
+    } finally { restore() }
+  })
+
   it('keeps cached messages and search when Android refuses logout', async () => {
     const restore = setPlatformForTesting({ shell: 'mobile', os: 'android' })
     const disconnect = vi.fn(async () => {})
@@ -402,6 +444,19 @@ describe('performLogout', () => {
       expect(disconnect).toHaveBeenCalledOnce()
       expect(mockReset).toHaveBeenCalledOnce()
     } finally { vi.useRealTimers() }
+  })
+
+  // The encryption guide says kept room text is lost when you sign out; another account's stays.
+  it('forgets the departing account\'s kept room text for a retry', async () => {
+    const room = 'team@conference.example.com'
+    useRoomRetryStore.getState().add(JID, room, { id: 'lost-1', body: 'private words' })
+    useRoomRetryStore.getState().add('other@example.com', room, { id: 'lost-2', body: 'other words' })
+    try {
+      await performLogout({ disconnect: vi.fn().mockResolvedValue(undefined), jid: `${JID}/desktop`, shouldCleanLocalData: false })
+      expect(useRoomRetryStore.getState().retries).toEqual({ [roomRetryKey('other@example.com', room)]: [{ id: 'lost-2', body: 'other words' }] })
+    } finally {
+      useRoomRetryStore.setState({ retries: {} })
+    }
   })
 
   it('requests FAST-token invalidation on disconnect', async () => {

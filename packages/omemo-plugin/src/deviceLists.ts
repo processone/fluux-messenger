@@ -98,6 +98,7 @@ async function readItem(
     if (isNodeAbsent(err)) return undefined
     throw err
   }
+  if (maxItems !== undefined && items.length > maxItems) throw new Error('ambiguous OMEMO publication')
   return items[items.length - 1] ?? null
 }
 

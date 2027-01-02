@@ -273,6 +273,9 @@
                 "untrusted": "Fără încredere"
             },
             "notUsedReason": {
+                "new-key": "Cheie nouă de dispozitiv",
+                "changed-key": "Cheia de identitate a dispozitivului s-a schimbat",
+                "returning-device": "Un dispozitiv eliminat apare din nou în listă. Revenirea sa nu este confirmată",
                 "awaiting-decision": "așteaptă decizia ta",
                 "distrusted": "nu ai încredere în ea",
                 "no-key": "contactul nu o mai publică",
@@ -283,6 +286,8 @@
             },
             "trustButton": "Ai încredere în această cheie",
             "resetSession": "Resetează sesiunea",
+            "confirmRepair": "Repară sesiunea",
+            "repairPrompt": "Faci schimb de chei direct cu acest dispozitiv pentru a începe o sesiune nouă? Mesajele ilizibile vor rămâne ilizibile.",
             "resetSessionDone": "A început o sesiune nouă. Mesajele care nu au putut fi deschise rămân ilizibile.",
             "resetSessionFailed": "Sesiunea nu a putut fi resetată. Verifică conexiunea și încearcă din nou.",
             "acceptDowngradeButton": "Permite versiunea mai veche de OMEMO",
@@ -292,6 +297,15 @@
         "requestsHeading": "Solicitări"
     },
     "rooms": {
+        "omemoInfo": "Doar text. Serverul vede membrii și orele de trimitere.",
+        "omemoDisable": "Dezactivezi OMEMO pentru această cameră pe acest dispozitiv? Următoarele mesaje vor fi trimise necriptat.",
+        "omemoProtocol": "Protocol de trimitere pe acest dispozitiv",
+        "omemoAuto": "Automat",
+        "omemoMismatch": "Acest dispozitiv nu acceptă versiunea selectată.",
+        "omemoMixed": "Trimiterea este suspendată deoarece dispozitivele necesită versiuni diferite de OMEMO.",
+        "omemoIncomplete": "Nu s-a putut confirma că toți membrii pot primi mesaje criptate.",
+        "omemoRetryKept": "{{room}}: Livrare neconfirmată. Poți reîncerca din cameră.",
+        "deliveryUnconfirmed": "{{room}}: Livrare neconfirmată",
         "moderationSpam": "Spam: ascunde din conversație",
         "moderationSpamHint": "Motivul Spam ascunde complet mesajele în Fluux. Cu alt motiv sau fără motiv, rămâne o notificare că mesajul a fost șters.",
         "bulkModerationSender": "Șterge mai multe mesaje de la {{nick}}…",
@@ -711,6 +725,7 @@
         "forwardDestination": "Conversație sau cameră",
         "forwardChoose": "Alege o conversație sau o cameră",
         "forwardUnavailable": "Destinație indisponibilă",
+        "forwardOmemoRoom": "Linkurile și fișierele nu pot fi redirecționate către o cameră cu OMEMO activat.",
         "forwardComment": "Comentariu (opțional)",
         "forwardSend": "Trimite",
         "forwardSending": "Se trimite…",
@@ -1235,7 +1250,7 @@
                     "localFileExplanation": "Cheia este stocată într-un fișier protejat de permisiunile Linux, nu în inelul de chei al sistemului."
                 },
                 "eraseAction": "Șterge datele OMEMO locale",
-                "eraseWarning": "Cheile, sesiunile și deciziile de încredere OMEMO pentru acest cont vor fi șterse definitiv de pe dispozitiv. Poți pierde accesul la mesajele necitite.",
+                "eraseWarning": "Cheile, sesiunile și deciziile de încredere OMEMO pentru acest cont vor fi șterse definitiv de pe dispozitiv. Mesajele criptate doar pentru acest dispozitiv ar putea deveni definitiv ilizibile.",
                 "erased": "Datele OMEMO locale ale contului au fost șterse.",
                 "eraseFailed": "Datele OMEMO locale ale contului nu au putut fi șterse."
             },
@@ -1282,6 +1297,7 @@
             "statusLabel": "Stare",
             "statusWaitingOnline": "Se așteaptă conexiunea...",
             "statusGenerating": "Se generează cheia dvs...",
+            "statusChecking": "Se caută cheia dvs...",
             "statusReady": "Cheia dvs. este pregătită și publicată.",
             "unlockDialogRestoreTitle": "Restaurare criptare cap la cap",
             "unlockDialogRestoreBody": "Introdu fraza de acces existentă pentru a restaura cheia pe acest dispozitiv din copia de rezervă de pe server.",
@@ -1361,7 +1377,11 @@
             "recoveryPreviewInvalid": "Previzualizarea copiei nu a putut fi verificată. Nicio cheie nu a fost confirmată.",
             "recoveryErrorDetails": "Detalii tehnice",
             "recoveryFailed": "Copia de siguranță nu a putut fi restaurată.",
+            "storeMissing": "Lipsesc datele locale de încredere. Restaurează-le și încearcă din nou.",
+            "resetTrust": "Resetează încrederea locală",
+            "resetTrustWarning": "Cheile respinse pot primi din nou mesajele tale. Cheia ta privată nu se va modifica.",
             "keychainRetry": {
+                "locked": "Fluux nu poate accesa portcheiul macOS. Deblochează-l și încearcă din nou.",
                 "title": "Avansat: întreabă din nou portcheile",
                 "body": "macOS a refuzat accesul la această cheie din portchei, așa că cheia rămâne blocată. Dacă nu ai nicio copie de rezervă, poți întreba macOS încă o dată. macOS poate cere parola portcheii de autentificare, care poate fi o parolă anterioară a acestui Mac.",
                 "backupHint": "Dacă ai un cod sau un fișier de copie de rezervă, folosește în schimb „{{action}}”.",
@@ -1593,6 +1613,9 @@
         "logOut": "Deconectare",
         "logoutConfirm": "Ești sigur că vrei să te deconectezi?",
         "disconnect": "Deconectează",
+        "omemoCacheWarning": "După golirea memoriei cache, unele mesaje criptate ar putea deveni definitiv ilizibile pe acest dispozitiv. Cheile OMEMO se păstrează.",
+        "removeOmemoDevice": "Elimină dispozitivul și din listele OMEMO de pe server și șterge-i cheile",
+        "omemoLogoutFailed": "Eliminarea datelor OMEMO este incompletă. Verifică conexiunea și încearcă din nou.",
         "cleanLocalData": "Șterge datele locale (mesaje, cache)"
     },
     "changelog": {

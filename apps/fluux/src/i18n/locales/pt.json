@@ -274,6 +274,9 @@
                 "untrusted": "Não confiável"
             },
             "notUsedReason": {
+                "new-key": "Nova chave de dispositivo",
+                "changed-key": "A chave de identidade do dispositivo mudou",
+                "returning-device": "Um dispositivo removido voltou a aparecer na lista. O seu regresso não foi confirmado",
                 "awaiting-decision": "à espera da sua decisão",
                 "distrusted": "não confia nela",
                 "no-key": "o contacto já não a publica",
@@ -284,6 +287,8 @@
             },
             "trustButton": "Confiar nesta chave",
             "resetSession": "Repor sessão",
+            "confirmRepair": "Reparar sessão",
+            "repairPrompt": "Trocar chaves diretamente com este dispositivo para iniciar uma nova sessão? As mensagens ilegíveis continuarão ilegíveis.",
             "resetSessionDone": "Nova sessão iniciada. As mensagens que não foi possível abrir continuam ilegíveis.",
             "resetSessionFailed": "Não foi possível repor a sessão. Verifique a sua ligação e tente novamente.",
             "acceptDowngradeButton": "Permitir a versão anterior do OMEMO",
@@ -293,6 +298,15 @@
         "requestsHeading": "Pedidos"
     },
     "rooms": {
+        "omemoInfo": "Apenas texto. O servidor vê os membros e as horas de envio.",
+        "omemoDisable": "Desativar o OMEMO nesta sala neste dispositivo? As próximas mensagens serão enviadas sem encriptação.",
+        "omemoProtocol": "Protocolo de envio neste dispositivo",
+        "omemoAuto": "Automático",
+        "omemoMismatch": "Este dispositivo não suporta a versão selecionada.",
+        "omemoMixed": "Envio suspenso porque os dispositivos exigem versões diferentes do OMEMO.",
+        "omemoIncomplete": "Não foi possível confirmar que todos os membros podem receber mensagens encriptadas.",
+        "omemoRetryKept": "{{room}}: Entrega não confirmada. Pode tentar novamente a partir da sala.",
+        "deliveryUnconfirmed": "{{room}}: Entrega não confirmada",
         "moderationSpam": "Spam: ocultar da conversa",
         "moderationSpamHint": "O motivo Spam oculta completamente as mensagens no Fluux. Com outro motivo ou sem motivo, mantém-se um aviso de mensagem removida.",
         "bulkModerationSender": "Remover várias mensagens de {{nick}}…",
@@ -712,6 +726,7 @@
         "forwardDestination": "Conversa ou sala",
         "forwardChoose": "Escolha uma conversa ou sala",
         "forwardUnavailable": "Destino indisponível",
+        "forwardOmemoRoom": "Não é possível encaminhar ligações e ficheiros para uma sala com o OMEMO ativado.",
         "forwardComment": "Comentário (opcional)",
         "forwardSend": "Enviar",
         "forwardSending": "A enviar…",
@@ -1236,7 +1251,7 @@
                     "localFileExplanation": "A chave fica num arquivo protegido pelas permissões do Linux, e não no chaveiro do sistema."
                 },
                 "eraseAction": "Apagar dados OMEMO locais",
-                "eraseWarning": "Isso apaga definitivamente as chaves, sessões e decisões de confiança OMEMO desta conta neste dispositivo. Você pode perder o acesso a mensagens não lidas.",
+                "eraseWarning": "Isso apaga definitivamente as chaves, sessões e decisões de confiança OMEMO desta conta neste dispositivo. Mensagens criptografadas apenas para este dispositivo podem ficar ilegíveis para sempre.",
                 "erased": "Os dados OMEMO locais desta conta foram apagados.",
                 "eraseFailed": "Não foi possível apagar os dados OMEMO locais desta conta."
             },
@@ -1283,6 +1298,7 @@
             "statusLabel": "Estado",
             "statusWaitingOnline": "A aguardar a ligação...",
             "statusGenerating": "A gerar a sua chave...",
+            "statusChecking": "A procurar a sua chave...",
             "statusReady": "A sua chave está pronta e publicada.",
             "unlockDialogRestoreTitle": "Restaurar a criptografia de ponta a ponta",
             "unlockDialogRestoreBody": "Digite sua frase secreta existente para restaurar sua chave neste dispositivo a partir do backup do servidor.",
@@ -1362,7 +1378,11 @@
             "recoveryPreviewInvalid": "Não foi possível verificar a pré-visualização da cópia. Nenhuma chave foi confirmada.",
             "recoveryErrorDetails": "Detalhes técnicos",
             "recoveryFailed": "Não foi possível restaurar a cópia de segurança.",
+            "storeMissing": "Faltam os dados de confiança locais. Restaure-os e tente novamente.",
+            "resetTrust": "Repor a confiança local",
+            "resetTrustWarning": "As chaves recusadas poderão voltar a receber as suas mensagens. A sua chave privada não será alterada.",
             "keychainRetry": {
+                "locked": "O Fluux não consegue aceder ao porta-chaves do macOS. Desbloqueie-o e tente novamente.",
                 "title": "Avançado: perguntar novamente ao porta-chaves",
                 "body": "O macOS recusou o acesso a esta chave no porta-chaves, pelo que a chave continua bloqueada. Se não tens nenhuma cópia de segurança, podes perguntar ao macOS mais uma vez. O macOS pode pedir a palavra-passe do porta-chaves de início de sessão, que pode ser uma palavra-passe anterior deste Mac.",
                 "backupHint": "Se tens um código ou um ficheiro de cópia de segurança, usa antes «{{action}}».",
@@ -1594,6 +1614,9 @@
         "logOut": "Terminar sessão",
         "logoutConfirm": "Tem a certeza que pretende desligar?",
         "disconnect": "Desligar",
+        "omemoCacheWarning": "Ao limpar o cache, algumas mensagens criptografadas podem ficar ilegíveis para sempre neste dispositivo. Suas chaves OMEMO serão mantidas.",
+        "removeOmemoDevice": "Também remover este dispositivo das listas OMEMO do servidor e apagar suas chaves",
+        "omemoLogoutFailed": "Remoção de dados OMEMO incompleta. Verifique a conexão e tente novamente.",
         "cleanLocalData": "Limpar dados locais (mensagens, cache)"
     },
     "changelog": {

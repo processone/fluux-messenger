@@ -14,6 +14,8 @@ import * as searchIndex from './searchIndex'
 import { _clearRetractedIdentitiesForTesting } from './retractedIdentities'
 import { _resetStorageScopeForTesting, buildScopedStorageKey, setStorageScopeJid } from './storageScope'
 import { chatStore } from '../stores/chatStore'
+import { roomStore } from '../stores/roomStore'
+import { createDefaultStoreBindings } from '../core/defaultStoreBindings'
 import { Chat } from '../core/modules/Chat'
 import { MAM } from '../core/modules/MAM'
 import type { ModuleDependencies } from '../core/modules/BaseModule'
@@ -581,7 +583,7 @@ describe('selected local actions through protocol, bindings, store and cache', (
     expect(rows[0].isRetracted).toBeFalsy()
     if (action === 'correction') {
       expect(rows[1]).toMatchObject({ body: 'edited second', originalBody: 'second' })
-      expect(sent[0].getChild('replace')?.attrs.id).toBe('X')
+    expect(sent[0].getChild('replace')?.attrs.id).toBe('X')
     } else {
       expect(rows[1].isRetracted).toBe(true)
       expect(sent[0].getChild('retract')?.attrs.id).toBe('X')
@@ -596,5 +598,247 @@ describe('selected local actions through protocol, bindings, store and cache', (
     await settle()
     expect((chatStore.getState().messages.get(CONV) ?? []).map(row => !!row.isRetracted)).toEqual([false, true])
     expect((await stored()).map(row => !!row.isRetracted)).toEqual([false, true])
+  })
+})
+
+function localRoomHarness() {
+  const handlers = new Map<keyof SDKEvents, (payload: never) => void>()
+  const source: SDKEventSource = {
+    subscribe(event, handler) {
+      handlers.set(event, handler as (payload: never) => void)
+      return () => { handlers.delete(event) }
+    },
+  }
+  createStoreBindings(source, () => ({ chat: chatStore.getState(), room: roomStore.getState() }) as StoreRefs)
+  const sent: Element[] = []
+  const deps: ModuleDependencies = {
+    stores: createDefaultStoreBindings(),
+    presence: createPresenceReader(),
+    sendStanza: async stanza => { sent.push(stanza) },
+    sendIQ: async () => xml('iq'),
+    getCurrentJid: () => `${SCOPE}/web`,
+    getXmpp: () => null,
+    emit: () => {},
+    emitSDK: (event, payload) => { handlers.get(event)?.(payload as never) },
+  }
+  return { module: new Chat(deps, new MAM(deps)), sent }
+}
+
+describe('selected room corrections through protocol, bindings, store and cache', () => {
+  const ours = (over: Partial<RoomMessage>) => room({ from: `${ROOM}/me`, nick: 'me', isOutgoing: true, ...over })
+  const bodies = (rows: RoomMessage[]) => rows.map(row => row.body)
+  const resident = () => roomStore.getState().messages.get(ROOM) ?? []
+  const saved = async () => bodies(await cache.getMessages('room', ROOM, {}))
+  // Rows first loaded into the window, then rows saved after it that stay out of it.
+  const load = async (shown: RoomMessage[], kept: RoomMessage[] = []) => {
+    await cache.saveMessages('room', shown)
+    await roomStore.getState().loadMessagesFromCache(ROOM)
+    if (kept.length) await cache.saveMessages('room', kept)
+  }
+  // Two rows of ours sharing client id X, told apart by their archive ids; each has its own origin id unless a case drops them.
+  const twins = (originIds = true) => [
+    ours({ stanzaId: 's1', originId: originIds ? 'o1' : undefined, body: 'first' }),
+    ours({ stanzaId: 's2', originId: originIds ? 'o2' : undefined, body: 'second', timestamp: new Date(T + 1000) }),
+  ]
+  const selectedSecond = () => resident().find(row => row.stanzaId === 's2')!
+  const cacheUnavailable = () => {
+    const spies = [
+      vi.spyOn(cache, 'getMessageByReference').mockRejectedValue(new Error('IndexedDB unavailable')),
+      vi.spyOn(cache, 'getRoomMessagesBySenderId').mockResolvedValue(null),
+    ]
+    return { mockRestore: () => spies.forEach(spy => spy.mockRestore()) }
+  }
+  beforeEach(() => {
+    roomStore.getState().reset()
+    roomStore.getState().addRoom({ jid: ROOM, name: 'room', nickname: 'me', joined: true, occupants: new Map(),
+      unreadCount: 0, mentionsCount: 0, typingUsers: new Set(), isBookmarked: false })
+  })
+
+  it('corrects the selected row of two sharing a client id, and names its own origin id on the wire', async () => {
+    await load(twins())
+    const { module, sent } = localRoomHarness()
+    await module.sendCorrection(ROOM, selectedSecond(), 'edited second')
+    await settle()
+    expect(sent[0].getChild('replace')?.attrs.id).toBe('o2')
+    expect(bodies(resident())).toEqual(['first', 'edited second'])
+    expect(await saved()).toEqual(['first', 'edited second'])
+  })
+
+  // As on main, editing a row on screen needs no cache read, so it works while the cache cannot be read.
+  it('corrects a resident row while the cache cannot be read', async () => {
+    await load(twins())
+    const read = cacheUnavailable()
+    try {
+      const { module, sent } = localRoomHarness()
+      await module.sendCorrection(ROOM, selectedSecond(), 'edited second')
+      expect(sent.map(stanza => stanza.getChildText('body'))).toEqual(['edited second'])
+      expect(bodies(resident())).toEqual(['first', 'edited second'])
+    } finally {
+      read.mockRestore()
+    }
+  })
+
+  // Other clients find the original by its sender id (XEP-0308), so one that two rows of ours carry could edit the other there.
+  it.each([
+    ['on screen', () => load(twins(false)), false],
+    ['on screen while the cache cannot be read', () => load(twins(false)), true],
+    ['saved out of the window', () => load([twins(false)[1]], [twins(false)[0]]), false],
+  ])('writes nothing when the other row sharing the sender id is %s', async (_case, arrange, unreadable) => {
+    await arrange()
+    const read = unreadable ? cacheUnavailable() : undefined
+    try {
+      const { module, sent } = localRoomHarness()
+      await expect(module.sendCorrection(ROOM, selectedSecond(), 'edited second')).rejects.toMatchObject({ name: 'E2EEEncryptionRequiredError' })
+      await settle()
+      expect(sent).toHaveLength(0)
+      expect(await saved()).toEqual(['first', 'second'])
+    } finally {
+      read?.mockRestore()
+    }
+  })
+
+  it('corrects a row whose client id is its origin id, as Fluux sends them', async () => {
+    await load([ours({ id: 'A', originId: 'A', stanzaId: 'sA', body: 'sent' })])
+    const { module, sent } = localRoomHarness()
+    await module.sendCorrection(ROOM, resident()[0], 'edited')
+    await settle()
+    expect(sent[0].getChild('replace')?.attrs.id).toBe('A')
+    expect(await saved()).toEqual(['edited'])
+  })
+
+  // Some clients find an original by its client id first, and a lookup that finds this row by origin id stops there.
+  it('writes nothing when a saved row from another client of ours has the sender id as its client id', async () => {
+    await load([ours({ id: 'c-A', originId: 'A', stanzaId: 'sA', body: 'selected', timestamp: new Date(T + 1000) })],
+      [ours({ id: 'A', originId: 'w-origin', stanzaId: 'sW', body: 'other client' })])
+    const { module, sent } = localRoomHarness()
+    await expect(module.sendCorrection(ROOM, resident()[0], 'edited')).rejects.toMatchObject({ name: 'E2EEEncryptionRequiredError' })
+    await settle()
+    expect(sent).toHaveLength(0)
+    expect(await saved()).toEqual(['other client', 'selected'])
+  })
+
+  // A row whose archive id is its sender id is found by that archive id, and a lookup stops there.
+  describe('a sender id that is also the archive id', () => {
+    const selected = () => ours({ id: 'A', originId: 'A', stanzaId: 'A', body: 'selected', timestamp: new Date(T + 1000) })
+
+    it('corrects the row when no other row of ours has it', async () => {
+      await load([selected()])
+      const { module, sent } = localRoomHarness()
+      await module.sendCorrection(ROOM, resident()[0], 'edited')
+      await settle()
+      expect(sent[0].getChild('replace')?.attrs.id).toBe('A')
+      expect(await saved()).toEqual(['edited'])
+    })
+
+    it('writes nothing when a saved row from another client of ours has it as its origin id', async () => {
+      await load([selected()], [ours({ id: 'c-other', originId: 'A', stanzaId: 'sQ', body: 'other client' })])
+      const { module, sent } = localRoomHarness()
+      await expect(module.sendCorrection(ROOM, resident()[0], 'edited')).rejects.toMatchObject({ name: 'E2EEEncryptionRequiredError' })
+      await settle()
+      expect(sent).toHaveLength(0)
+      expect(await saved()).toEqual(['other client', 'selected'])
+    })
+  })
+
+  // The cache finds a row by its archive id, then by client id, so a row on screen that was never
+  // saved can name a saved row by its client id alone.
+  it.each([
+    ['whose client id is the archive id of the row on screen', { id: 'c-A', stanzaId: 'sA' }, { id: 'sA', originId: 'w-origin', stanzaId: 'sW' }],
+    ['sharing its client id, with no archive id and another origin id', { id: 'X', stanzaId: 'X' }, { id: 'X', originId: 'w-origin' }],
+  ])('corrects a row on screen with no saved copy and writes no saved row %s', async (_case, shown, other) => {
+    await load([], [ours({ ...other, body: 'other client' })])
+    roomStore.setState(state => ({ messages: new Map(state.messages).set(ROOM,
+      [ours({ ...shown, originId: 'A', body: 'selected', timestamp: new Date(T + 1000) })]) }))
+    const { module, sent } = localRoomHarness()
+    await module.sendCorrection(ROOM, resident()[0], 'edited')
+    await settle()
+    expect(sent[0].getChild('replace')?.attrs.id).toBe('A')
+    expect(bodies(resident())).toEqual(['edited'])
+    expect(await saved()).toEqual(['other client'])
+  })
+
+  // Some clients find an original by its client id first, others by its archive id first, as the store does.
+  it.each([
+    ['the client id of another row of ours', { from: `${ROOM}/me`, nick: 'me', isOutgoing: true, id: 'A', originId: 'w-origin', stanzaId: 'sQ' }],
+    ['the archive id of another row of ours', { from: `${ROOM}/me`, nick: 'me', isOutgoing: true, stanzaId: 'A' }],
+    ['a correction archive id of another row of ours', { from: `${ROOM}/me`, nick: 'me', isOutgoing: true, stanzaId: 'sQ', correctionStanzaIds: ['A'] }],
+    ['the archive id of a row of someone else', { stanzaId: 'A', occupantId: 'occ-bob', from: `${ROOM}/bob`, nick: 'bob' }],
+  ])('writes nothing and leaves the other row alone when the sender id is %s and the cache cannot be read', async (_case, other) => {
+    await load([room({ id: 'q', body: 'other', ...other }), ours({ id: 'c-A', originId: 'A', stanzaId: 'sA', body: 'selected', timestamp: new Date(T + 1000) })])
+    const read = cacheUnavailable()
+    try {
+      const { module, sent } = localRoomHarness()
+      await expect(module.sendCorrection(ROOM, resident()[1], 'edited')).rejects.toMatchObject({ name: 'E2EEEncryptionRequiredError' })
+      await settle()
+      expect(sent).toHaveLength(0)
+      expect(bodies(resident())).toEqual(['other', 'selected'])
+    } finally {
+      read.mockRestore()
+    }
+  })
+
+  // A lookup falls back to client ids, and the row on screen here has the saved row's archive id as its client id.
+  describe('a saved row whose archive id is the client id of a row of ours on screen', () => {
+    const onScreen = ours({ id: 'S', body: 'on screen', timestamp: new Date(T + 1000) })
+    const savedRow = ours({ id: 'c-saved', originId: 'o-saved', stanzaId: 'S', body: 'saved' })
+
+    it('is corrected under its own origin id, and the row on screen is left alone', async () => {
+      await load([onScreen], [savedRow])
+      const { module, sent } = localRoomHarness()
+      await module.sendCorrection(ROOM, savedRow, 'edited saved')
+      await settle()
+      expect(sent[0].getChild('replace')?.attrs.id).toBe('o-saved')
+      expect(bodies(resident())).toEqual(['on screen'])
+      expect(await saved()).toEqual(['edited saved', 'on screen'])
+    })
+
+    it('is refused when it is not saved either, rather than taken for the row on screen', async () => {
+      await load([onScreen])
+      const { module, sent } = localRoomHarness()
+      await expect(module.sendCorrection(ROOM, savedRow, 'edited saved')).rejects.toMatchObject({ name: 'E2EEEncryptionRequiredError' })
+      await settle()
+      expect(sent).toHaveLength(0)
+      expect(await saved()).toEqual(['on screen'])
+    })
+
+    it('is refused when it was encrypted, though the row on screen is plaintext', async () => {
+      await load([onScreen], [{ ...savedRow, securityContext: { protocolId: 'omemo:2', trust: 'tofu' } }])
+      const { module, sent } = localRoomHarness()
+      await expect(module.sendCorrection(ROOM, savedRow, 'edited saved')).rejects.toMatchObject({ name: 'E2EEEncryptionRequiredError' })
+      expect(sent).toHaveLength(0)
+    })
+  })
+
+  // A client id alone can name several rows, so the saved rows are read before one on screen is corrected by it.
+  describe('a bare client id', () => {
+    const shown = ours({ id: 'Y', stanzaId: 's1', originId: undefined, body: 'on screen', timestamp: new Date(T + 1000) })
+
+    it('is refused when a saved row of ours out of the window has it too', async () => {
+      await load([shown], [ours({ id: 'Y', stanzaId: 's0', body: 'saved' })])
+      const { module, sent } = localRoomHarness()
+      await expect(module.sendCorrection(ROOM, 'Y', 'edited')).rejects.toMatchObject({ name: 'E2EEEncryptionRequiredError' })
+      expect(sent).toHaveLength(0)
+    })
+
+    it('is refused while the cache cannot be read', async () => {
+      await load([shown])
+      const read = cacheUnavailable()
+      try {
+        const { module, sent } = localRoomHarness()
+        await expect(module.sendCorrection(ROOM, 'Y', 'edited')).rejects.toThrow('IndexedDB unavailable')
+        expect(sent).toHaveLength(0)
+      } finally {
+        read.mockRestore()
+      }
+    })
+
+    it('corrects the one row of ours that has it', async () => {
+      await load([shown])
+      const { module, sent } = localRoomHarness()
+      await module.sendCorrection(ROOM, 'Y', 'edited')
+      await settle()
+      expect(sent[0].getChild('replace')?.attrs.id).toBe('Y')
+      expect(bodies(resident())).toEqual(['edited'])
+    })
   })
 })

@@ -273,6 +273,9 @@
                 "untrusted": "Niezaufany"
             },
             "notUsedReason": {
+                "new-key": "Nowy klucz urządzenia",
+                "changed-key": "Klucz tożsamości urządzenia uległ zmianie",
+                "returning-device": "Usunięte urządzenie ponownie widnieje na liście. Jego powrót nie został potwierdzony",
                 "awaiting-decision": "czeka na Twoją decyzję",
                 "distrusted": "nie ufasz mu",
                 "no-key": "kontakt już go nie publikuje",
@@ -283,6 +286,8 @@
             },
             "trustButton": "Ufaj temu kluczowi",
             "resetSession": "Zresetuj sesję",
+            "confirmRepair": "Napraw sesję",
+            "repairPrompt": "Wymienić klucze bezpośrednio z tym urządzeniem, aby rozpocząć nową sesję? Nieczytelne wiadomości pozostaną nieczytelne.",
             "resetSessionDone": "Rozpoczęto nową sesję. Wiadomości, których nie udało się wcześniej otworzyć, pozostaną nieczytelne.",
             "resetSessionFailed": "Nie udało się zresetować sesji. Sprawdź połączenie i spróbuj ponownie.",
             "acceptDowngradeButton": "Zezwól na starszą wersję OMEMO",
@@ -292,6 +297,15 @@
         "requestsHeading": "Prośby"
     },
     "rooms": {
+        "omemoInfo": "Tylko tekst. Serwer widzi członków i czas wysyłania.",
+        "omemoDisable": "Wyłączyć OMEMO dla tego pokoju na tym urządzeniu? Kolejne wiadomości będą wysyłane bez szyfrowania.",
+        "omemoProtocol": "Protokół wysyłania na tym urządzeniu",
+        "omemoAuto": "Automatycznie",
+        "omemoMismatch": "To urządzenie nie obsługuje wybranej wersji.",
+        "omemoMixed": "Wysyłanie wstrzymano, bo urządzenia wymagają różnych wersji OMEMO.",
+        "omemoIncomplete": "Nie udało się potwierdzić, że wszyscy członkowie mogą odbierać zaszyfrowane wiadomości.",
+        "omemoRetryKept": "{{room}}: Dostarczenie niepotwierdzone. Możesz ponowić próbę z pokoju.",
+        "deliveryUnconfirmed": "{{room}}: Dostarczenie niepotwierdzone",
         "moderationSpam": "Spam: ukryj w rozmowie",
         "moderationSpamHint": "Powód Spam całkowicie ukrywa wiadomości we Fluux. Przy innym powodzie lub bez powodu pozostaje informacja o usunięciu wiadomości.",
         "bulkModerationSender": "Usuń wiele wiadomości od {{nick}}…",
@@ -712,6 +726,7 @@
         "forwardDestination": "Rozmowa lub pokój",
         "forwardChoose": "Wybierz rozmowę lub pokój",
         "forwardUnavailable": "Miejsce docelowe niedostępne",
+        "forwardOmemoRoom": "Linków i plików nie można przekazać do pokoju z włączonym OMEMO.",
         "forwardComment": "Komentarz (opcjonalnie)",
         "forwardSend": "Wyślij",
         "forwardSending": "Wysyłanie…",
@@ -1237,7 +1252,7 @@
                     "localFileExplanation": "Klucz jest przechowywany w pliku chronionym uprawnieniami systemu Linux, a nie w systemowym magazynie kluczy."
                 },
                 "eraseAction": "Usuń lokalne dane OMEMO",
-                "eraseWarning": "Klucze, sesje i decyzje o zaufaniu OMEMO tego konta zostaną trwale usunięte z urządzenia. Możesz utracić dostęp do nieprzeczytanych wiadomości.",
+                "eraseWarning": "Klucze, sesje i decyzje o zaufaniu OMEMO tego konta zostaną trwale usunięte z urządzenia. Wiadomości zaszyfrowane tylko dla tego urządzenia mogą stać się trwale nieczytelne.",
                 "erased": "Usunięto lokalne dane OMEMO tego konta.",
                 "eraseFailed": "Nie udało się usunąć lokalnych danych OMEMO tego konta."
             },
@@ -1284,6 +1299,7 @@
             "statusLabel": "Stan",
             "statusWaitingOnline": "Oczekiwanie na połączenie...",
             "statusGenerating": "Generowanie Twojego klucza...",
+            "statusChecking": "Wyszukiwanie Twojego klucza...",
             "statusReady": "Twój klucz jest gotowy i opublikowany.",
             "unlockDialogRestoreTitle": "Przywróć szyfrowanie od końca do końca",
             "unlockDialogRestoreBody": "Wprowadź istniejące hasło, aby przywrócić klucz na tym urządzeniu z kopii zapasowej na serwerze.",
@@ -1363,7 +1379,11 @@
             "recoveryPreviewInvalid": "Nie udało się zweryfikować podglądu kopii. Nie potwierdzono żadnego klucza.",
             "recoveryErrorDetails": "Szczegóły techniczne",
             "recoveryFailed": "Nie udało się przywrócić kopii zapasowej.",
+            "storeMissing": "Brak lokalnych danych zaufania. Przywróć je i spróbuj ponownie.",
+            "resetTrust": "Wyzeruj lokalne zaufanie",
+            "resetTrustWarning": "Odrzucone klucze mogą ponownie otrzymywać Twoje wiadomości. Twój klucz prywatny pozostanie bez zmian.",
             "keychainRetry": {
+                "locked": "Fluux nie ma dostępu do pęku kluczy macOS. Odblokuj go i spróbuj ponownie.",
                 "title": "Zaawansowane: zapytaj ponownie pęk kluczy",
                 "body": "macOS odmówił dostępu do tego klucza w pęku kluczy, więc klucz pozostaje zablokowany. Jeśli nie masz żadnej kopii zapasowej, możesz zapytać macOS jeszcze raz. macOS może poprosić o hasło pęku kluczy logowania, które może być wcześniejszym hasłem tego Maca.",
                 "backupHint": "Jeśli masz kod lub plik kopii zapasowej, użyj zamiast tego opcji „{{action}}”.",
@@ -1595,6 +1615,9 @@
         "logOut": "Wyloguj",
         "logoutConfirm": "Czy na pewno chcesz się rozłączyć?",
         "disconnect": "Rozłącz",
+        "omemoCacheWarning": "Po wyczyszczeniu pamięci podręcznej niektóre zaszyfrowane wiadomości mogą stać się trwale nieczytelne na tym urządzeniu. Klucze OMEMO zostaną zachowane.",
+        "removeOmemoDevice": "Usuń też to urządzenie z list OMEMO na serwerze i usuń jego klucze",
+        "omemoLogoutFailed": "Nie usunięto wszystkich danych OMEMO. Sprawdź połączenie i spróbuj ponownie.",
         "cleanLocalData": "Wyczyść dane lokalne (wiadomości, pamięć podręczna)"
     },
     "changelog": {

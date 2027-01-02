@@ -56,6 +56,8 @@ export type ReplyTarget =
  * @category Chat
  */
 export interface SendMessageOptions {
+  /** Require an explicit OMEMO room pin even if the manager was replaced. */
+  requireOmemoRoom?: boolean
   /** Reply to an earlier message (XEP-0461). */
   replyTo?: ReplyTarget
   /** Mention or resource references (XEP-0372); pasted room links are added automatically. */

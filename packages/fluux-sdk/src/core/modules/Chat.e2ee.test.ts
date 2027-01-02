@@ -12,7 +12,7 @@ import type { Element } from '@xmpp/client'
 import { Chat } from './Chat'
 import * as uuid from '../../utils/uuid'
 import { sortMessagesByTimestamp } from '../../stores/shared/messageArrayUtils'
-import { createMockStores } from '../test-utils'
+import { createMockRoom, createMockStores } from '../test-utils'
 import { connectionStore } from '../../stores/connectionStore'
 import { MAM } from './MAM'
 import type { ModuleDependencies } from './BaseModule'
@@ -213,6 +213,37 @@ describe('Chat E2EE wiring', () => {
   })
 
   describe('outbound encryption', () => {
+    it('cancels the encrypted write if transport preflight switches accounts', async () => {
+      const { deps } = makeDeps({ jid: 'me@example.com', manager, captureStanza: () => {} })
+      deps.sendStanza = async (stanza, beforeWrite) => {
+        deps.getCurrentJid = () => 'other@example.com'
+        beforeWrite?.()
+        captured.push(stanza)
+      }
+      const sender = new Chat(deps, new MAM(deps))
+      await expect(sender.sendMessage('bob@example.com', 'secret')).rejects.toMatchObject({ name: 'AbortError' })
+      expect(captured).toHaveLength(0)
+    })
+
+    it('rechecks recipient authorization after transport preflight before writing', async () => {
+      const plugin = manager.getPlugin('dummy-plaintext')!
+      const encrypt = plugin.encrypt.bind(plugin)
+      let permitted = true
+      vi.spyOn(plugin, 'encrypt').mockImplementation(async (handle, plaintext) => ({
+        ...await encrypt(handle, plaintext),
+        assertCurrent: () => { if (!permitted) throw new Error('recipient changed') },
+      }))
+      const { deps } = makeDeps({ jid: 'me@example.com', manager, captureStanza: () => {} })
+      deps.sendStanza = async (stanza, beforeWrite) => {
+        permitted = false
+        beforeWrite?.()
+        captured.push(stanza)
+      }
+      const sender = new Chat(deps, new MAM(deps))
+      await expect(sender.sendMessage('bob@example.com', 'secret')).rejects.toThrow('recipient changed')
+      expect(captured).toHaveLength(0)
+    })
+
     it.each([false, true])('orders same-millisecond file and caption on receipt (sent carbon: %s)', async isOutgoing => {
       const plugin = manager.getPlugin('dummy-plaintext')!
       const encrypt = plugin.encrypt.bind(plugin)
@@ -255,13 +286,21 @@ describe('Chat E2EE wiring', () => {
       }
     })
 
-    it.each(['success', 'file fails', 'caption fails', 'account changes'])('sends an encrypted caption under its own ID: %s', async scenario => {
+    it.each(['success', 'file fails', 'caption fails', 'recipient refused', 'account changes'])('sends an encrypted caption under its own ID: %s', async scenario => {
       const plugin = manager.getPlugin('dummy-plaintext')!
       const encrypt = plugin.encrypt.bind(plugin)
       vi.spyOn(plugin, 'encrypt').mockImplementation(async (handle, plaintext, options) => {
         const file = await encrypt(handle, plaintext)
         if (!options?.attachmentCaption) return file
-        return { ...file, separateCaption: await encrypt(handle, new TextEncoder().encode('protected caption')) }
+        return {
+          ...file,
+          separateCaption: {
+            ...await encrypt(handle, new TextEncoder().encode('protected caption')),
+            assertCurrent: () => {
+              if (scenario === 'recipient refused' && captured.length) throw new Error('recipient refused')
+            },
+          },
+        }
       })
       const built = makeDeps({ jid: 'me@example.com', manager, captureStanza: stanza => {
         if (scenario === 'file fails' || (scenario === 'caption fails' && captured.length)) throw new Error('offline')
@@ -289,7 +328,7 @@ describe('Chat E2EE wiring', () => {
         expect(rows).toHaveLength(0)
         return
       }
-      const fail = scenario === 'caption fails'
+      const fail = scenario === 'caption fails' || scenario === 'recipient refused'
       expect(rows).toHaveLength(2)
       expect(rows[0]).toMatchObject({ id, body: '', attachment: { url: 'https://files.example.org/doc.bin' } })
       expect(rows[1]).toMatchObject({ body: 'caption', securityContext: { protocolId: plugin.descriptor.id } })
@@ -361,7 +400,7 @@ describe('Chat E2EE wiring', () => {
       expect(sent.getChild('encryption', 'urn:xmpp:eme:0')).toBeUndefined()
     })
 
-    it('sends plaintext for groupchat messages (MUC encryption is a later phase)', async () => {
+    it('sends plaintext for rooms without an OMEMO pin', async () => {
       // Chat reads the room store to know it is addressing a room.
       const roomBuilt = makeDeps({
         jid: 'me@example.com',
@@ -464,6 +503,23 @@ describe('Chat E2EE wiring', () => {
 
       // OOB element also present on the outer stanza
       expect(sent.getChild('x', 'jabber:x:oob')).toBeDefined()
+    })
+
+    it('does not send plaintext when the last trusted key is no longer active', async () => {
+      const plugin = manager.getPlugin('dummy-plaintext')!
+      vi.spyOn(plugin, 'probePeer').mockResolvedValue({ supported: false, ttl: 0 })
+      vi.spyOn(plugin, 'getPeerTrust').mockResolvedValue('unknown')
+      plugin.hasPriorTrust = () => true
+      await expect(chat.sendMessage('bob@example.com', 'secret')).rejects.toBeInstanceOf(E2EEEncryptionRequiredError)
+      expect(captured).toHaveLength(0)
+    })
+
+    it('does not send plaintext when the trust check fails', async () => {
+      const plugin = manager.getPlugin('dummy-plaintext')!
+      vi.spyOn(plugin, 'probePeer').mockResolvedValue({ supported: false, ttl: 0 })
+      vi.spyOn(plugin, 'getPeerTrust').mockRejectedValue(new Error('storage unavailable'))
+      await expect(chat.sendMessage('bob@example.com', 'secret')).rejects.toBeInstanceOf(E2EEEncryptionRequiredError)
+      expect(captured).toHaveLength(0)
     })
 
     it('strict policy throws E2EEEncryptionRequiredError instead of silent plaintext', async () => {
@@ -645,10 +701,10 @@ describe('Chat E2EE wiring', () => {
     })
 
     it.each([
-      { sender: 'a contact who may see our presence', subscription: 'from', repaired: 1 },
-      { sender: 'a contact who may not', subscription: 'to', repaired: 0 },
-      { sender: 'a stranger', subscription: undefined, repaired: 0 },
-    ])('repairs a missing session only for a sender allowed to see our presence: $sender', async ({ subscription, repaired }) => {
+      { sender: 'a contact who may see our presence', subscription: 'from' },
+      { sender: 'a contact who may not', subscription: 'to' },
+      { sender: 'a stranger', subscription: undefined },
+    ])('never repairs a missing session before consent: $sender', async ({ subscription }) => {
       const decrypt = vi.spyOn(manager, 'decryptInbound').mockResolvedValue({
         status: 'broken-session', senderDevice: { jid: 'bob@example.com', deviceId: '1' },
         securityContext: { protocolId: 'dummy', trust: 'untrusted' },
@@ -663,7 +719,7 @@ describe('Chat E2EE wiring', () => {
         ...captured[0].children.filter((c) => typeof c === 'string' || c.name !== 'active')))
       await vi.waitFor(() => expect(decrypt).toHaveBeenCalledTimes(1))
       await new Promise((r) => setTimeout(r, 0))
-      expect(repair).toHaveBeenCalledTimes(repaired)
+      expect(repair).not.toHaveBeenCalled()
     })
 
     it('hides our presence while there is no roster to ask', async () => {
@@ -1333,7 +1389,7 @@ describe('Chat E2EE wiring', () => {
     /**
      * Helper: build deps with no E2EE manager at all (getE2EEManager returns null).
      */
-    function makeDepsNoManager(jid: string) {
+    function makeDepsNoManager(jid: string, extra: Partial<ModuleDependencies> = {}) {
       const emitted: unknown[] = []
       const sdkEmitted: unknown[] = []
       const deps: ModuleDependencies = {
@@ -1350,6 +1406,7 @@ describe('Chat E2EE wiring', () => {
         },
         getXmpp: () => null,
         getE2EEManager: () => null,
+        ...extra,
       }
       return { deps, emitted, sdkEmitted }
     }
@@ -1377,6 +1434,31 @@ describe('Chat E2EE wiring', () => {
       expect(chatMessageEvent!.payload.message.encryptedPayload).toBeDefined()
       expect(chatMessageEvent!.payload.message.encryptedPayload).toContain('urn:xmpp:openpgp:0')
       expect(chatMessageEvent!.payload.message.body).toBe('[OpenPGP-encrypted message]')
+    })
+
+    // Private room OMEMO is desktop-only: where rooms are never protected, room ciphertext keeps its fallback like a direct chat.
+    it.each([
+      { host: 'offers room OMEMO', extra: { requiresRoomOmemo: () => false }, fallback: false },
+      { host: 'does not offer room OMEMO', extra: {}, fallback: true },
+    ])('stashes live room ciphertext for retry where the host $host', async ({ extra, fallback }) => {
+      const stores = createMockStores()
+      stores.room.getRoom.mockReturnValue(createMockRoom('team@conference.example.com', { joined: true }))
+      const built = makeDepsNoManager('me@example.com', { ...extra, stores })
+      const noManagerChat = new Chat(built.deps, new MAM(built.deps))
+      noManagerChat.handle(xml(
+        'message',
+        { from: 'team@conference.example.com/alice', to: 'me@example.com', type: 'groupchat', id: 'm-deferred-room' },
+        xml('body', {}, 'This message is OMEMO encrypted.'),
+        xml('encrypted', { xmlns: 'urn:xmpp:omemo:2' }, xml('header', { sid: '777' }), xml('payload', {}, 'AAAA')),
+        xml('encryption', { xmlns: 'urn:xmpp:eme:0', namespace: 'urn:xmpp:omemo:2', name: 'OMEMO' }),
+      ))
+      await new Promise((r) => setTimeout(r, 0))
+
+      const roomMessageEvent = built.sdkEmitted.find(
+        (e) => (e as { event: string }).event === 'room:message',
+      ) as { payload: { message: { body: string; encryptedPayload?: string } } } | undefined
+      expect(roomMessageEvent!.payload.message.encryptedPayload).toContain('urn:xmpp:omemo:2')
+      expect(roomMessageEvent!.payload.message.body === 'This message is OMEMO encrypted.').toBe(fallback)
     })
 
     it('does not set encryptedPayload on a plain message without EME', async () => {
@@ -1778,12 +1860,19 @@ describe('Chat E2EE wiring', () => {
       expect(fallbacks).toHaveLength(0)
     })
 
-    it('groupchat correction sends plaintext (MUC E2EE not supported in this phase)', async () => {
+    it('corrects a confirmed plaintext room message in plaintext', async () => {
       const roomBuilt = makeDeps({
         jid: 'me@example.com',
         manager,
         captureStanza: (el) => captured.push(el),
         rooms: ['room@conf.example.com'],
+      })
+      // The store holds our original as a plaintext row, and no other row of ours under its id.
+      const original = { id: 'orig-id', from: 'room@conf.example.com/me', body: 'fixd text', isOutgoing: true }
+      Object.assign(roomBuilt.deps.stores!.room, {
+        getRoom: (jid: string) => ({ jid, nickname: 'me' }),
+        getMessageByReference: async () => original,
+        getMessagesBySenderId: async () => [original],
       })
       await new Chat(roomBuilt.deps, new MAM(roomBuilt.deps)).sendCorrection('room@conf.example.com', 'orig-id', 'fixed text')
 

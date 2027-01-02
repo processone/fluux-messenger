@@ -1,7 +1,9 @@
+import type { OmemoRoomRecipients, OmemoRoomDevices } from '../types/room'
 import { getDomain } from '../jid'
 import { CapabilityCache, type CapabilityCacheOptions } from './CapabilityCache'
 import { isE2EEPluginError, E2EEPluginError } from './errors'
 import { createPluginStorage, type StorageBackend } from './PluginStorage'
+import { SessionRepairs } from './SessionRepairs'
 import { SasExchange, SasExchangeError, type SasSession } from './SasExchange'
 import { buildSasStanza, parseSasStanza } from './sasWire'
 import type {
@@ -67,6 +69,11 @@ export interface E2EEManagerOptions {
   getFullJid?: () => string | null
   /** Whether `peer` is someone this account knows; the live key check ignores requests from anyone else. */
   isContact?: (peer: BareJID) => boolean
+  /**
+   * Whether this host offers OMEMO in rooms. Without it, room ciphertext reads
+   * as an unsupported method, as on a host without OMEMO, and no room text is encrypted.
+   */
+  roomOmemo?: boolean
 }
 
 /** Listener for plugin-driven security-context upgrades. See {@link E2EEManager.onSecurityContextUpdated}. */
@@ -94,9 +101,8 @@ interface AttachmentDiscovery {
  * What the host does when the user tries to send to a conversation for
  * which no plugin is mutually available.
  *
- * - `opportunistic` — silently ship plaintext. Preserves delivery when
- *    the peer has not published keys yet. Appropriate when E2EE is off
- *    globally and a single conversation happens to be encryptable.
+ * - `opportunistic` — allow plaintext for a direct contact only when
+ *    no plugin reports current or prior trust and account checks succeed.
  * - `strict` — fail the send with {@link E2EEEncryptionRequiredError}.
  *    The UI is expected to surface the failure and let the user retry
  *    (e.g. after their peer publishes keys) or explicitly send in
@@ -136,6 +142,9 @@ interface PluginRegistration {
  * happens here.
  */
 export class E2EEManager {
+  readonly sessionRepairs = new SessionRepairs((device, isCurrent) =>
+    this.repairSession({ kind: 'direct', peer: device.jid }, device, 'omemo:2', { userConfirmed: true, isCurrent }))
+
   private readonly plugins = new Map<string, E2EEPlugin>()
   private readonly registrations = new Map<string, PluginRegistration>()
   private activeRegistrationsRevision = 0
@@ -179,8 +188,11 @@ export class E2EEManager {
   // until something else (encrypt path, conversation open) probes the peer.
   private readonly pendingPeerKeyChanges = new Map<string, Set<BareJID>>()
   private readonly sasExchange: SasExchange
+  /** See {@link E2EEManagerOptions.roomOmemo}. */
+  readonly roomOmemo: boolean
 
   constructor(options: E2EEManagerOptions) {
+    this.roomOmemo = options.roomOmemo === true
     this.storage = options.storage
     this.xmpp = options.xmpp
     this.account = options.account
@@ -276,6 +288,10 @@ export class E2EEManager {
       xmpp: this.xmpp,
       logger: this.logger,
       account: this.account,
+      sessionRepairPending: device => this.sessionRepairs.pending(device),
+      sessionRestored: device => {
+        if (!entry.teardown && id === 'omemo:2') this.sessionRepairs.resolved(device)
+      },
       reportSecurityContextUpdate: (update) => {
         if (!entry.teardown) this.dispatchSecurityContextUpdate(update)
       },
@@ -355,6 +371,7 @@ export class E2EEManager {
   private teardownRegistration(id: string, entry: PluginRegistration): Promise<void> {
     if (entry.teardown) return entry.teardown
     const wasActive = this.plugins.delete(id)
+    if (id === 'omemo:2') this.sessionRepairs.clear()
     if (wasActive) this.activeRegistrationsRevision++
     entry.capabilities.clear()
     entry.teardown = entry.initialized.catch(() => {
@@ -394,6 +411,30 @@ export class E2EEManager {
       for (const feature of plugin.descriptor.discoFeatures ?? []) features.add(feature)
     }
     return [...features]
+  }
+
+  /** Preview device coverage. The send path always reads the actual room policy. */
+  async resolveOmemoRoomDevices(members: OmemoRoomRecipients, preview?: 'legacy' | 'omemo2'): Promise<OmemoRoomDevices> {
+    if (members.status === 'blocked') return members
+    if (members.account !== this.account.jid || !members.isCurrent()) return { status: 'blocked', reason: 'stale' }
+    const target = { kind: 'muc' as const, room: members.roomJid, participants: [...members.jids] }
+    const id = 'omemo:2'
+    const entry = this.registrations.get(id)
+    const plugin = this.getPlugin(id)
+    const pin = this.getPinnedStrategy(target)
+    if (!entry || !plugin?.resolveOmemoRoomDevices || (pin && pin !== id) || this.isForcedPlaintext(target)) {
+      return { status: 'blocked', reason: 'disabled' }
+    }
+    const session = this.capabilitySession
+    const current = () => !this.shutdownPromise && this.capabilitySession === session &&
+      this.isActiveRegistration(entry) && !this.isForcedPlaintext(target) &&
+      this.getPinnedStrategy(target) === pin && members.isCurrent()
+    if (!current()) return { status: 'blocked', reason: 'stale' }
+    const result = await plugin.resolveOmemoRoomDevices({ ...members, isCurrent: current }, preview)
+    if (!current()) return { status: 'blocked', reason: 'stale' }
+    if (result.status === 'blocked') return result
+    const isCurrent = () => current() && result.isCurrent()
+    return isCurrent() ? Object.freeze({ ...result, isCurrent }) : { status: 'blocked', reason: 'stale' }
   }
 
   /** Get a specific plugin by id, or `null`. */
@@ -559,28 +600,13 @@ export class E2EEManager {
   }
 
   /**
-   * True if any registered plugin reports an *established* trust state for
-   * this peer: `verified`, `introduced`, `tofu` or `untrusted`. All mean "we
-   * hold a key for this peer", so plaintext is an implicit per-peer downgrade
-   * and must be blocked even under the opportunistic global policy. For OMEMO
-   * a contact with a usable device reads `tofu` from first contact, and one
-   * with a refused or waiting device reads `untrusted`; neither may fall back
-   * to plaintext when no strategy is selected. Only `unknown` is excluded: we have never seen a usable key
-   * (legitimate first contact, or a device whose bundle cannot be fetched).
-   *
-   * Plugin trust-check errors are treated as not-established (fail-open) so a
-   * transient plugin fault never permanently blocks the send path.
+   * Current trust (including refused keys) or a past protected relationship
+   * prevents implicit plaintext. A failed read rejects rather than reporting
+   * that the contact has no history.
    */
   async hasEstablishedTrust(peer: BareJID): Promise<boolean> {
     for (const plugin of this.plugins.values()) {
-      try {
-        const trust = await plugin.getPeerTrust(peer)
-        if (trust === 'verified' || trust === 'introduced' || trust === 'tofu' || trust === 'untrusted') {
-          return true
-        }
-      } catch {
-        // Plugin trust check failed — cannot confirm, continue.
-      }
+      if (await plugin.getPeerTrust(peer) !== 'unknown' || await plugin.hasPriorTrust?.(peer)) return true
     }
     return false
   }
@@ -597,7 +623,7 @@ export class E2EEManager {
    * 1. Forced-plaintext override always passes — explicit user consent.
    * 2. Strict global send policy blocks all plaintext.
    * 3. A direct peer with established trust (verified / introduced / tofu / untrusted) blocks plaintext (implicit per-peer strict), for every plugin.
-   * 4. Opportunistic policy with a peer whose trust is unknown → allowed.
+   * 4. Opportunistic policy permits a first contact after all checks succeed.
    */
   async assertPlaintextPermitted(target: ConversationTarget): Promise<void> {
     if (this.isForcedPlaintext(target)) return
@@ -605,12 +631,15 @@ export class E2EEManager {
       throw new E2EEEncryptionRequiredError(target)
     }
     if (target.kind === 'direct') {
-      // No outer catch: hasEstablishedTrust already fails open per plugin, so a
-      // throw here would be an unexpected logic error — fail closed (block)
-      // rather than silently permitting plaintext.
-      const established = await this.hasEstablishedTrust(target.peer)
+      const revision = this.activeRegistrationsRevision
+      const established = await this.hasEstablishedTrust(target.peer).catch(() => undefined)
       if (established) throw new E2EEEncryptionRequiredError(target)
+      // Let the host explain an unavailable account store before the generic refusal.
       await this.plaintextGuard?.(target.peer)
+      if (established !== false || this.shutdownPromise || this.getSendPolicy() === 'strict' ||
+          revision !== this.activeRegistrationsRevision || this.registrations.size !== this.plugins.size) {
+        throw new E2EEEncryptionRequiredError(target)
+      }
     }
   }
 
@@ -802,18 +831,14 @@ export class E2EEManager {
 
   /**
    * The account is online again with this manager's plugins still
-   * registered (the host keeps them through a network loss). On a new
-   * session, which missed the PEP notifications sent while offline, forget
-   * every cached probe result: each rests on key lists that may have
-   * changed. Then tell each plugin (see {@link E2EEPlugin.onReconnected}).
-   * The host calls this before the connection reports online.
+   * registered. Stream resumption only replays queued stanzas. A missed PEP
+   * notification can leave both positive and negative probes stale.
+   * Invalidate routes before the connection reports online.
    */
   notifyReconnected(info: E2EEReconnectInfo): void {
-    if (!info.resumed) {
-      this.capabilitySession++
-      for (const { capabilities } of this.registrations.values()) capabilities.clear()
-      this.dispatchAttachmentEligibilityInvalidated(null)
-    }
+    if (!info.resumed) this.sessionRepairs.clear()
+    this.capabilitySession++
+    for (const { capabilities } of this.registrations.values()) capabilities.clear()
     this.logger.info(`E2EE plugins kept across a reconnect (${info.resumed ? 'session resumed' : 'new session'})`)
     for (const [id, plugin] of this.plugins) {
       try {
@@ -822,6 +847,7 @@ export class E2EEManager {
         this.logger.warn(`E2EE plugin ${id} onReconnected threw`, err)
       }
     }
+    this.dispatchAttachmentEligibilityInvalidated(null)
   }
 
   /** Forget any cached probe result for a peer (use on PEP change notices). */
@@ -905,6 +931,8 @@ export class E2EEManager {
    * Returns `null` if no plugin is available — the caller decides whether to
    * fall back to plaintext (requires explicit user opt-in per architecture).
    * A transient `strategy-unavailable` error is not permission to fall back.
+   * Call the returned `assertCurrent` synchronously just before each transport
+   * write, including a separate caption. Discard stale ciphertext on failure.
    *
    * The handle is opened and closed internally; plugins that need persistent
    * state should cache it themselves, keyed by `target`.
@@ -913,16 +941,34 @@ export class E2EEManager {
     target: ConversationTarget,
     plaintext: Uint8Array,
     attachment?: Pick<OutboundEncryptionOptions, 'attachmentCaption'>,
-  ): Promise<{ plugin: E2EEPlugin; payload: EncryptedPayload } | null> {
+  ): Promise<{ plugin: E2EEPlugin; payload: EncryptedPayload; assertCurrent: () => void } | null> {
+    const session = this.capabilitySession
+    const pin = this.getPinnedStrategy(target)
+    const policy = this.strategyPinPolicy
     const selected = await this.resolveStrategy(target)
+    // Even a negative result must belong to this connection. Returning null
+    // would let the caller evaluate plaintext using pre-reconnect discovery.
+    if (session !== this.capabilitySession) {
+      throw new E2EEPluginError('transient', STRATEGY_UNAVAILABLE, 'Connection changed during encryption discovery')
+    }
     if (!selected) return null
     const { plugin, options } = selected
+    const registration = this.registrations.get(plugin.descriptor.id)
+    const checkStrategy = () => {
+      if (this.shutdownPromise || session !== this.capabilitySession || !registration ||
+          registration.plugin !== plugin || !this.isActiveRegistration(registration) ||
+          pin !== this.getPinnedStrategy(target) || policy !== this.strategyPinPolicy || this.isForcedPlaintext(target)) {
+        throw new E2EEPluginError('transient', STRATEGY_UNAVAILABLE, 'Encryption strategy changed before send')
+      }
+    }
+    checkStrategy()
     const handle = await plugin.openConversation(target)
+    let payload: EncryptedPayload
     try {
+      checkStrategy()
       const encryptionOptions = attachment?.attachmentCaption
         ? { ...options, attachmentCaption: attachment.attachmentCaption } : options
-      const payload = await (encryptionOptions ? plugin.encrypt(handle, plaintext, encryptionOptions) : plugin.encrypt(handle, plaintext))
-      return { plugin, payload }
+      payload = await (encryptionOptions ? plugin.encrypt(handle, plaintext, encryptionOptions) : plugin.encrypt(handle, plaintext))
     } catch (err) {
       const code = isE2EEPluginError(err) ? ` (${err.code}/${err.kind})` : ''
       this.logger.warn(`encrypt failed for ${targetLabel(target)} via ${plugin.descriptor.id}${code}`)
@@ -930,6 +976,13 @@ export class E2EEManager {
     } finally {
       await plugin.closeConversation(handle).catch(() => {})
     }
+    const assertCurrent = () => {
+      checkStrategy()
+      payload.assertCurrent?.()
+      payload.separateCaption?.assertCurrent?.()
+    }
+    assertCurrent()
+    return { plugin, payload, assertCurrent }
   }
 
   /**
@@ -1030,20 +1083,23 @@ export class E2EEManager {
   }
 
   /**
-   * Rebuild a desynchronized session with the conversation peer. Called by the
-   * host when a decrypt reports {@link DecryptStatus} `broken-session`. Route
+   * Rebuild a desynchronized session only after user confirmation. Route
    * the reported device to the plugin that claimed the stanza; without a
    * protocol ID, use normal conversation selection. Stateless plugins have
    * nothing to repair.
    */
-  async repairSession(target: ConversationTarget, brokenDevice?: DeviceIdentifier, protocolId?: string): Promise<boolean> {
+  async repairSession(target: ConversationTarget, brokenDevice?: DeviceIdentifier, protocolId?: string,
+    consent?: { userConfirmed: true; isCurrent?: () => boolean }): Promise<boolean> {
     const plugin = protocolId ? this.plugins.get(protocolId) : await this.selectStrategy(target)
     if (!plugin?.repairSession) return false
+    if (plugin.descriptor.id === 'omemo:2' && (!consent?.userConfirmed || target.kind !== 'direct')) return false
     const peer = target.kind === 'direct' ? target.peer : target.room
     const handle = await plugin.openConversation(target)
     try {
-      await plugin.repairSession(handle, peer, brokenDevice)
-      return true
+      if (consent?.isCurrent && !consent.isCurrent()) return false
+      const sent = consent ? await plugin.repairSession(handle, peer, brokenDevice, consent)
+        : await plugin.repairSession(handle, peer, brokenDevice)
+      return sent !== false
     } catch (err) {
       this.logger.warn(`repairSession failed for ${targetLabel(target)} via ${plugin.descriptor.id}`, err)
       return false

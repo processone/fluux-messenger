@@ -1,10 +1,11 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { ForwardMessageModal } from './ForwardMessageModal'
 import { sendsSettled } from '@/utils/pendingSends'
 import { formatShortcutKey } from '@/hooks/useKeyboardShortcuts'
 import { setPlatformForTesting } from '@/platform'
 import { useContactSecurityRequestStore } from '@/stores/contactSecurityRequestStore'
+import { setRoomOmemo } from '@/e2ee/roomOmemoPolicy'
 import { ForwardMessageProvider, useForwardMessage } from './conversation/forwardMessageContext'
 import type { Message, QuotedMessage } from '@fluux/sdk'
 
@@ -251,7 +252,7 @@ describe('ForwardMessageModal', () => {
       const onClose = vi.fn()
       render(<ForwardMessageModal source={direct} onClose={onClose} />)
       pickAndSend('em')
-      await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('chat.encryption.heldKeys.all'))
+      await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('contacts.encryption.needsDecisionDescription'))
       expect(fixture.forward).toHaveBeenCalledOnce()
       fireEvent.click(screen.getByRole('button', { name: 'chat.encryption.heldKeys.review' }))
       expect(useContactSecurityRequestStore.getState().jid).toBe('emma@fluux.chat')
@@ -347,6 +348,101 @@ describe('ForwardMessageModal', () => {
     send()
     await waitFor(() => expect(onClose).toHaveBeenCalledOnce())
     expect(fixture.forward).toHaveBeenCalledExactlyOnceWith(roomJid, unreadable, sent({ link }))
+  })
+
+  // Review of the forward refusal: a forward carries a reference to its source, which a room with
+  // OMEMO turned on refuses; the dialog says so rather than blaming missing encryption.
+  describe('a room with OMEMO turned on', () => {
+    let restorePlatform: () => void
+    beforeEach(() => { restorePlatform = setPlatformForTesting({ shell: 'desktop', os: 'macos' }) })
+    afterEach(() => {
+      setRoomOmemo('you@fluux.chat', roomJid, false)
+      restorePlatform()
+    })
+
+    // The SDK refuses a link or a file there (Chat.sendMessage), while a quote alone goes out encrypted.
+    it.each([
+      ['a room message with its link', { link, source: unreadable }],
+      ['a one-to-one photo', { source: fromBob('Photo from the offsite'), attachment: { url: 'https://upload.fluux.chat/offsite.jpg', name: 'offsite.jpg' } }],
+    ])('says why %s cannot go there and sends nothing', (_, props) => {
+      setRoomOmemo('you@fluux.chat', roomJid, true, 'omemo2')
+      render(<ForwardMessageModal {...props} onClose={vi.fn()} />)
+      choose('des')
+      expect(screen.getByText('chat.forwardOmemoRoom')).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: 'chat.forwardSend' })).toBeDisabled()
+      const comment = screen.getByLabelText('chat.forwardComment')
+      fireEvent.change(comment, { target: { value: 'Forwarded at the narrow width' } })
+      fireEvent.keyDown(comment, { key: 'Enter' })
+      send()
+      expect(fixture.forward).not.toHaveBeenCalled()
+      expect(comment).toHaveValue('Forwarded at the narrow width')
+    })
+
+    it('forwards a one-to-one text quote there', async () => {
+      setRoomOmemo('you@fluux.chat', roomJid, true, 'omemo2')
+      const onClose = vi.fn()
+      const source = fromBob('Lunch at noon?')
+      render(<ForwardMessageModal source={source} onClose={onClose} />)
+      choose('des')
+      expect(screen.queryByText('chat.forwardOmemoRoom')).toBeNull()
+      fireEvent.change(screen.getByLabelText('chat.forwardComment'), { target: { value: 'For the team' } })
+      send()
+      await waitFor(() => expect(onClose).toHaveBeenCalledOnce())
+      expect(fixture.forward).toHaveBeenCalledExactlyOnceWith(roomJid, source, sent({ comment: 'For the team' }))
+    })
+
+    it('drops a refused quote’s reason once the room’s OMEMO setting changes', async () => {
+      const { E2EEEncryptionRequiredError } = await vi.importActual<typeof import('@fluux/sdk')>('@fluux/sdk')
+      setRoomOmemo('you@fluux.chat', roomJid, true, 'omemo2')
+      fixture.forward.mockRejectedValueOnce(new E2EEEncryptionRequiredError({ kind: 'muc', room: roomJid, participants: ['bob@example.org'] }))
+      render(<ForwardMessageModal source={fromBob('Lunch at noon?')} onClose={vi.fn()} />)
+      choose('des')
+      send()
+      expect(await screen.findByRole('alert')).toHaveTextContent('chat.encryption.sendBlockedEncryptionRequired')
+      act(() => setRoomOmemo('you@fluux.chat', roomJid, false))
+      expect(screen.queryByRole('alert')).toBeNull()
+      expect(screen.getByRole('button', { name: 'chat.forwardSend' })).toBeEnabled()
+      expect(fixture.forward).toHaveBeenCalledOnce()
+    })
+
+    it('gives the reason once when OMEMO is turned on after the room was picked, and not for the next destination', async () => {
+      const { E2EEEncryptionRequiredError } = await vi.importActual<typeof import('@fluux/sdk')>('@fluux/sdk')
+      fixture.forward.mockImplementation(async () => {
+        setRoomOmemo('you@fluux.chat', roomJid, true, 'omemo2')
+        throw new E2EEEncryptionRequiredError({ kind: 'muc', room: roomJid, participants: [] })
+      })
+      const onClose = vi.fn()
+      render(<ForwardMessageModal link={link} source={unreadable} onClose={onClose} />)
+      choose('des')
+      send()
+      await waitFor(() => expect(screen.getByRole('button', { name: 'chat.forwardSend' })).toBeDisabled())
+      expect(screen.getAllByText('chat.forwardOmemoRoom')).toHaveLength(1)
+      expect(screen.queryByRole('alert')).toBeNull()
+      expect(fixture.forward).toHaveBeenCalledOnce()
+      expect(onClose).not.toHaveBeenCalled()
+      act(() => setRoomOmemo('you@fluux.chat', roomJid, false))
+      expect(screen.queryByText('chat.forwardOmemoRoom')).toBeNull()
+      expect(screen.queryByRole('alert')).toBeNull()
+      send()
+      await waitFor(() => expect(screen.getByRole('button', { name: 'chat.forwardSend' })).toBeDisabled())
+      expect(screen.getAllByText('chat.forwardOmemoRoom')).toHaveLength(1)
+      choose('emma')
+      expect(screen.getByText('Emma')).toBeInTheDocument()
+      expect(screen.queryByText('chat.forwardOmemoRoom')).toBeNull()
+      expect(screen.queryByRole('alert')).toBeNull()
+      expect(screen.getByRole('button', { name: 'chat.forwardSend' })).toBeEnabled()
+    })
+  })
+
+  it('drops a failed send’s reason once another destination is picked', async () => {
+    fixture.forward.mockRejectedValueOnce(new Error('Disconnected'))
+    render(<ForwardMessageModal link={link} source={unreadable} onClose={vi.fn()} />)
+    choose('emma')
+    send()
+    expect(await screen.findByRole('alert')).toHaveTextContent('chat.forwardFailed')
+    choose('james')
+    expect(screen.getByText('James')).toBeInTheDocument()
+    expect(screen.queryByRole('alert')).toBeNull()
   })
 
   it('keeps failed selections and comments, and prevents duplicate sends while pending', async () => {

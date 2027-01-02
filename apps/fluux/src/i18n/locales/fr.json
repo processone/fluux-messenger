@@ -272,6 +272,9 @@
                 "untrusted": "Non fiable"
             },
             "notUsedReason": {
+                "new-key": "Nouvelle clé d’appareil",
+                "changed-key": "La clé d’identité de l’appareil a changé",
+                "returning-device": "Un appareil retiré figure de nouveau dans la liste. Son retour reste à confirmer",
                 "awaiting-decision": "en attente de votre décision",
                 "distrusted": "vous ne lui faites pas confiance",
                 "no-key": "le contact ne la publie plus",
@@ -282,6 +285,8 @@
             },
             "trustButton": "Faire confiance à cette clé",
             "resetSession": "Réinitialiser la session",
+            "confirmRepair": "Réparer la session",
+            "repairPrompt": "Envoyer un échange de clés directement à cet appareil pour démarrer une nouvelle session ? Les messages déjà illisibles le resteront.",
             "resetSessionDone": "Nouvelle session démarrée. Les messages qui n’ont pas pu être ouverts restent illisibles.",
             "resetSessionFailed": "Impossible de réinitialiser la session. Vérifiez votre connexion et réessayez.",
             "acceptDowngradeButton": "Autoriser l’ancienne version d’OMEMO",
@@ -291,6 +296,15 @@
         "requestsHeading": "Demandes"
     },
     "rooms": {
+        "omemoInfo": "Texte uniquement. Le serveur voit les membres et les heures d’envoi.",
+        "omemoDisable": "Désactiver OMEMO pour ce salon sur cet appareil ? Les prochains messages seront envoyés en clair.",
+        "omemoProtocol": "Protocole d’envoi sur cet appareil",
+        "omemoAuto": "Automatique",
+        "omemoMismatch": "Cet appareil ne prend pas en charge la version choisie.",
+        "omemoMixed": "Envoi suspendu car les appareils nécessitent des versions différentes d’OMEMO.",
+        "omemoIncomplete": "Impossible de confirmer que chaque membre peut recevoir les messages chiffrés.",
+        "omemoRetryKept": "{{room}} : Remise non confirmée. Vous pouvez réessayer depuis le salon.",
+        "deliveryUnconfirmed": "{{room}} : Remise non confirmée",
         "moderationSpam": "Spam : masquer dans la conversation",
         "moderationSpamHint": "Spam masque entièrement les messages dans Fluux. Un autre motif, ou aucun motif, laisse la mention « Message supprimé ».",
         "bulkModerationSender": "Supprimer plusieurs messages de {{nick}}…",
@@ -710,6 +724,7 @@
         "forwardDestination": "Discussion ou salon",
         "forwardChoose": "Choisir une discussion ou un salon",
         "forwardUnavailable": "Destination indisponible",
+        "forwardOmemoRoom": "Les liens et les fichiers ne peuvent pas être transférés vers un salon où OMEMO est activé.",
         "forwardComment": "Commentaire (facultatif)",
         "forwardSend": "Envoyer",
         "forwardSending": "Envoi…",
@@ -1267,7 +1282,7 @@
                     "localFileExplanation": "La clé est stockée dans un fichier protégé par les permissions de Linux, et non dans le trousseau du système."
                 },
                 "eraseAction": "Effacer les données OMEMO locales",
-                "eraseWarning": "Cette action efface définitivement les clés, sessions et décisions de confiance OMEMO de ce compte sur cet appareil. Vous pourriez perdre l’accès à des messages non lus.",
+                "eraseWarning": "Cette action efface définitivement les clés, sessions et décisions de confiance OMEMO de ce compte sur cet appareil. Les messages chiffrés uniquement pour cet appareil pourront devenir définitivement illisibles.",
                 "erased": "Les données OMEMO locales de ce compte ont été effacées.",
                 "eraseFailed": "Impossible d’effacer les données OMEMO locales de ce compte."
             },
@@ -1314,6 +1329,7 @@
             "statusLabel": "État",
             "statusWaitingOnline": "En attente de connexion...",
             "statusGenerating": "Génération de votre clé...",
+            "statusChecking": "Recherche de votre clé...",
             "statusReady": "Votre clé est prête et publiée.",
             "unlockDialogRestoreTitle": "Restaurer le chiffrement de bout en bout",
             "unlockDialogRestoreBody": "Saisissez votre phrase de passe existante pour restaurer votre clé sur cet appareil depuis votre sauvegarde serveur.",
@@ -1393,7 +1409,11 @@
             "recoveryPreviewInvalid": "L’aperçu de la sauvegarde n’a pas pu être vérifié. Aucune clé n’a été confirmée.",
             "recoveryErrorDetails": "Détails techniques",
             "recoveryFailed": "La sauvegarde n’a pas pu être restaurée.",
+            "storeMissing": "Les données de confiance locales sont introuvables. Restaurez-les et réessayez.",
+            "resetTrust": "Réinitialiser la confiance locale",
+            "resetTrustWarning": "Les clés que vous aviez refusées pourront à nouveau recevoir vos messages. Votre clé privée restera inchangée.",
             "keychainRetry": {
+                "locked": "Fluux ne peut pas accéder au trousseau macOS. Déverrouillez-le et réessayez.",
                 "title": "Avancé : redemander au trousseau",
                 "body": "macOS a refusé l’accès à cette clé dans le trousseau, elle reste donc verrouillée. Si vous n’avez aucune sauvegarde, vous pouvez redemander à macOS. macOS peut demander le mot de passe de votre trousseau de session, qui peut être un ancien mot de passe de ce Mac.",
                 "backupHint": "Si vous avez un code ou un fichier de sauvegarde, utilisez plutôt « {{action}} ».",
@@ -1593,6 +1613,9 @@
         "logOut": "Déconnexion",
         "logoutConfirm": "Voulez-vous vraiment vous déconnecter ?",
         "disconnect": "Déconnecter",
+        "omemoCacheWarning": "Après la suppression du cache, certains messages chiffrés pourront devenir définitivement illisibles sur cet appareil. Vos clés OMEMO seront conservées.",
+        "removeOmemoDevice": "Retirer aussi cet appareil des listes OMEMO du serveur et effacer ses clés",
+        "omemoLogoutFailed": "La suppression des données OMEMO est incomplète. Vérifiez votre connexion et réessayez.",
         "cleanLocalData": "Effacer les données locales (messages, cache)"
     },
     "changelog": {

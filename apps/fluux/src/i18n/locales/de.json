@@ -274,6 +274,9 @@
                 "untrusted": "Nicht vertraut"
             },
             "notUsedReason": {
+                "new-key": "Neuer Geräteschlüssel",
+                "changed-key": "Der Identitätsschlüssel des Geräts hat sich geändert",
+                "returning-device": "Ein entferntes Gerät ist wieder aufgelistet. Seine Rückkehr ist nicht bestätigt",
                 "awaiting-decision": "wartet auf Ihre Entscheidung",
                 "distrusted": "Sie vertrauen ihm nicht",
                 "no-key": "der Kontakt veröffentlicht ihn nicht mehr",
@@ -284,6 +287,8 @@
             },
             "trustButton": "Diesem Schlüssel vertrauen",
             "resetSession": "Sitzung zurücksetzen",
+            "confirmRepair": "Sitzung reparieren",
+            "repairPrompt": "Direkt mit diesem Gerät Schlüssel austauschen und eine neue Sitzung starten? Bisher unlesbare Nachrichten bleiben unlesbar.",
             "resetSessionDone": "Neue Sitzung gestartet. Nachrichten, die sich zuvor nicht öffnen ließen, bleiben unlesbar.",
             "resetSessionFailed": "Die Sitzung konnte nicht zurückgesetzt werden. Prüfen Sie Ihre Verbindung und versuchen Sie es erneut.",
             "acceptDowngradeButton": "Ältere OMEMO-Version zulassen",
@@ -293,6 +298,15 @@
         "requestsHeading": "Anfragen"
     },
     "rooms": {
+        "omemoInfo": "Nur Text. Der Server sieht Mitglieder und Sendezeiten.",
+        "omemoDisable": "OMEMO für diesen Raum auf diesem Gerät ausschalten? Künftige Nachrichten werden im Klartext gesendet.",
+        "omemoProtocol": "Sendeprotokoll auf diesem Gerät",
+        "omemoAuto": "Automatisch",
+        "omemoMismatch": "Dieses Gerät unterstützt die gewählte Version nicht.",
+        "omemoMixed": "Senden pausiert, weil die Geräte unterschiedliche OMEMO-Versionen benötigen.",
+        "omemoIncomplete": "Der verschlüsselte Empfang konnte nicht für alle Mitglieder bestätigt werden.",
+        "omemoRetryKept": "{{room}}: Zustellung nicht bestätigt. Sie können es im Raum erneut versuchen.",
+        "deliveryUnconfirmed": "{{room}}: Zustellung nicht bestätigt",
         "moderationSpam": "Spam: im Gespräch ausblenden",
         "moderationSpamHint": "Der Grund Spam blendet Nachrichten in Fluux vollständig aus. Bei einem anderen oder keinem Grund bleibt ein Hinweis auf die entfernte Nachricht sichtbar.",
         "bulkModerationSender": "Mehrere Nachrichten von {{nick}} entfernen…",
@@ -711,6 +725,7 @@
         "forwardDestination": "Chat oder Raum",
         "forwardChoose": "Chat oder Raum auswählen",
         "forwardUnavailable": "Ziel nicht verfügbar",
+        "forwardOmemoRoom": "Links und Dateien können nicht in einen Raum mit eingeschaltetem OMEMO weitergeleitet werden.",
         "forwardComment": "Kommentar (optional)",
         "forwardSend": "Senden",
         "forwardSending": "Wird gesendet…",
@@ -1234,7 +1249,7 @@
                     "localFileExplanation": "Der Schlüssel liegt in einer Datei, die durch Linux-Dateiberechtigungen geschützt ist, nicht im Schlüsselbund des Systems."
                 },
                 "eraseAction": "Lokale OMEMO-Daten löschen",
-                "eraseWarning": "Die lokalen OMEMO-Schlüssel, Sitzungen und Vertrauensentscheidungen für dieses Konto werden unwiderruflich gelöscht. Ungelesene Nachrichten sind danach möglicherweise nicht mehr lesbar.",
+                "eraseWarning": "Die lokalen OMEMO-Schlüssel, Sitzungen und Vertrauensentscheidungen für dieses Konto werden unwiderruflich gelöscht. Nur für dieses Gerät verschlüsselte Nachrichten können dauerhaft unlesbar werden.",
                 "erased": "Die lokalen OMEMO-Daten dieses Kontos wurden gelöscht.",
                 "eraseFailed": "Die lokalen OMEMO-Daten dieses Kontos konnten nicht gelöscht werden."
             },
@@ -1281,6 +1296,7 @@
             "statusLabel": "Status",
             "statusWaitingOnline": "Warten auf Verbindung...",
             "statusGenerating": "Ihr Schlüssel wird generiert...",
+            "statusChecking": "Ihr Schlüssel wird gesucht...",
             "statusReady": "Ihr Schlüssel ist bereit und veröffentlicht.",
             "unlockDialogRestoreTitle": "Ende-zu-Ende-Verschlüsselung wiederherstellen",
             "unlockDialogRestoreBody": "Geben Sie Ihre vorhandene Passphrase ein, um Ihren Schlüssel auf diesem Gerät aus Ihrer Serversicherung wiederherzustellen.",
@@ -1360,7 +1376,11 @@
             "recoveryPreviewInvalid": "Die Backup-Vorschau konnte nicht geprüft werden. Kein Schlüssel wurde bestätigt.",
             "recoveryErrorDetails": "Technische Details",
             "recoveryFailed": "Das Backup konnte nicht wiederhergestellt werden.",
+            "storeMissing": "Die lokalen Vertrauensdaten fehlen. Stelle sie wieder her und versuche es erneut.",
+            "resetTrust": "Lokales Vertrauen zurücksetzen",
+            "resetTrustWarning": "Abgelehnte Schlüssel können wieder Nachrichten erhalten. Dein privater Schlüssel bleibt unverändert.",
             "keychainRetry": {
+                "locked": "Fluux kann nicht auf den macOS-Schlüsselbund zugreifen. Entsperre ihn und versuche es erneut.",
                 "title": "Erweitert: Schlüsselbund erneut fragen",
                 "body": "macOS hat den Zugriff auf diesen Schlüssel im Schlüsselbund verweigert, daher bleibt er gesperrt. Wenn du kein Backup hast, kannst du macOS noch einmal fragen. macOS fragt eventuell nach dem Passwort deines Anmelde-Schlüsselbunds; das kann ein früheres Passwort dieses Macs sein.",
                 "backupHint": "Wenn du einen Backup-Code oder eine Backup-Datei hast, verwende stattdessen „{{action}}“.",
@@ -1592,6 +1612,9 @@
         "logOut": "Abmelden",
         "logoutConfirm": "Möchten Sie sich wirklich trennen?",
         "disconnect": "Trennen",
+        "omemoCacheWarning": "Nach dem Leeren des Caches können verschlüsselte Nachrichten auf diesem Gerät dauerhaft unlesbar sein. Deine OMEMO-Schlüssel bleiben erhalten.",
+        "removeOmemoDevice": "Dieses Gerät auch aus den OMEMO-Listen des Servers entfernen und seine Schlüssel löschen",
+        "omemoLogoutFailed": "OMEMO-Daten wurden nicht vollständig entfernt. Prüfe die Verbindung und versuche es erneut.",
         "cleanLocalData": "Lokale Daten löschen (Nachrichten, Cache)"
     },
     "changelog": {

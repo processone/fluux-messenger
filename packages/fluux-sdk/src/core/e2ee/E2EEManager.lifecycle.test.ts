@@ -40,6 +40,24 @@ function fixture(logger?: Logger) {
 
 // P1: the SDK owns ID reservations, cancellation, retry and teardown notifications.
 describe('E2EEManager plugin lifecycle', () => {
+  it('does not authorize plaintext before an initializing plugin can check trust', async () => {
+    const { manager } = fixture()
+    const target = { kind: 'direct' as const, peer: 'bob@example.test' }
+    const finish = latch()
+    const plugin = new LifecyclePlugin('openpgp')
+    vi.spyOn(plugin, 'init').mockReturnValue(finish.wait)
+    vi.spyOn(plugin, 'getPeerTrust').mockResolvedValue('unknown')
+    const registering = manager.register(plugin)
+    try {
+      await expect(manager.assertPlaintextPermitted(target)).rejects.toMatchObject({ name: 'E2EEEncryptionRequiredError' })
+    } finally {
+      finish.release()
+      await registering
+    }
+    await expect(manager.assertPlaintextPermitted(target)).resolves.toBeUndefined()
+    await manager.shutdown()
+  })
+
   it('reserves an initializing ID while allowing different IDs to initialize', async () => {
     const { manager, events } = fixture()
     const started = latch()

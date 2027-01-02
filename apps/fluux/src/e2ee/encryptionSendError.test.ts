@@ -8,9 +8,9 @@ describe('encryptionSendErrorKey', () => {
     expect(encryptionSendErrorKey(err)).toBe('chat.encryption.sendBlockedEncryptionRequired')
   })
 
-  it('maps a contact whose keys all wait for a decision to the key-changed message', () => {
+  it('maps a contact whose keys all wait for a decision without assuming a key change', () => {
     expect(encryptionSendErrorKey(new E2EEPluginError('permanent', 'peer-keys-awaiting-decision', 'waiting')))
-      .toBe('chat.encryption.sendBlockedKeyChanged')
+      .toBe('contacts.encryption.needsDecisionDescription')
   })
 
   // FLM-311: keys that wait only for earlier trust data to be moved need no

@@ -273,6 +273,9 @@
                 "untrusted": "Sin confianza"
             },
             "notUsedReason": {
+                "new-key": "Nueva clave de dispositivo",
+                "changed-key": "La clave de identidad del dispositivo ha cambiado",
+                "returning-device": "Un dispositivo eliminado vuelve a aparecer. Su regreso no se ha confirmado",
                 "awaiting-decision": "esperando tu decisión",
                 "distrusted": "no confías en ella",
                 "no-key": "el contacto ya no la publica",
@@ -283,6 +286,8 @@
             },
             "trustButton": "Confiar en esta clave",
             "resetSession": "Restablecer sesión",
+            "confirmRepair": "Reparar sesión",
+            "repairPrompt": "¿Intercambiar claves directamente con este dispositivo para iniciar una nueva sesión? Los mensajes ilegibles seguirán siéndolo.",
             "resetSessionDone": "Se ha iniciado una sesión nueva. Los mensajes que no se pudieron abrir antes seguirán siendo ilegibles.",
             "resetSessionFailed": "No se pudo restablecer la sesión. Comprueba tu conexión e inténtalo de nuevo.",
             "acceptDowngradeButton": "Permitir la versión anterior de OMEMO",
@@ -292,6 +297,15 @@
         "requestsHeading": "Solicitudes"
     },
     "rooms": {
+        "omemoInfo": "Solo texto. El servidor ve los miembros y las horas de envío.",
+        "omemoDisable": "¿Desactivar OMEMO en esta sala en este dispositivo? Los próximos mensajes se enviarán sin cifrar.",
+        "omemoProtocol": "Protocolo de envío en este dispositivo",
+        "omemoAuto": "Automático",
+        "omemoMismatch": "Este dispositivo no admite la versión seleccionada.",
+        "omemoMixed": "Envío en pausa porque los dispositivos requieren distintas versiones de OMEMO.",
+        "omemoIncomplete": "No se pudo confirmar que todos los miembros puedan recibir mensajes cifrados.",
+        "omemoRetryKept": "{{room}}: Entrega sin confirmar. Puedes reintentarlo desde la sala.",
+        "deliveryUnconfirmed": "{{room}}: Entrega sin confirmar",
         "moderationSpam": "Spam: ocultar de la conversación",
         "moderationSpamHint": "El motivo Spam oculta por completo los mensajes en Fluux. Con otro motivo o sin motivo, se conserva un aviso de mensaje eliminado.",
         "bulkModerationSender": "Eliminar varios mensajes de {{nick}}…",
@@ -711,6 +725,7 @@
         "forwardDestination": "Chat o sala",
         "forwardChoose": "Elige un chat o una sala",
         "forwardUnavailable": "Destino no disponible",
+        "forwardOmemoRoom": "Los enlaces y los archivos no se pueden reenviar a una sala con OMEMO activado.",
         "forwardComment": "Comentario (opcional)",
         "forwardSend": "Enviar",
         "forwardSending": "Enviando…",
@@ -1235,7 +1250,7 @@
                     "localFileExplanation": "La clave se guarda en un archivo protegido por los permisos de Linux, no en el depósito de claves del sistema."
                 },
                 "eraseAction": "Borrar datos OMEMO locales",
-                "eraseWarning": "Se borrarán de forma permanente las claves, las sesiones y las decisiones de confianza OMEMO de esta cuenta en este dispositivo. Podrías perder acceso a mensajes no leídos.",
+                "eraseWarning": "Se borrarán de forma permanente las claves, las sesiones y las decisiones de confianza OMEMO de esta cuenta en este dispositivo. Los mensajes cifrados solo para este dispositivo podrían quedar ilegibles para siempre.",
                 "erased": "Se borraron los datos OMEMO locales de esta cuenta.",
                 "eraseFailed": "No se pudieron borrar los datos OMEMO locales de esta cuenta."
             },
@@ -1282,6 +1297,7 @@
             "statusLabel": "Estado",
             "statusWaitingOnline": "Esperando la conexión...",
             "statusGenerating": "Generando tu clave...",
+            "statusChecking": "Buscando tu clave...",
             "statusReady": "Tu clave está lista y publicada.",
             "unlockDialogRestoreTitle": "Restaurar el cifrado de extremo a extremo",
             "unlockDialogRestoreBody": "Introduce tu frase de contraseña existente para restaurar tu clave en este dispositivo desde la copia de seguridad del servidor.",
@@ -1361,7 +1377,11 @@
             "recoveryPreviewInvalid": "No se ha podido verificar la vista previa de la copia. No se ha confirmado ninguna clave.",
             "recoveryErrorDetails": "Detalles técnicos",
             "recoveryFailed": "No se ha podido restaurar la copia de seguridad.",
+            "storeMissing": "Faltan los datos de confianza locales. Restáuralos y vuelve a intentarlo.",
+            "resetTrust": "Restablecer la confianza local",
+            "resetTrustWarning": "Las claves rechazadas podrían volver a recibir tus mensajes. Tu clave privada no cambiará.",
             "keychainRetry": {
+                "locked": "Fluux no puede acceder al llavero de macOS. Desbloquéalo y vuelve a intentarlo.",
                 "title": "Avanzado: volver a preguntar al llavero",
                 "body": "macOS ha denegado el acceso a esta clave en el llavero, así que la clave sigue bloqueada. Si no tienes ninguna copia de seguridad, puedes preguntar a macOS una vez más. macOS puede pedir la contraseña de tu llavero de inicio de sesión, que puede ser una contraseña anterior de este Mac.",
                 "backupHint": "Si tienes un código o un archivo de copia de seguridad, usa «{{action}}» en su lugar.",
@@ -1593,6 +1613,9 @@
         "logOut": "Cerrar sesión",
         "logoutConfirm": "Estas seguro de que quieres desconectarte?",
         "disconnect": "Desconectar",
+        "omemoCacheWarning": "Al borrar la caché, algunos mensajes cifrados podrían quedar ilegibles para siempre en este dispositivo. Se conservarán tus claves OMEMO.",
+        "removeOmemoDevice": "Retirar también este dispositivo de las listas OMEMO del servidor y borrar sus claves",
+        "omemoLogoutFailed": "No se completó la eliminación de OMEMO. Comprueba la conexión e inténtalo de nuevo.",
         "cleanLocalData": "Borrar datos locales (mensajes, caché)"
     },
     "changelog": {

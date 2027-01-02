@@ -271,6 +271,9 @@
                 "untrusted": "Nepatikimas"
             },
             "notUsedReason": {
+                "new-key": "Naujas įrenginio raktas",
+                "changed-key": "Pasikeitė įrenginio tapatybės raktas",
+                "returning-device": "Pašalintas įrenginys vėl rodomas sąraše. Jo grįžimas nepatvirtintas",
                 "awaiting-decision": "laukiama jūsų sprendimo",
                 "distrusted": "jūs juo nepasitikite",
                 "no-key": "adresatas jo nebeskelbia",
@@ -281,6 +284,8 @@
             },
             "trustButton": "Pasitikėti šiuo raktu",
             "resetSession": "Atkurti seansą",
+            "confirmRepair": "Taisyti seansą",
+            "repairPrompt": "Ar tiesiogiai apsikeisti raktais su šiuo įrenginiu ir pradėti naują seansą? Neperskaitomos žinutės liks neperskaitomos.",
             "resetSessionDone": "Pradėtas naujas seansas. Žinutės, kurių anksčiau nepavyko atverti, liks neperskaitomos.",
             "resetSessionFailed": "Nepavyko atkurti seanso. Patikrinkite ryšį ir bandykite dar kartą.",
             "acceptDowngradeButton": "Leisti senesnę OMEMO versiją",
@@ -290,6 +295,15 @@
         "requestsHeading": "Prašymai"
     },
     "rooms": {
+        "omemoInfo": "Tik tekstas. Serveris mato narius ir siuntimo laiką.",
+        "omemoDisable": "Išjungti OMEMO šiam kambariui šiame įrenginyje? Naujos žinutės bus siunčiamos nešifruotos.",
+        "omemoProtocol": "Siuntimo protokolas šiame įrenginyje",
+        "omemoAuto": "Automatiškai",
+        "omemoMismatch": "Šis įrenginys nepalaiko pasirinktos versijos.",
+        "omemoMixed": "Siuntimas pristabdytas, nes įrenginiams reikia skirtingų OMEMO versijų.",
+        "omemoIncomplete": "Nepavyko patvirtinti, kad visi nariai gali gauti šifruotas žinutes.",
+        "omemoRetryKept": "{{room}}: Pristatymas nepatvirtintas. Galite bandyti dar kartą iš kambario.",
+        "deliveryUnconfirmed": "{{room}}: Pristatymas nepatvirtintas",
         "moderationSpam": "Šlamštas: slėpti pokalbyje",
         "moderationSpamHint": "Priežastis Spam visiškai paslepia žinutes „Fluux“. Nurodžius kitą priežastį arba jos nenurodžius, lieka pranešimas apie pašalintą žinutę.",
         "bulkModerationSender": "Pašalinti kelias {{nick}} žinutes…",
@@ -710,6 +724,7 @@
         "forwardDestination": "Pokalbis arba kambarys",
         "forwardChoose": "Pasirinkite pokalbį arba kambarį",
         "forwardUnavailable": "Paskirties vieta nepasiekiama",
+        "forwardOmemoRoom": "Nuorodų ir failų negalima persiųsti į kambarį su įjungtu OMEMO.",
         "forwardComment": "Komentaras (nebūtinas)",
         "forwardSend": "Siųsti",
         "forwardSending": "Siunčiama…",
@@ -1235,7 +1250,7 @@
                     "localFileExplanation": "Raktas saugomas faile, kurį saugo „Linux“ failų prieigos teisės, o ne sistemos raktinė."
                 },
                 "eraseAction": "Ištrinti vietinius OMEMO duomenis",
-                "eraseWarning": "Šiame įrenginyje visam laikui bus ištrinti šios paskyros OMEMO raktai, seansai ir pasitikėjimo sprendimai. Galite nebegalėti perskaityti neskaitytų žinučių.",
+                "eraseWarning": "Šiame įrenginyje visam laikui bus ištrinti šios paskyros OMEMO raktai, seansai ir pasitikėjimo sprendimai. Tik šiam įrenginiui šifruotų žinučių gali nebepavykti perskaityti.",
                 "erased": "Šios paskyros vietiniai OMEMO duomenys ištrinti.",
                 "eraseFailed": "Nepavyko ištrinti šios paskyros vietinių OMEMO duomenų."
             },
@@ -1282,6 +1297,7 @@
             "statusLabel": "Būsena",
             "statusWaitingOnline": "Laukiama prisijungimo...",
             "statusGenerating": "Jūsų raktas generuojamas...",
+            "statusChecking": "Ieškoma jūsų rakto...",
             "statusReady": "Jūsų raktas paruoštas ir paskelbtas.",
             "unlockDialogRestoreTitle": "Atkurti visapusišką šifravimą",
             "unlockDialogRestoreBody": "Įveskite savo esamą slaptažodžio frazę, kad atkurtumėte raktą šiame įrenginyje iš serverio atsarginės kopijos.",
@@ -1361,7 +1377,11 @@
             "recoveryPreviewInvalid": "Nepavyko patikrinti atsarginės kopijos peržiūros. Joks raktas nebuvo patvirtintas.",
             "recoveryErrorDetails": "Techninė informacija",
             "recoveryFailed": "Nepavyko atkurti atsarginės kopijos.",
+            "storeMissing": "Trūksta vietinių pasitikėjimo duomenų. Atkurkite juos ir bandykite dar kartą.",
+            "resetTrust": "Nustatyti vietinį pasitikėjimą iš naujo",
+            "resetTrustWarning": "Atmesti raktai vėl gali gauti jūsų žinutes. Jūsų privatusis raktas nepasikeis.",
             "keychainRetry": {
+                "locked": "„Fluux“ negali pasiekti „macOS“ raktinės. Atrakinkite ją ir bandykite dar kartą.",
                 "title": "Išplėstinės: dar kartą paklausti raktinės",
                 "body": "macOS neleido pasiekti šio rakto raktinėje, todėl raktas lieka užrakintas. Jei neturite atsarginės kopijos, galite dar kartą paklausti macOS. macOS gali paprašyti prisijungimo raktinės slaptažodžio, kuris gali būti ankstesnis šio Mac slaptažodis.",
                 "backupHint": "Jei turite atsarginės kopijos kodą arba failą, verčiau naudokite „{{action}}“.",
@@ -1593,6 +1613,9 @@
         "logOut": "Atsijungti",
         "logoutConfirm": "Ar tikrai norite atsijungti?",
         "disconnect": "Atsijungti",
+        "omemoCacheWarning": "Išvalius podėlį, kai kurių šifruotų žinučių šiame įrenginyje gali nebepavykti perskaityti. OMEMO raktai bus išsaugoti.",
+        "removeOmemoDevice": "Taip pat pašalinti įrenginį iš serverio OMEMO sąrašų ir ištrinti jo raktus",
+        "omemoLogoutFailed": "Nepavyko pašalinti visų OMEMO duomenų. Patikrinkite ryšį ir bandykite dar kartą.",
         "cleanLocalData": "Išvalyti vietinius duomenis (žinutes, talpyklą)"
     },
     "changelog": {

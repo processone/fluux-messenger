@@ -110,9 +110,10 @@ export function ContactProfileView({
     }
   }
 
+  const sessionManager = client.e2ee
   const handleResetSession = async (protocolId: string, identity: PeerIdentity) => {
-    if (!client.e2ee) throw new Error('Encryption is not available')
-    await client.e2ee.resetSession(protocolId, contact.jid, identity.id)
+    if (!sessionManager || client.e2ee !== sessionManager) throw new Error('Encryption is not available')
+    await sessionManager.resetSession(protocolId, contact.jid, identity.id)
   }
 
   // Lazily query last activity for offline roster contacts

@@ -10,6 +10,8 @@
  * (Rust via Tauri commands, WASM).
  */
 
+import type { IdentityDecisionReason } from '../types/identity'
+import type { OmemoRoomRecipients, OmemoRoomDevices } from '../types/room'
 import type { XMLElementData } from '../types/stanza'
 import type { DecryptFailureReason } from '../types/message-base'
 export type { DecryptFailureReason } from '../types/message-base'
@@ -82,10 +84,8 @@ export interface PeerSupport {
 /** How the account came back online, passed to {@link E2EEPlugin.onReconnected}. */
 export interface E2EEReconnectInfo {
   /**
-   * True when Stream Management resumed the previous session: the server
-   * replayed everything it queued while the client was away, PEP
-   * notifications included. False for a new session, which never receives
-   * the notifications sent while it was offline.
+   * True when Stream Management resumed the previous session. Replay
+   * cannot recover notifications that were never queued for this resource.
    */
   resumed: boolean
 }
@@ -123,6 +123,12 @@ export interface ConversationHandle {
  */
 export interface EncryptedPayload {
   protocolId: string
+  /**
+   * Outbound only. Throw synchronously if the prepared recipients are no
+   * longer authorized. Must remain usable after closeConversation and across
+   * both writes of a split caption. Never serialize this callback.
+   */
+  assertCurrent?: () => void
   /** Full XMPP element the plugin wants inserted into the outgoing stanza. */
   stanzaElement: XMLElementData
   /** Alternate envelopes for other recipients of the same outgoing stanza. */
@@ -201,7 +207,7 @@ export interface SecurityContext {
  *                       synthesize a placeholder body.
  * - `broken-session`  — the session is desynchronized (e.g. a ratchet step was
  *                       missed); decrypt cannot succeed until the session is
- *                       repaired. The host triggers {@link E2EEPlugin.repairSession}
+ *                       repaired. The host offers repair for explicit user confirmation
  *                       and surfaces a could-not-decrypt placeholder rather than
  *                       stashing for a plain retry (a retry alone won't fix it).
  * - `not-addressed`   — an OMEMO 2 content envelope omitted this device. No
@@ -254,6 +260,9 @@ export interface DecryptResult {
  * Plugins that don't need any of these fields can ignore the parameter.
  */
 export interface InboundDecryptContext {
+  /** Real bare JID established by live MUC presence or by the room archive. */
+  roomSender?: BareJID
+
   /**
    * Stanza-level message id (`<message id="...">`). Plugins that buffer
    * decrypts for later re-verification key their entries on this so the
@@ -384,6 +393,8 @@ export interface PeerIdentity {
   usedForEncryption: boolean
   /** Why this identity receives no messages. Set only when `usedForEncryption` is false. */
   notUsedReason?: IdentityNotUsedReason
+  /** Detail for an identity awaiting a decision. Never grants permission to send. */
+  decisionReason?: IdentityDecisionReason
   /** What is wrong with the identity itself, e.g. a rejected OpenPGP certificate. */
   problem?: { code: string; detail: string }
   /** Wire version selected for this identity when a plugin supports more than one. */
@@ -512,6 +523,8 @@ export interface VerificationFlow {
  * opaque bytes; the host does not interpret plugin state.
  */
 export interface PluginStorage {
+  /** Commit all entries together, deleting keys with a null value. */
+  applyBatch?(changes: ReadonlyMap<string, Uint8Array | null>): Promise<void>
   get(key: string): Promise<Uint8Array | null>
   put(key: string, value: Uint8Array): Promise<void>
   delete(key: string): Promise<void>
@@ -617,6 +630,9 @@ export interface Logger {
 }
 
 export interface PluginContext {
+  /** A detected failure may only be repaired after the user confirms the specific device. */
+  sessionRepairPending?(device: DeviceIdentifier): boolean
+  sessionRestored?(device: DeviceIdentifier): void
   storage: PluginStorage
   xmpp: XMPPPrimitives
   logger: Logger
@@ -701,6 +717,17 @@ export interface AttachmentPeerProbe {
  * fallback for each hook. Required hooks can still report capability absence.
  */
 export interface E2EEPlugin {
+  /** Optional discovery only. This does not advertise group message support. */
+  resolveOmemoRoomDevices?(members: Extract<OmemoRoomRecipients, { status: 'ready' }>, preview?: 'legacy' | 'omemo2'): Promise<OmemoRoomDevices>
+
+  /** Prepare one room stanza. Commit first use only after the transport accepts it. */
+  prepareOmemoRoomText?(members: Extract<OmemoRoomRecipients, { status: 'ready' }>, body: string): Promise<{
+    payload: EncryptedPayload
+    localDevice?: SecurityContext['authenticatedDevice']
+    isCurrent(): boolean
+    onWritten(): void
+  }>
+
   readonly descriptor: E2EEProtocolDescriptor
 
   /**
@@ -806,14 +833,15 @@ export interface E2EEPlugin {
    *
    * Ratcheting protocols can lose session sync (a dropped message, a device
    * reset, key material that no longer lines up). When {@link E2EEPlugin.decrypt}
-   * reports {@link DecryptStatus} `broken-session`, the host calls this to let
+   * reports {@link DecryptStatus} `broken-session`, only user confirmation lets
    * the plugin re-handshake — typically by discarding the broken session and
    * sending an empty/key-transport message to re-establish the ratchet. The
    * call should be idempotent and safe to invoke repeatedly. When the failing
    * device is known, leave other devices' sessions alone. Stateless
    * protocols (OpenPGP) have no session to repair and omit this.
    */
-  repairSession?(handle: ConversationHandle, peer: BareJID, brokenDevice?: DeviceIdentifier): Promise<void>
+  repairSession?(handle: ConversationHandle, peer: BareJID, brokenDevice?: DeviceIdentifier,
+    consent?: { userConfirmed: true; isCurrent?: () => boolean }): Promise<void | boolean>
 
   /**
    * Optional: apply admin-tunable, plugin-internal settings.
@@ -842,6 +870,12 @@ export interface E2EEPlugin {
    */
   startVerification(peer: BareJID, method: VerificationMethod): Promise<VerificationFlow>
   getPeerTrust(peer: BareJID): Promise<TrustState>
+  /**
+   * Additional evidence that this account protected a contact whose current
+   * trust is unknown. A retired identity can forbid implicit plaintext without
+   * being a recipient. Throw if the history cannot be checked.
+   */
+  hasPriorTrust?(peer: BareJID): boolean | Promise<boolean>
   getDeviceTrust(peer: BareJID, deviceId: string): Promise<TrustState>
 
   /**
@@ -941,10 +975,8 @@ export interface E2EEPlugin {
    * on arrival; it calls this once per reconnect, before the connection
    * reports online, so before anything is sent in the new session.
    *
-   * On a new session (`resumed` false) the plugin missed every PEP
-   * notification sent while it was offline: it must stop relying on state
-   * those notifications kept current, such as which peer key lists it had
-   * refreshed, before its next send. The host drops its own capability cache
+   * On every reconnect, including resumption, revalidate recipient lists
+   * before sending. The host drops its own capability cache
    * at the same time. Network work, such as re-publishing the plugin's own
    * key after an earlier publication failed, is started without blocking.
    */

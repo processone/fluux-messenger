@@ -272,6 +272,9 @@
                 "untrusted": "Nedôveryhodný"
             },
             "notUsedReason": {
+                "new-key": "Nový kľúč zariadenia",
+                "changed-key": "Kľúč identity zariadenia sa zmenil",
+                "returning-device": "Odstránené zariadenie je opäť v zozname. Návrat nebol potvrdený",
                 "awaiting-decision": "čaká na vaše rozhodnutie",
                 "distrusted": "nedôverujete mu",
                 "no-key": "kontakt ho už nezverejňuje",
@@ -282,6 +285,8 @@
             },
             "trustButton": "Dôverovať tomuto kľúču",
             "resetSession": "Obnoviť reláciu",
+            "confirmRepair": "Opraviť reláciu",
+            "repairPrompt": "Vymeniť si kľúče priamo s týmto zariadením a začať novú reláciu? Nečitateľné správy zostanú nečitateľné.",
             "resetSessionDone": "Začala sa nová relácia. Správy, ktoré sa predtým nedali otvoriť, zostanú nečitateľné.",
             "resetSessionFailed": "Reláciu sa nepodarilo obnoviť. Skontrolujte pripojenie a skúste to znova.",
             "acceptDowngradeButton": "Povoliť staršiu verziu OMEMO",
@@ -291,6 +296,15 @@
         "requestsHeading": "Žiadosti"
     },
     "rooms": {
+        "omemoInfo": "Iba text. Server vidí členov a časy odoslania.",
+        "omemoDisable": "Vypnúť OMEMO pre túto miestnosť na tomto zariadení? Ďalšie správy sa odošlú nešifrované.",
+        "omemoProtocol": "Protokol odosielania na tomto zariadení",
+        "omemoAuto": "Automaticky",
+        "omemoMismatch": "Toto zariadenie nepodporuje vybranú verziu.",
+        "omemoMixed": "Odosielanie je pozastavené, pretože zariadenia vyžadujú rôzne verzie OMEMO.",
+        "omemoIncomplete": "Nedá sa potvrdiť, že všetci členovia môžu prijímať šifrované správy.",
+        "omemoRetryKept": "{{room}}: Doručenie nepotvrdené. Môžete to skúsiť znova z miestnosti.",
+        "deliveryUnconfirmed": "{{room}}: Doručenie nepotvrdené",
         "moderationSpam": "Spam: skryť z konverzácie",
         "moderationSpamHint": "Dôvod Spam správy vo Fluux úplne skryje. Pri inom dôvode alebo bez dôvodu zostane oznámenie o odstránenej správe.",
         "bulkModerationSender": "Odstrániť viacero správ od {{nick}}…",
@@ -711,6 +725,7 @@
         "forwardDestination": "Čet alebo miestnosť",
         "forwardChoose": "Vyberte čet alebo miestnosť",
         "forwardUnavailable": "Cieľ nie je dostupný",
+        "forwardOmemoRoom": "Odkazy a súbory nemožno preposlať do miestnosti so zapnutým OMEMO.",
         "forwardComment": "Komentár (voliteľný)",
         "forwardSend": "Odoslať",
         "forwardSending": "Odosiela sa…",
@@ -1236,7 +1251,7 @@
                     "localFileExplanation": "Kľúč je uložený v súbore chránenom prístupovými právami Linuxu, nie v systémovej kľúčenke."
                 },
                 "eraseAction": "Vymazať miestne údaje OMEMO",
-                "eraseWarning": "Kľúče, relácie a rozhodnutia o dôvere budú v tomto zariadení nenávratne vymazané. Môžete stratiť prístup k neprečítaným správam.",
+                "eraseWarning": "Kľúče, relácie a rozhodnutia o dôvere budú v tomto zariadení nenávratne vymazané. Správy šifrované iba pre toto zariadenie môžu zostať trvalo nečitateľné.",
                 "erased": "Miestne údaje OMEMO tohto účtu boli vymazané.",
                 "eraseFailed": "Miestne údaje OMEMO tohto účtu sa nepodarilo vymazať."
             },
@@ -1283,6 +1298,7 @@
             "statusLabel": "Stav",
             "statusWaitingOnline": "Čaká sa na pripojenie...",
             "statusGenerating": "Generuje sa váš kľúč...",
+            "statusChecking": "Hľadá sa váš kľúč...",
             "statusReady": "Váš kľúč je pripravený a zverejnený.",
             "unlockDialogRestoreTitle": "Obnoviť šifrovanie od konca po koniec",
             "unlockDialogRestoreBody": "Zadajte existujúcu prístupovú frázu na obnovenie klúča na tomto zariadení zo zálohy na serveri.",
@@ -1362,7 +1378,11 @@
             "recoveryPreviewInvalid": "Náhľad zálohy sa nepodarilo overiť. Nebol potvrdený žiadny kľúč.",
             "recoveryErrorDetails": "Technické podrobnosti",
             "recoveryFailed": "Zálohu sa nepodarilo obnoviť.",
+            "storeMissing": "Chýbajú miestne údaje o dôvere. Obnovte ich a skúste to znova.",
+            "resetTrust": "Vynulovať miestnu dôveru",
+            "resetTrustWarning": "Odmietnuté kľúče môžu znova prijímať vaše správy. Váš súkromný kľúč sa nezmení.",
             "keychainRetry": {
+                "locked": "Fluux nemá prístup ku kľúčenke macOS. Odomknite ju a skúste to znova.",
                 "title": "Rozšírené: znova sa opýtať kľúčenky",
                 "body": "macOS odmietol prístup k tomuto kľúču v kľúčenke, takže kľúč zostáva zamknutý. Ak nemáte žiadnu zálohu, môžete sa macOS opýtať ešte raz. macOS si môže vyžiadať heslo prihlasovacej kľúčenky, čo môže byť skoršie heslo tohto Macu.",
                 "backupHint": "Ak máte kód zálohy alebo súbor zálohy, použite radšej „{{action}}“.",
@@ -1594,6 +1614,9 @@
         "logOut": "Odhlásiť sa",
         "logoutConfirm": "Ste si istí, že sa chcete odpojiť?",
         "disconnect": "Odpojiť",
+        "omemoCacheWarning": "Po vymazaní vyrovnávacej pamäte môžu byť niektoré šifrované správy v tomto zariadení trvalo nečitateľné. Kľúče OMEMO sa zachovajú.",
+        "removeOmemoDevice": "Odstrániť zariadenie aj zo zoznamov OMEMO na serveri a vymazať jeho kľúče",
+        "omemoLogoutFailed": "Odstránenie údajov OMEMO sa nedokončilo. Skontrolujte pripojenie a skúste to znova.",
         "cleanLocalData": "Vymazať lokálne dáta (správy, vyrovnávacia pamäť)"
     },
     "changelog": {

@@ -1,11 +1,13 @@
-import { connectionStore, E2EEPluginError, getBareJid } from '@fluux/sdk'
+import { nativeStorageFailure } from './keychainAccess'
+import { connectionStore, E2EEPluginError, getBareJid, getStorageScopeJid } from '@fluux/sdk'
 import type { XMPPClient } from '@fluux/sdk/core'
 import type { OmemoPlugin } from '@fluux/omemo-plugin'
 import { platform } from '@/platform'
 import { loadOmemoEnabled, saveOmemoEnabled, useEncryptionSettingsStore } from '@/stores/encryptionSettingsStore'
+import { roomProtocol } from './roomOmemoPolicy'
 import { getOmemoAvailability, supportsOmemoEndpoint } from './omemoAvailability'
 import { OMEMO_ID } from './omemoProtocolPreference'
-import { knownSealedAccountIdentity } from './sealedAccountIdentity'
+import { knownSealedAccountIdentity, resolveSealedAccountIdentity } from './sealedAccountIdentity'
 
 export { OMEMO_ID } from './omemoProtocolPreference'
 
@@ -75,7 +77,8 @@ export function resumeOmemoMaintenance(client: XMPPClient): void {
   // Only the explicit Settings retry should resume a refused registration.
   // A background retry can otherwise race the click and publish the pending key twice.
   if (!manager || !readyForMaintenance(client, manager) ||
-      settings().omemoRegistrationError?.code === 'e2ee-keychain-refused') return
+      settings().omemoRegistrationError?.code === 'e2ee-keychain-refused' ||
+      settings().omemoRegistrationError?.code === 'e2ee-store-missing') return
   const attempt = pending.get(manager)
   if (attempt) {
     if (attempt.interrupted) attempt.readyAgain = true
@@ -111,6 +114,7 @@ async function getOrRegisterOmemo(client: XMPPClient, manager: Manager, checkAcc
   // The native namespace accepts lowercase ASCII names; the SDK ID also versions the plugin’s record prefix.
   client.setE2EEStorageBackend(new TauriKeychainStorageBackend(manager.getAccountJid(), 'omemo'), OMEMO_ID)
   const plugin = new OmemoPlugin({
+    roomProtocol,
     legacyRotation: platform().shell === 'desktop' && import.meta.env.VITE_OMEMO_LEGACY_ROTATION === 'true',
     rotationGuard: () => {
       accountGuard(client, manager)()
@@ -156,10 +160,8 @@ export function registerOmemo(client: XMPPClient): Promise<void> {
     } catch (error) {
       if (sleeping.has(client) || publicationPaused(account) || withdrawing.has(manager) || !belongsToSession(client, manager) ||
         (attempt.readyAgain && readyForMaintenance(client, manager))) return
-      const message = error instanceof Error ? error.message : String(error)
-      const failure = message.startsWith('e2ee-keychain-refused:')
-        ? { kind: 'transient' as const, code: 'e2ee-keychain-refused' }
-        : error instanceof E2EEPluginError ? error : { kind: 'transient' as const, code: 'omemo-publication-failed' }
+      const failure = nativeStorageFailure(error) ?? (error instanceof E2EEPluginError
+        ? error : { kind: 'transient' as const, code: 'omemo-publication-failed' })
       settings().setOmemoRegistration(false, { kind: failure.kind, code: failure.code })
     }
   })().finally(() => {
@@ -171,12 +173,37 @@ export function registerOmemo(client: XMPPClient): Promise<void> {
   return attempt.operation
 }
 
-export async function turnOffOmemo(client: XMPPClient): Promise<void> {
+// Logout must withdraw both versions even if an earlier attempt already disabled OMEMO.
+// Unlike the local-only Settings action, never discard keys after a failed withdrawal.
+export async function eraseOmemoForLogout(client: XMPPClient, account: string, current: () => boolean): Promise<void> {
+  const manager = client.e2ee
+  if (!manager || manager.getAccountJid() !== account) throw new Error('Missing OMEMO account')
+  const checkSession = () => {
+    if (!current() || !belongsToSession(client, manager) || getStorageScopeJid() !== account) {
+      throw new Error('Account changed during OMEMO logout')
+    }
+  }
+  checkSession()
+  const release = pauseOmemoPublicationForErasure(account, manager)
+  try {
+    const { eraseSealedAccount } = await import('./TauriKeychainStorageBackend')
+    await resolveSealedAccountIdentity(account)
+    checkSession()
+    await turnOffOmemo(client, checkSession)
+    checkSession()
+    await eraseSealedAccount(account, checkSession)
+  } finally {
+    release()
+    resumeOmemoMaintenance(client)
+  }
+}
+
+export async function turnOffOmemo(client: XMPPClient, guard?: () => void): Promise<void> {
   const manager = client.e2ee
   if (!manager || !supportsOmemoEndpoint()) {
     throw new E2EEPluginError('transient', 'omemo-offline', 'Connect to withdraw this OMEMO device')
   }
-  const checkAccount = accountGuard(client, manager)
+  const checkAccount = guard ?? accountGuard(client, manager)
   withdrawing.add(manager)
   pauseOmemoMaintenance(manager)
   try {

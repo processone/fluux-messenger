@@ -218,6 +218,24 @@ describe('TrustRecordStore', () => {
     const savedPeers = async (storage: PluginStorage) =>
       parseTrustRecords((await storage.get(TRUST_RECORDS_STORAGE_KEY))!)?.peers
 
+    it('keeps a returning key blocked until its confirmation is saved', async () => {
+      const storage = newStorage()
+      const store = new TrustRecordStore()
+      await store.attach(storage)
+      store.holdReturns(BOB, [FP_A])
+      await store.flush()
+      const put = storage.put
+      storage.put = async () => { throw new Error('disk full') }
+      const saving = store.confirmReturn(BOB, FP_A)
+      expect(store.isReturnPending(BOB, FP_A)).toBe(true)
+      await expect(saving).rejects.toThrow('disk full')
+      expect(store.isReturnPending(BOB, FP_A)).toBe(true)
+      await store.flush()
+      storage.put = put
+      await store.confirmReturn(BOB, FP_A)
+      expect(store.isReturnPending(BOB, FP_A)).toBe(false)
+    })
+
     it('takes the decision back, and saves the records without it once a later change was saved with it', async () => {
       const storage = refusingOnce()
       const store = new TrustRecordStore()

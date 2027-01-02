@@ -271,6 +271,9 @@
                 "untrusted": "Niet vertrouwd"
             },
             "notUsedReason": {
+                "new-key": "Nieuwe apparaatsleutel",
+                "changed-key": "De identiteitssleutel van het apparaat is gewijzigd",
+                "returning-device": "Een verwijderd apparaat staat weer in de lijst. De terugkeer is niet bevestigd",
                 "awaiting-decision": "wacht op uw beslissing",
                 "distrusted": "u vertrouwt hem niet",
                 "no-key": "het contact publiceert hem niet meer",
@@ -281,6 +284,8 @@
             },
             "trustButton": "Deze sleutel vertrouwen",
             "resetSession": "Sessie opnieuw instellen",
+            "confirmRepair": "Sessie herstellen",
+            "repairPrompt": "Rechtstreeks sleutels uitwisselen met dit apparaat om een nieuwe sessie te starten? Onleesbare berichten blijven onleesbaar.",
             "resetSessionDone": "Nieuwe sessie gestart. Berichten die eerder niet konden worden geopend, blijven onleesbaar.",
             "resetSessionFailed": "Kon de sessie niet opnieuw instellen. Controleer uw verbinding en probeer het opnieuw.",
             "acceptDowngradeButton": "Oudere OMEMO-versie toestaan",
@@ -290,6 +295,15 @@
         "requestsHeading": "Verzoeken"
     },
     "rooms": {
+        "omemoInfo": "Alleen tekst. De server ziet leden en verzendtijden.",
+        "omemoDisable": "OMEMO op dit apparaat uitschakelen voor deze ruimte? Volgende berichten worden onversleuteld verzonden.",
+        "omemoProtocol": "Verzendprotocol op dit apparaat",
+        "omemoAuto": "Automatisch",
+        "omemoMismatch": "Dit apparaat ondersteunt de gekozen versie niet.",
+        "omemoMixed": "Verzenden gepauzeerd omdat de apparaten verschillende OMEMO-versies vereisen.",
+        "omemoIncomplete": "Ontvangst van versleutelde berichten kon niet voor alle leden worden bevestigd.",
+        "omemoRetryKept": "{{room}}: Bezorging niet bevestigd. Je kunt het opnieuw proberen vanuit de ruimte.",
+        "deliveryUnconfirmed": "{{room}}: Bezorging niet bevestigd",
         "moderationSpam": "Spam: verbergen in gesprek",
         "moderationSpamHint": "De reden Spam verbergt berichten volledig in Fluux. Bij een andere reden of zonder reden blijft een melding staan dat het bericht is verwijderd.",
         "bulkModerationSender": "Meerdere berichten van {{nick}} verwijderen…",
@@ -708,6 +722,7 @@
         "forwardDestination": "Chat of groep",
         "forwardChoose": "Kies een chat of groep",
         "forwardUnavailable": "Bestemming niet beschikbaar",
+        "forwardOmemoRoom": "Links en bestanden kunnen niet worden doorgestuurd naar een ruimte waarin OMEMO is ingeschakeld.",
         "forwardComment": "Opmerking (optioneel)",
         "forwardSend": "Verzenden",
         "forwardSending": "Verzenden…",
@@ -1231,7 +1246,7 @@
                     "localFileExplanation": "De sleutel staat in een bestand dat wordt beschermd door Linux-bestandsrechten, niet in de systeemsleutelbos."
                 },
                 "eraseAction": "Lokale OMEMO-gegevens wissen",
-                "eraseWarning": "Hiermee verwijder je de OMEMO-sleutels, sessies en vertrouwensbeslissingen van dit account definitief van dit apparaat. Ongelezen berichten zijn mogelijk niet meer toegankelijk.",
+                "eraseWarning": "Hiermee verwijder je de OMEMO-sleutels, sessies en vertrouwensbeslissingen van dit account definitief van dit apparaat. Berichten die alleen voor dit apparaat zijn versleuteld, kunnen voorgoed onleesbaar worden.",
                 "erased": "De lokale OMEMO-gegevens van dit account zijn gewist.",
                 "eraseFailed": "Kon de lokale OMEMO-gegevens van dit account niet wissen."
             },
@@ -1278,6 +1293,7 @@
             "statusLabel": "Status",
             "statusWaitingOnline": "Wachten op verbinding...",
             "statusGenerating": "Je sleutel wordt gegenereerd...",
+            "statusChecking": "Je sleutel wordt gezocht...",
             "statusReady": "Je sleutel is klaar en gepubliceerd.",
             "unlockDialogRestoreTitle": "End-to-end-versleuteling herstellen",
             "unlockDialogRestoreBody": "Voer je bestaande wachtzin in om je sleutel op dit apparaat te herstellen vanuit de serverapback-up.",
@@ -1357,7 +1373,11 @@
             "recoveryPreviewInvalid": "Het back-upvoorbeeld kon niet worden gecontroleerd. Er is geen sleutel bevestigd.",
             "recoveryErrorDetails": "Technische details",
             "recoveryFailed": "De back-up kon niet worden hersteld.",
+            "storeMissing": "Lokale vertrouwensgegevens ontbreken. Herstel ze en probeer het opnieuw.",
+            "resetTrust": "Lokaal vertrouwen opnieuw instellen",
+            "resetTrustWarning": "Geweigerde sleutels kunnen weer berichten ontvangen. Je privésleutel blijft ongewijzigd.",
             "keychainRetry": {
+                "locked": "Fluux heeft geen toegang tot de macOS-sleutelhanger. Ontgrendel deze en probeer het opnieuw.",
                 "title": "Geavanceerd: sleutelhanger opnieuw vragen",
                 "body": "macOS heeft de toegang tot deze sleutel in de sleutelhanger geweigerd, dus de sleutel blijft vergrendeld. Als je geen back-up hebt, kun je macOS nog één keer vragen. macOS kan om het wachtwoord van je inlogsleutelhanger vragen; dat kan een eerder wachtwoord van deze Mac zijn.",
                 "backupHint": "Heb je een back-upcode of een back-upbestand, gebruik dan ‘{{action}}’.",
@@ -1589,6 +1609,9 @@
         "logOut": "Uitloggen",
         "logoutConfirm": "Weet je zeker dat je wilt verbreken?",
         "disconnect": "Verbreken",
+        "omemoCacheWarning": "Na het wissen van de cache kunnen sommige versleutelde berichten op dit apparaat voorgoed onleesbaar zijn. Je OMEMO-sleutels blijven bewaard.",
+        "removeOmemoDevice": "Verwijder dit apparaat ook uit de OMEMO-lijsten op de server en wis de sleutels ervan",
+        "omemoLogoutFailed": "OMEMO is niet volledig verwijderd. Controleer je verbinding en probeer het opnieuw.",
         "cleanLocalData": "Lokale gegevens wissen (berichten, cache)"
     },
     "changelog": {

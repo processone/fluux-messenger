@@ -7,6 +7,8 @@ import {
   claimUnscopedLegacyTrust,
   legacyRecordsMismatch,
   legacySealCheckFor,
+  parseDeferredHolds,
+  serializeDeferredHolds,
   parseLegacySealCheck,
   readLegacyTrustState,
   serializeLegacySealCheck,
@@ -24,6 +26,16 @@ const BOB_FP = 'B0B0000000000000000000000000000000000012'
 const CAROL_OLD_FP = 'CA40100000000000000000000000000000000013'
 const CAROL_NEW_FP = 'CA40100000000000000000000000000000000023'
 const NOW = '2026-11-18T10:00:00.000Z'
+
+it('preserves withdrawals independently of held keys during trust migration', () => {
+  const returns = { [BOB]: [BOB_FP] }
+  const bytes = serializeDeferredHolds({ [BOB]: { [BOB_FP]: 'verified' } }, returns)
+  expect(parseDeferredHolds(bytes)).toEqual({ holds: [], pendingReturns: returns })
+  const legacy = new TextEncoder().encode(JSON.stringify(returns))
+  expect(parseDeferredHolds(legacy)).toEqual({
+    holds: [{ peer: BOB, fingerprint: BOB_FP, decision: 'held' }], pendingReturns: {},
+  })
+})
 
 /** What earlier versions saved for `ME`, under the keys they used. */
 function saveLegacy(values: Record<string, unknown>, scope: string | null = ME) {

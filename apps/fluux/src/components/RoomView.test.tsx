@@ -14,6 +14,9 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 vi.mock('@/utils/featureFlags', () => ({ isFeatureEnabled: () => false }))
 import { render, screen, fireEvent, waitFor, act, within } from '@testing-library/react'
 import { RoomView } from './RoomView'
+import { setRoomOmemo } from '@/e2ee/roomOmemoPolicy'
+import { useRoomRetryStore, roomRetriesShown } from '@/stores/roomRetryStore'
+import { setPlatformForTesting } from '@/platform'
 import { DRAFT_SAVE_DELAY_MS } from '@/constants/ui'
 import { useConversationDraft } from '@/hooks/useConversationDraft'
 import { useMessageHoverState } from '@/hooks/useMessageHoverState'
@@ -21,6 +24,21 @@ import { occupantsCoverRoom } from '@/hooks'
 import type { RoomMessage, Room, RoomOccupant, Contact, FileAttachment } from '@fluux/sdk'
 
 const mockUploadFile = vi.fn()
+let mockAccount: string | null = null
+const mockLinkPreview = vi.fn().mockResolvedValue(undefined)
+const mockClient = {
+  rooms: { resolveOmemoRecipients: async () => ({ status: 'ready', jids: [mockAccount, 'alice@example.com'], isCurrent: () => true }) },
+  e2ee: {
+    getAccountJid: () => mockAccount,
+    resolveOmemoRoomDevices: async () => ({
+      status: 'ready', account: mockAccount, roomJid: mockActiveRoom?.jid, isCurrent: () => true,
+      devices: [{ jid: 'alice@example.com', deviceId: 7, version: 'legacy', trust: 'verified' }], excluded: [],
+    }),
+    onConversationSecurityChanged: () => () => {},
+  },
+  subscribe: () => () => {},
+}
+vi.mock('@/stores/encryptionSettingsStore', () => ({ useEncryptionSettingsStore: () => true }))
 let mockRetentionSupported = false
 let mockSendText = 'test message'
 const { RoomJoinError } = vi.hoisted(() => {
@@ -143,6 +161,8 @@ vi.mock('@fluux/sdk', async (importOriginal) => ({
   canSaveMessage: (await importOriginal<typeof import('@fluux/sdk')>()).canSaveMessage,
   findSavedEntry: (await importOriginal<typeof import('@fluux/sdk')>()).findSavedEntry,
   savedStore: (await importOriginal<typeof import('@fluux/sdk')>()).savedStore,
+  // On desktop the message list subscribes to live arrivals; keep the real chat store.
+  chatStore: (await importOriginal<typeof import('@fluux/sdk')>()).chatStore,
   findRoomMessageLink: (await importOriginal<typeof import('@fluux/sdk')>()).findRoomMessageLink,
   getResource: (await importOriginal<typeof import('@fluux/sdk')>()).getResource,
   findMentionRanges: (await importOriginal<typeof import('@fluux/sdk')>()).findMentionRanges,
@@ -157,6 +177,9 @@ vi.mock('@fluux/sdk', async (importOriginal) => ({
   isReadableSource: (await importOriginal<typeof import('@fluux/sdk')>()).isReadableSource,
   withoutForwardFallback: (await importOriginal<typeof import('@fluux/sdk')>()).withoutForwardFallback,
   isEncryptedSource: (await importOriginal<typeof import('@fluux/sdk')>()).isEncryptedSource,
+  // A refused retry is named by the real send-error mapping.
+  E2EEEncryptionRequiredError: (await importOriginal<typeof import('@fluux/sdk')>()).E2EEEncryptionRequiredError,
+  isE2EEPluginError: (await importOriginal<typeof import('@fluux/sdk')>()).isE2EEPluginError,
   messageRowRef: (message: RoomMessage) => ({
     id: message.id,
     ...(message.occupantId ? { occupantId: message.occupantId } : {}),
@@ -168,7 +191,8 @@ vi.mock('@fluux/sdk', async (importOriginal) => ({
   // Viewport-evidence generation plumbing. A fixed
   // scope + generation is enough for these render tests — none of them
   // exercise the SDK's real activation path, so the generation never moves.
-  getStorageScopeJid: () => null,
+  getStorageScopeJid: () => mockAccount,
+  useXMPPContext: () => ({ client: mockClient }),
   currentViewportGeneration: () => 1,
   reportViewport: vi.fn(),
   useRoomActive: () => ({
@@ -390,7 +414,7 @@ vi.mock('@/hooks', () => ({
     isSupported: true,
   }),
   useLinkPreview: () => ({
-    processMessageForLinkPreview: vi.fn().mockResolvedValue(undefined),
+    processMessageForLinkPreview: mockLinkPreview,
   }),
   useTypeToFocus: () => {},
   useMessageCopy: () => ({ handleCopy: vi.fn() }),
@@ -536,6 +560,9 @@ vi.mock('date-fns', () => ({
 
 // Mock lucide-react icons
 vi.mock('lucide-react', () => ({
+  LockKeyhole: () => null,
+  LockKeyholeOpen: () => null,
+  ShieldAlert: () => null,
   Ear: () => <span>Ear</span>,
   Hash: () => <span data-testid="icon-hash">Hash</span>,
   ArrowLeft: () => <span data-testid="icon-back">Back</span>,
@@ -591,10 +618,14 @@ const { MockMessageComposer } = vi.hoisted(() => {
   const React = require('react')
   return {
     MockMessageComposer: function MockMessageComposer(
-      { placeholder, onSend, ref, pendingAttachment, onRemovePendingAttachment, value, onValueChange }: {
+      { placeholder, onSend, sendDisabled, ref, pendingAttachment, onRemovePendingAttachment, value, onValueChange, onEditLastMessage, editingMessage }: {
         value?: string
         onValueChange?: (value: string) => void
+        /** The real composer calls it on ArrowUp in an empty field. */
+        onEditLastMessage?: () => void
+        editingMessage?: { id: string } | null
         placeholder: string
+        sendDisabled?: boolean
         onSend: (text: string) => void
         ref: React.Ref<unknown>
         pendingAttachment?: { file: File } | null
@@ -608,7 +639,8 @@ const { MockMessageComposer } = vi.hoisted(() => {
         setText: (text: string) => onValueChange?.(text),
         placeCaret: (_text: string, position: number) => inputRef.current?.setSelectionRange(position, position),
       }))
-      return React.createElement('div', { 'data-testid': 'message-composer' },
+      return React.createElement('div', { 'data-testid': 'message-composer', 'data-editing': editingMessage?.id },
+        onEditLastMessage && React.createElement('button', { type: 'button', onClick: onEditLastMessage }, 'Edit last message'),
         pendingAttachment && React.createElement('div', { 'data-testid': 'pending-attachment' },
           pendingAttachment.file.name,
           React.createElement('button', { type: 'button', onClick: onRemovePendingAttachment }, 'Remove attachment'),
@@ -623,6 +655,7 @@ const { MockMessageComposer } = vi.hoisted(() => {
         React.createElement('button', {
           type: 'button',
           'data-testid': 'send-button',
+          'aria-disabled': sendDisabled,
           onClick: () => onSend(mockSendText),
         }, 'Send')
       )
@@ -691,6 +724,189 @@ describe('RoomView', () => {
     mockRetentionSupported = false
     mockSendText = 'test message'
     mockJoinResult.mockResolvedValue(undefined)
+  })
+
+  it('requires room encryption for protected text without fetching the URL', async () => {
+    mockAccount = 'me@example.com'
+    mockActiveRoom = createRoom({ omemoEligible: true })
+    mockSendText = 'https://example.org/private'
+    mockSendMessage.mockResolvedValue('protected-id')
+    setRoomOmemo(mockAccount, mockActiveRoom.jid, true)
+    const restorePlatform = setPlatformForTesting({ shell: 'desktop', os: 'macos' })
+    const { unmount } = render(<RoomView />)
+    try {
+      await screen.findByText('settings.encryption.omemoDevices.protocol.legacy')
+      await waitFor(() => expect(screen.getByTestId('send-button').getAttribute('aria-disabled')).toBe('false'))
+      await act(async () => { fireEvent.click(screen.getByTestId('send-button')) })
+      expect(mockSendMessage).toHaveBeenCalledExactlyOnceWith(mockActiveRoom.jid, mockSendText, { requireOmemoRoom: true })
+      expect(mockLinkPreview).not.toHaveBeenCalled()
+    } finally {
+      restorePlatform()
+      unmount()
+      setRoomOmemo(mockAccount, mockActiveRoom.jid, false)
+      mockAccount = null
+    }
+  })
+
+  // Text an interruption left unconfirmed goes out again only through the send that requires room
+  // encryption, never from the draft, and stays when that send is refused.
+  it('retries kept protected text only encrypted and keeps it when the room is no longer protected', async () => {
+    const { useToastStore } = await import('@/stores/toastStore')
+    const { E2EEEncryptionRequiredError } = await vi.importActual<typeof import('@fluux/sdk')>('@fluux/sdk')
+    useToastStore.setState({ toasts: [] })
+    mockAccount = 'me@example.com'
+    mockActiveRoom = createRoom({ omemoEligible: true })
+    useRoomRetryStore.getState().add(mockAccount, mockActiveRoom.jid, { id: 'lost-1', body: 'private words' })
+    mockSendMessage.mockRejectedValueOnce(new E2EEEncryptionRequiredError({ kind: 'muc', room: mockActiveRoom.jid, participants: [] }))
+    const restorePlatform = setPlatformForTesting({ shell: 'desktop', os: 'macos' })
+    const { unmount } = render(<RoomView />)
+    try {
+      expect(screen.getByText('private words')).toBeTruthy()
+      await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'chat.retry' })) })
+      expect(mockSendMessage).toHaveBeenCalledExactlyOnceWith(mockActiveRoom.jid, 'private words', { requireOmemoRoom: true })
+      expect(useToastStore.getState().toasts.map(toast => toast.message)).toContain('chat.encryption.sendBlockedEncryptionRequired')
+      expect(screen.getByText('private words')).toBeTruthy()
+      expect(liveRoomStore.getState().getDraft(mockActiveRoom.jid)).toBe('')
+
+      mockSendMessage.mockResolvedValueOnce('retried-id')
+      await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'chat.retry' })) })
+      expect(mockSendMessage).toHaveBeenLastCalledWith(mockActiveRoom.jid, 'private words', { requireOmemoRoom: true })
+      expect(screen.queryByText('private words')).toBeNull()
+      expect(useRoomRetryStore.getState().retries).toEqual({})
+    } finally {
+      restorePlatform()
+      unmount()
+      useRoomRetryStore.setState({ retries: {} })
+      mockAccount = null
+    }
+  })
+
+  // A retry takes the same room check as any protected send, so a paused room holds the text.
+  it('holds kept protected text while the room check pauses sending', async () => {
+    mockAccount = 'me@example.com'
+    mockActiveRoom = createRoom({ omemoEligible: true })
+    useRoomRetryStore.getState().add(mockAccount, mockActiveRoom.jid, { id: 'lost-1', body: 'private words' })
+    setRoomOmemo(mockAccount, mockActiveRoom.jid, true)
+    const ready = mockClient.e2ee.resolveOmemoRoomDevices
+    const mixed = vi.fn(async () => ({
+      ...await ready(),
+      devices: [{ jid: 'alice@example.com', deviceId: 7, version: 'legacy', trust: 'verified' },
+        { jid: 'alice@example.com', deviceId: 8, version: 'omemo2', trust: 'verified' }],
+    }))
+    mockClient.e2ee.resolveOmemoRoomDevices = mixed
+    const restorePlatform = setPlatformForTesting({ shell: 'desktop', os: 'macos' })
+    const { unmount } = render(<RoomView />)
+    try {
+      await waitFor(() => expect(mixed).toHaveBeenCalled())
+      await act(async () => {})
+      const retry = screen.getByRole('button', { name: 'chat.retry' }) as HTMLButtonElement
+      expect(retry.disabled).toBe(true)
+      await act(async () => { fireEvent.click(retry) })
+      expect(mockSendMessage).not.toHaveBeenCalled()
+      expect(screen.getByText('private words')).toBeTruthy()
+    } finally {
+      restorePlatform()
+      unmount()
+      mockClient.e2ee.resolveOmemoRoomDevices = ready
+      setRoomOmemo(mockAccount, mockActiveRoom.jid, false)
+      useRoomRetryStore.setState({ retries: {} })
+      mockAccount = null
+    }
+  })
+
+  // A retry under way outlasts the room view that began it, so reopening the room cannot send the
+  // text a second time, and a refused retry still leaves the text for a later try.
+  it('sends kept text once across leaving and reopening the room, and keeps it when refused', async () => {
+    const { E2EEEncryptionRequiredError } = await vi.importActual<typeof import('@fluux/sdk')>('@fluux/sdk')
+    mockAccount = 'me@example.com'
+    mockActiveRoom = createRoom({ omemoEligible: true })
+    useRoomRetryStore.getState().add(mockAccount, mockActiveRoom.jid, { id: 'lost-1', body: 'private words' })
+    let refuse: (err: unknown) => void = () => {}
+    mockSendMessage.mockImplementationOnce(() => new Promise((_resolve, reject) => { refuse = reject }))
+    const restorePlatform = setPlatformForTesting({ shell: 'desktop', os: 'macos' })
+    const first = render(<RoomView />)
+    let second: ReturnType<typeof render> | undefined
+    try {
+      await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'chat.retry' })) })
+      first.unmount()
+      second = render(<RoomView />)
+      await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'chat.retry' })) })
+      expect(mockSendMessage).toHaveBeenCalledTimes(1)
+      await act(async () => { refuse(new E2EEEncryptionRequiredError({ kind: 'muc', room: mockActiveRoom!.jid, participants: [] })) })
+      expect(screen.getByText('private words')).toBeTruthy()
+      expect((screen.getByRole('button', { name: 'chat.retry' }) as HTMLButtonElement).disabled).toBe(false)
+    } finally {
+      restorePlatform()
+      second?.unmount()
+      useRoomRetryStore.setState({ retries: {} })
+      mockAccount = null
+    }
+  })
+
+  // A toast reports newly kept text only while the notice is out of sight: at compact width the
+  // member list covers the room, which stays mounted.
+  it('reports its notice of kept text on screen only while the member list leaves the room uncovered', () => {
+    mockAccount = 'me@example.com'
+    mockActiveRoom = createRoom({ omemoEligible: true, occupantsList: [createOccupant({ nick: 'Alice' })] })
+    useRoomRetryStore.getState().add(mockAccount, mockActiveRoom.jid, { id: 'lost-1', body: 'private words' })
+    const { rerender, unmount } = render(<RoomView showOccupants covered />)
+    try {
+      expect(roomRetriesShown(mockAccount, mockActiveRoom.jid)).toBe(false)
+      rerender(<RoomView showOccupants covered={false} />)
+      expect(screen.getAllByText('private words')).toHaveLength(1)
+      expect(roomRetriesShown(mockAccount, mockActiveRoom.jid)).toBe(true)
+    } finally {
+      unmount()
+      useRoomRetryStore.setState({ retries: {} })
+      mockAccount = null
+    }
+  })
+
+  // Like a public reply, a retry goes to the whole room, so the whisper composer does not offer it.
+  // While the notice can show kept text, it alone reports newly kept text.
+  it('offers kept room text, and reports its notice on screen, only while not whispering', () => {
+    mockAccount = 'me@example.com'
+    mockActiveRoom = createRoom({ omemoEligible: true, occupantsList: [createOccupant({ nick: 'Alice' })] })
+    useRoomRetryStore.getState().add(mockAccount, mockActiveRoom.jid, { id: 'lost-1', body: 'private words' })
+    const { unmount } = render(<RoomView showOccupants />)
+    let mounted = true
+    try {
+      expect(roomRetriesShown(mockAccount, mockActiveRoom.jid)).toBe(true)
+      fireEvent.click(screen.getByRole('button', { name: 'Whisper to Alice' }))
+      expect(screen.queryByText('private words')).toBeNull()
+      expect(screen.queryByRole('button', { name: 'chat.retry' })).toBeNull()
+      expect(roomRetriesShown(mockAccount, mockActiveRoom.jid)).toBe(false)
+      fireEvent.keyDown(screen.getByTestId('message-input'), { key: 'Escape' })
+      expect(screen.getByText('private words')).toBeTruthy()
+      expect(screen.getByRole('button', { name: 'chat.retry' })).toBeTruthy()
+      expect(roomRetriesShown(mockAccount, mockActiveRoom.jid)).toBe(true)
+      unmount()
+      mounted = false
+      expect(roomRetriesShown(mockAccount, mockActiveRoom.jid)).toBe(false)
+    } finally {
+      if (mounted) unmount()
+      useRoomRetryStore.setState({ retries: {} })
+      mockAccount = null
+    }
+  })
+
+  // Private room OMEMO is documented for desktops only, although phones register OMEMO for one-to-one chats.
+  it.each([
+    { shell: 'desktop', os: 'macos', offered: true },
+    { shell: 'mobile', os: 'ios', offered: false },
+    { shell: 'web', os: 'macos', offered: false },
+  ] as const)('shows room protection on $shell: $offered', async ({ offered, ...host }) => {
+    mockAccount = 'me@example.com'
+    mockActiveRoom = createRoom({ omemoEligible: true })
+    const restorePlatform = setPlatformForTesting(host)
+    const { unmount } = render(<RoomView />)
+    try {
+      expect(!!screen.queryByRole('button', { name: /OMEMO/ })).toBe(offered)
+    } finally {
+      restorePlatform()
+      unmount()
+      mockAccount = null
+    }
   })
 
   // Regression: the room send-highlight timer must not survive RoomView teardown.
@@ -928,6 +1144,40 @@ describe('RoomView', () => {
     expect(editor).toHaveValue('Unfinished correction')
     expect(mockSendMessage).not.toHaveBeenCalled()
     expect(mockSendCorrection).not.toHaveBeenCalled()
+  })
+
+  // A room correction goes out in cleartext, so a message sent encrypted keeps its text as sent.
+  it('offers neither the Edit action nor edit-last for a room message sent encrypted', async () => {
+    mockActiveRoom = createRoom()
+    mockActiveMessages = [createRoomMessage({
+      id: 'sealed-target', body: 'Sealed review note', isOutgoing: true, securityContext: { protocolId: 'omemo:2', trust: 'tofu' },
+    })]
+    const activeMessages = vi.spyOn(liveRoomStore.getState(), 'activeMessages').mockImplementation(() => mockActiveMessages)
+    try {
+      render(<RoomView />)
+      const row = screen.getByText('Sealed review note').closest('[data-message-id]') as HTMLElement
+      fireEvent.keyDown(document, { key: 'Tab' })
+      await waitFor(() => expect(row.querySelector('[data-message-toolbar]')).toBeInTheDocument())
+      expect(within(row).queryByTestId('icon-edit')).toBeNull()
+      fireEvent.click(screen.getByRole('button', { name: 'Edit last message' }))
+      expect(screen.getByTestId('message-composer')).not.toHaveAttribute('data-editing')
+      expect(mockSendCorrection).not.toHaveBeenCalled()
+    } finally {
+      activeMessages.mockRestore()
+    }
+  })
+
+  it('opens edit-last on a room message sent in cleartext', () => {
+    mockActiveRoom = createRoom()
+    mockActiveMessages = [createRoomMessage({ id: 'plain-target', body: 'Plain review note', isOutgoing: true })]
+    const activeMessages = vi.spyOn(liveRoomStore.getState(), 'activeMessages').mockImplementation(() => mockActiveMessages)
+    try {
+      render(<RoomView />)
+      fireEvent.click(screen.getByRole('button', { name: 'Edit last message' }))
+      expect(screen.getByTestId('message-composer')).toHaveAttribute('data-editing', 'plain-target')
+    } finally {
+      activeMessages.mockRestore()
+    }
   })
 
   it.each([false, true])('does not offer Reply on cached room history while joining=%s', async isJoining => {

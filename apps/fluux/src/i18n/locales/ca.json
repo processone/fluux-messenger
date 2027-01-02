@@ -273,6 +273,9 @@
                 "untrusted": "No és de confiança"
             },
             "notUsedReason": {
+                "new-key": "Clau nova de dispositiu",
+                "changed-key": "Ha canviat la clau d’identitat del dispositiu",
+                "returning-device": "Un dispositiu eliminat torna a aparèixer. El retorn no s’ha confirmat",
                 "awaiting-decision": "esperant la vostra decisió",
                 "distrusted": "no hi confieu",
                 "no-key": "el contacte ja no el publica",
@@ -283,6 +286,8 @@
             },
             "trustButton": "Confia en aquesta clau",
             "resetSession": "Reinicia la sessió",
+            "confirmRepair": "Repara la sessió",
+            "repairPrompt": "Vols intercanviar claus directament amb aquest dispositiu per iniciar una sessió nova? Els missatges il·legibles ho continuaran sent.",
             "resetSessionDone": "S’ha iniciat una sessió nova. Els missatges que no s’havien pogut obrir continuaran il·legibles.",
             "resetSessionFailed": "No s’ha pogut reiniciar la sessió. Comproveu la connexió i torneu-ho a provar.",
             "acceptDowngradeButton": "Permet la versió antiga d’OMEMO",
@@ -292,6 +297,15 @@
         "requestsHeading": "Sol·licituds"
     },
     "rooms": {
+        "omemoInfo": "Només text. El servidor veu els membres i les hores d’enviament.",
+        "omemoDisable": "Voleu desactivar l’OMEMO en aquesta sala en aquest dispositiu? Els missatges següents s’enviaran sense xifrar.",
+        "omemoProtocol": "Protocol d’enviament en aquest dispositiu",
+        "omemoAuto": "Automàtic",
+        "omemoMismatch": "Aquest dispositiu no admet la versió seleccionada.",
+        "omemoMixed": "Enviament en pausa perquè els dispositius requereixen versions diferents de l’OMEMO.",
+        "omemoIncomplete": "No s’ha pogut confirmar que tots els membres puguin rebre missatges xifrats.",
+        "omemoRetryKept": "{{room}}: Lliurament sense confirmar. Podeu tornar-ho a provar des de la sala.",
+        "deliveryUnconfirmed": "{{room}}: Lliurament sense confirmar",
         "moderationSpam": "Correu brossa: amaga de la conversa",
         "moderationSpamHint": "El motiu Spam amaga completament els missatges a Fluux. Amb un altre motiu o sense motiu, es conserva un avís de missatge suprimit.",
         "bulkModerationSender": "Suprimeix diversos missatges de {{nick}}…",
@@ -711,6 +725,7 @@
         "forwardDestination": "Xat o sala",
         "forwardChoose": "Tria un xat o una sala",
         "forwardUnavailable": "Destinació no disponible",
+        "forwardOmemoRoom": "Els enllaços i els fitxers no es poden reenviar a una sala amb l’OMEMO activat.",
         "forwardComment": "Comentari (opcional)",
         "forwardSend": "Envia",
         "forwardSending": "S'està enviant…",
@@ -1235,7 +1250,7 @@
                     "localFileExplanation": "La clau es desa en un fitxer protegit pels permisos de Linux, no a l’anell de claus del sistema."
                 },
                 "eraseAction": "Esborra les dades locals d’OMEMO",
-                "eraseWarning": "Això esborra definitivament les claus, les sessions i les decisions de confiança d’aquest compte en aquest dispositiu. Podries perdre accés a missatges no llegits.",
+                "eraseWarning": "Això esborra definitivament les claus, les sessions i les decisions de confiança d’aquest compte en aquest dispositiu. Els missatges xifrats només per a aquest dispositiu poden quedar il·legibles per sempre.",
                 "erased": "S’han esborrat les dades locals d’OMEMO d’aquest compte.",
                 "eraseFailed": "No s’han pogut esborrar les dades locals d’OMEMO d’aquest compte."
             },
@@ -1282,6 +1297,7 @@
             "statusLabel": "Estat",
             "statusWaitingOnline": "Esperant la connexió...",
             "statusGenerating": "S'està generant la vostra clau...",
+            "statusChecking": "S'està cercant la vostra clau...",
             "statusReady": "La vostra clau està a punt i publicada.",
             "unlockDialogRestoreTitle": "Restaurar el xifratge d'extrem a extrem",
             "unlockDialogRestoreBody": "Introdueix la teva frase de contrasenya existent per restaurar la teva clau en aquest dispositiu des de la còpia de seguretat del servidor.",
@@ -1361,7 +1377,11 @@
             "recoveryPreviewInvalid": "No s’ha pogut verificar la previsualització de la còpia. No s’ha confirmat cap clau.",
             "recoveryErrorDetails": "Detalls tècnics",
             "recoveryFailed": "No s’ha pogut restaurar la còpia de seguretat.",
+            "storeMissing": "Falten les dades de confiança locals. Restaureu-les i torneu-ho a provar.",
+            "resetTrust": "Restableix la confiança local",
+            "resetTrustWarning": "Les claus rebutjades podrien tornar a rebre els vostres missatges. La clau privada no canviarà.",
             "keychainRetry": {
+                "locked": "Fluux no pot accedir al clauer del macOS. Desbloquegeu-lo i torneu-ho a provar.",
                 "title": "Avançat: tornar a preguntar al clauer",
                 "body": "El macOS ha denegat l’accés a aquesta clau al clauer, així que la clau continua bloquejada. Si no tens cap còpia de seguretat, pots tornar a preguntar al macOS una vegada més. El macOS pot demanar la contrasenya del clauer d’inici de sessió, que pot ser una contrasenya anterior d’aquest Mac.",
                 "backupHint": "Si tens un codi o un fitxer de còpia de seguretat, fes servir «{{action}}» en lloc d’això.",
@@ -1593,6 +1613,9 @@
         "logOut": "Tanca sessió",
         "logoutConfirm": "Segur que vols desconnectar-te?",
         "disconnect": "Desconnecta",
+        "omemoCacheWarning": "En buidar la memòria cau, alguns missatges xifrats poden quedar il·legibles per sempre en aquest dispositiu. Es conservaran les claus OMEMO.",
+        "removeOmemoDevice": "Retira també aquest dispositiu de les llistes OMEMO del servidor i esborra’n les claus",
+        "omemoLogoutFailed": "No s’ha completat la supressió d’OMEMO. Comprova la connexió i torna-ho a provar.",
         "cleanLocalData": "Neteja dades locals (missatges, memòria cau)"
     },
     "changelog": {
