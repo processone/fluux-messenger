@@ -918,7 +918,8 @@
                     "senderKeyMissing": "Ključ pošiljatelja nije spremljen — potpis nije provjeren",
                     "signerNotAccepted": "Potpis je potvrđen, ali ključ potpisnika nije među prihvaćenima",
                     "recheckFailed": "Ponovna provjera nije uspjela",
-                    "signatureMissing": "Poruka ne sadrži potpis"
+                    "signcryptSignatureFailed": "Provjera potpisa ključem pošiljatelja nije uspjela",
+                    "signcryptSignatureMissing": "Poruka ne sadrži potpis"
                 }
             },
             "couldNotDecryptKeyUnavailable": "Šifrirano ključem koji ovaj uređaj nema",

@@ -23,17 +23,33 @@ describe('formatSecurityTooltip', () => {
     expect(formatSecurityTooltip(i18n.t, { protocolId: 'other:1', trust: 'tofu' })).toBe('Encrypted · other:1 · trusted')
   })
 
+  const shown = (lng: string, notes: string[]) =>
+    formatSecurityTooltip(i18n.getFixedT(lng), { protocolId: 'openpgp', trust: 'untrusted', notes }).split('\n').slice(1)
+
   it('words a failed signature and an unchecked one in the reader language', () => {
-    const notes = ['Signature did not verify', 'Sender key not cached — signature not checked']
-    const shown = (lng: string) => formatSecurityTooltip(i18n.getFixedT(lng), { protocolId: 'openpgp', trust: 'untrusted', notes }).split('\n').slice(1)
-    expect(shown('en')).toEqual(notes)
-    expect(shown('fr')).toEqual(['La vérification de la signature a échoué', "Clé de l'expéditeur non enregistrée — signature non vérifiée"])
+    expect(shown('fr', ['Signature did not verify', 'Sender key not cached — signature not checked']))
+      .toEqual(['La vérification de la signature a échoué', "Clé de l'expéditeur non enregistrée — signature non vérifiée"])
+  })
+
+  it('keeps every note as written in English', () => {
+    const notes = [
+      'Could not decrypt', 'Could not decrypt (malformed)', 'Could not decrypt (not-addressed)',
+      'Could not decrypt (session needs repair)', 'Signature did not verify', 'Signature did not verify against sender key',
+      'Sender key not cached — signature not checked', 'Signature verified but signer is not in the eligible key set',
+      'Re-verification failed', 'SequoiaPgpPlugin: signcrypt message contains no signature',
+      'WebOpenPGPPlugin: signcrypt signature did not verify against available sender key',
+    ]
+    expect(shown('en', notes)).toEqual(notes)
+    // The same notes are all translated for other readers.
+    expect(shown('fr', notes).filter((note, i) => note === notes[i])).toEqual([])
   })
 
   it.each([
-    ['SequoiaPgpPlugin: signcrypt message contains no signature', 'Le message ne contient aucune signature'],
-    ['IPC timeout after 30 s', 'IPC timeout after 30 s'],
+    ['WebOpenPGPPlugin: signcrypt message contains no signature', 'WebOpenPGPPlugin: Le message ne contient aucune signature'],
+    // Another producer's message is not ours to reword, even when it ends like one of our notes.
+    ['Archive: Could not decrypt', 'Archive: Could not decrypt'],
+    ['Archive: signcrypt message contains no signature', 'Archive: signcrypt message contains no signature'],
   ])('shows the error note "%s" as "%s"', (note, expected) => {
-    expect(formatSecurityTooltip(i18n.getFixedT('fr'), { protocolId: 'openpgp', trust: 'rejected', notes: [note] }).split('\n')[1]).toBe(expected)
+    expect(shown('fr', [note])).toEqual([expected])
   })
 })

@@ -924,7 +924,8 @@
                     "senderKeyMissing": "Iċ-ċavetta tal-mittent mhix maħżuna — il-firma ma ġietx iċċekkjata",
                     "signerNotAccepted": "Il-firma ġiet ivverifikata, iżda ċ-ċavetta tal-firmatarju mhix fost dawk aċċettati",
                     "recheckFailed": "Il-verifika mill-ġdid falliet",
-                    "signatureMissing": "Il-messaġġ ma fih l-ebda firma"
+                    "signcryptSignatureFailed": "Il-verifika tal-firma biċ-ċavetta tal-mittent falliet",
+                    "signcryptSignatureMissing": "Il-messaġġ ma fih l-ebda firma"
                 }
             },
             "couldNotDecryptKeyUnavailable": "Ikkriptat b'ċavetta li dan l-apparat ma għandux",

@@ -927,7 +927,8 @@
                     "senderKeyMissing": "مفتاح المرسل غير محفوظ — لم يُفحص التوقيع",
                     "signerNotAccepted": "تم التحقق من التوقيع، لكن مفتاح الموقّع ليس ضمن المفاتيح المقبولة",
                     "recheckFailed": "فشلت إعادة التحقق",
-                    "signatureMissing": "لا تحتوي الرسالة على توقيع"
+                    "signcryptSignatureFailed": "فشل التحقق من التوقيع باستخدام مفتاح المرسل",
+                    "signcryptSignatureMissing": "لا تحتوي الرسالة على توقيع"
                 }
             },
             "couldNotDecryptKeyUnavailable": "مشفَّرة بمفتاح لا يملكه هذا الجهاز",

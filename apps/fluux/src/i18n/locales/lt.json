@@ -920,7 +920,8 @@
                     "senderKeyMissing": "Siuntėjo raktas neįrašytas — parašas netikrintas",
                     "signerNotAccepted": "Parašas patvirtintas, bet pasirašiusiojo rakto nėra tarp priimtinų",
                     "recheckFailed": "Pakartotinis patikrinimas nepavyko",
-                    "signatureMissing": "Žinutėje nėra parašo"
+                    "signcryptSignatureFailed": "Parašo patikrinti siuntėjo raktu nepavyko",
+                    "signcryptSignatureMissing": "Žinutėje nėra parašo"
                 }
             },
             "couldNotDecryptKeyUnavailable": "Užšifruota raktu, kurio šis įrenginys neturi",

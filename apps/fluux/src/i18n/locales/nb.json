@@ -916,7 +916,8 @@
                     "senderKeyMissing": "Avsenderens nøkkel er ikke lagret — signaturen er ikke kontrollert",
                     "signerNotAccepted": "Signaturen er verifisert, men underskriverens nøkkel er ikke blant de godkjente",
                     "recheckFailed": "Ny verifisering mislyktes",
-                    "signatureMissing": "Meldingen inneholder ingen signatur"
+                    "signcryptSignatureFailed": "Verifisering av signaturen med avsenderens nøkkel mislyktes",
+                    "signcryptSignatureMissing": "Meldingen inneholder ingen signatur"
                 }
             },
             "couldNotDecryptKeyUnavailable": "Kryptert med en nøkkel denne enheten ikke har",

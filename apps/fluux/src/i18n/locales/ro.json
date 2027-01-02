@@ -920,7 +920,8 @@
                     "senderKeyMissing": "Cheia expeditorului nu este salvată — semnătura nu a fost verificată",
                     "signerNotAccepted": "Semnătură verificată, dar cheia semnatarului nu se află printre cele acceptate",
                     "recheckFailed": "Reverificarea a eșuat",
-                    "signatureMissing": "Mesajul nu conține nicio semnătură"
+                    "signcryptSignatureFailed": "Verificarea semnăturii cu cheia expeditorului a eșuat",
+                    "signcryptSignatureMissing": "Mesajul nu conține nicio semnătură"
                 }
             },
             "couldNotDecryptKeyUnavailable": "Criptat cu o cheie pe care acest dispozitiv nu o are",

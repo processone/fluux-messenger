@@ -921,7 +921,8 @@
                     "senderKeyMissing": "Chave do remetente não guardada — assinatura não verificada",
                     "signerNotAccepted": "Assinatura verificada, mas a chave do signatário não está entre as aceites",
                     "recheckFailed": "A nova verificação falhou",
-                    "signatureMissing": "A mensagem não contém nenhuma assinatura"
+                    "signcryptSignatureFailed": "A verificação da assinatura com a chave do remetente falhou",
+                    "signcryptSignatureMissing": "A mensagem não contém nenhuma assinatura"
                 }
             },
             "couldNotDecryptKeyUnavailable": "Cifrado com uma chave que este dispositivo não tem",

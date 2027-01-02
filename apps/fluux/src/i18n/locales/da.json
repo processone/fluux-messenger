@@ -916,7 +916,8 @@
                     "senderKeyMissing": "Afsenderens nøgle er ikke gemt — signaturen er ikke kontrolleret",
                     "signerNotAccepted": "Signaturen er verificeret, men underskriverens nøgle er ikke blandt de godkendte",
                     "recheckFailed": "Ny verificering mislykkedes",
-                    "signatureMissing": "Beskeden indeholder ingen signatur"
+                    "signcryptSignatureFailed": "Verificering af signaturen med afsenderens nøgle mislykkedes",
+                    "signcryptSignatureMissing": "Beskeden indeholder ingen signatur"
                 }
             },
             "couldNotDecryptKeyUnavailable": "Krypteret med en nøgle, som denne enhed ikke har",

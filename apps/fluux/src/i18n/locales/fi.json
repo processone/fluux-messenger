@@ -916,7 +916,8 @@
                     "senderKeyMissing": "Lähettäjän avainta ei ole tallennettu — allekirjoitusta ei tarkistettu",
                     "signerNotAccepted": "Allekirjoitus vahvistettu, mutta allekirjoittajan avain ei ole hyväksyttyjen joukossa",
                     "recheckFailed": "Uudelleenvahvistus epäonnistui",
-                    "signatureMissing": "Viestissä ei ole allekirjoitusta"
+                    "signcryptSignatureFailed": "Allekirjoituksen vahvistus lähettäjän avaimella epäonnistui",
+                    "signcryptSignatureMissing": "Viestissä ei ole allekirjoitusta"
                 }
             },
             "couldNotDecryptKeyUnavailable": "Salattu avaimella, jota tällä laitteella ei ole",

@@ -919,7 +919,8 @@
                     "senderKeyMissing": "Absenderschlüssel nicht gespeichert — Signatur nicht geprüft",
                     "signerNotAccepted": "Signatur bestätigt, aber der signierende Schlüssel gehört nicht zu den zulässigen",
                     "recheckFailed": "Erneute Prüfung fehlgeschlagen",
-                    "signatureMissing": "Die Nachricht enthält keine Signatur"
+                    "signcryptSignatureFailed": "Signaturprüfung mit dem Absenderschlüssel fehlgeschlagen",
+                    "signcryptSignatureMissing": "Die Nachricht enthält keine Signatur"
                 }
             },
             "couldNotDecryptKeyUnavailable": "Mit einem Schlüssel verschlüsselt, den dieses Gerät nicht hat",

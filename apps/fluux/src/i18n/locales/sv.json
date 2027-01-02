@@ -916,7 +916,8 @@
                     "senderKeyMissing": "Avsändarens nyckel är inte sparad — signaturen har inte kontrollerats",
                     "signerNotAccepted": "Signaturen är verifierad, men undertecknarens nyckel är inte bland de godkända",
                     "recheckFailed": "Den nya verifieringen misslyckades",
-                    "signatureMissing": "Meddelandet innehåller ingen signatur"
+                    "signcryptSignatureFailed": "Verifieringen av signaturen med avsändarens nyckel misslyckades",
+                    "signcryptSignatureMissing": "Meddelandet innehåller ingen signatur"
                 }
             },
             "couldNotDecryptKeyUnavailable": "Krypterat med en nyckel som den här enheten inte har",

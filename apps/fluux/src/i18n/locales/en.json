@@ -916,7 +916,8 @@
                     "senderKeyMissing": "Sender key not cached — signature not checked",
                     "signerNotAccepted": "Signature verified but signer is not in the eligible key set",
                     "recheckFailed": "Re-verification failed",
-                    "signatureMissing": "Message contains no signature"
+                    "signcryptSignatureFailed": "signcrypt signature did not verify against available sender key",
+                    "signcryptSignatureMissing": "signcrypt message contains no signature"
                 }
             },
             "couldNotDecryptKeyUnavailable": "Encrypted to a key this device doesn't have",

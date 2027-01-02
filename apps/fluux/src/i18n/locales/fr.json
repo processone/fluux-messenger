@@ -919,7 +919,8 @@
                     "senderKeyMissing": "Clé de l'expéditeur non enregistrée — signature non vérifiée",
                     "signerNotAccepted": "Signature vérifiée, mais la clé du signataire ne fait pas partie des clés acceptées",
                     "recheckFailed": "La nouvelle vérification a échoué",
-                    "signatureMissing": "Le message ne contient aucune signature"
+                    "signcryptSignatureFailed": "La vérification de la signature avec la clé de l'expéditeur a échoué",
+                    "signcryptSignatureMissing": "Le message ne contient aucune signature"
                 }
             },
             "couldNotDecryptKeyUnavailable": "Chiffré avec une clé que cet appareil ne possède pas",

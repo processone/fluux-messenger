@@ -916,7 +916,8 @@
                     "senderKeyMissing": "未保存发送者密钥 — 未检查签名",
                     "signerNotAccepted": "签名已验证，但签名者的密钥不在可接受的密钥之列",
                     "recheckFailed": "重新验证失败",
-                    "signatureMissing": "消息不包含签名"
+                    "signcryptSignatureFailed": "使用发送者密钥验证签名失败",
+                    "signcryptSignatureMissing": "消息不包含签名"
                 }
             },
             "couldNotDecryptKeyUnavailable": "使用本设备没有的密钥加密",

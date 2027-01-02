@@ -921,7 +921,8 @@
                     "senderKeyMissing": "Kľúč odosielateľa nie je uložený — podpis nebol skontrolovaný",
                     "signerNotAccepted": "Podpis bol overený, ale kľúč podpisujúceho nepatrí medzi prijímané",
                     "recheckFailed": "Opätovné overenie zlyhalo",
-                    "signatureMissing": "Správa neobsahuje podpis"
+                    "signcryptSignatureFailed": "Overenie podpisu kľúčom odosielateľa zlyhalo",
+                    "signcryptSignatureMissing": "Správa neobsahuje podpis"
                 }
             },
             "couldNotDecryptKeyUnavailable": "Zašifrované kľúčom, ktorý toto zariadenie nemá",

@@ -916,7 +916,8 @@
                     "senderKeyMissing": "Lykill sendanda er ekki vistaður — undirskriftin var ekki athuguð",
                     "signerNotAccepted": "Undirskriftin er staðfest en lykill undirritanda er ekki meðal samþykktra lykla",
                     "recheckFailed": "Endurstaðfesting mistókst",
-                    "signatureMissing": "Skilaboðin innihalda enga undirskrift"
+                    "signcryptSignatureFailed": "Staðfesting undirskriftar með lykli sendanda mistókst",
+                    "signcryptSignatureMissing": "Skilaboðin innihalda enga undirskrift"
                 }
             },
             "couldNotDecryptKeyUnavailable": "Dulkóðað með lykli sem þetta tæki hefur ekki",

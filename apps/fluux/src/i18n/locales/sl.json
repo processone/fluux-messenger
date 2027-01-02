@@ -922,7 +922,8 @@
                     "senderKeyMissing": "Ključ pošiljatelja ni shranjen — podpis ni bil preverjen",
                     "signerNotAccepted": "Podpis je potrjen, vendar ključ podpisnika ni med sprejetimi",
                     "recheckFailed": "Ponovno preverjanje ni uspelo",
-                    "signatureMissing": "Sporočilo ne vsebuje podpisa"
+                    "signcryptSignatureFailed": "Preverjanje podpisa s ključem pošiljatelja ni uspelo",
+                    "signcryptSignatureMissing": "Sporočilo ne vsebuje podpisa"
                 }
             },
             "couldNotDecryptKeyUnavailable": "Šifrirano s ključem, ki ga ta naprava nima",

@@ -916,7 +916,8 @@
                     "senderKeyMissing": "Sleutel van de afzender niet opgeslagen — handtekening niet gecontroleerd",
                     "signerNotAccepted": "Handtekening geverifieerd, maar de sleutel van de ondertekenaar hoort niet bij de toegestane sleutels",
                     "recheckFailed": "Nieuwe verificatie mislukt",
-                    "signatureMissing": "Het bericht bevat geen handtekening"
+                    "signcryptSignatureFailed": "Verificatie van de handtekening met de sleutel van de afzender mislukt",
+                    "signcryptSignatureMissing": "Het bericht bevat geen handtekening"
                 }
             },
             "couldNotDecryptKeyUnavailable": "Versleuteld met een sleutel die dit apparaat niet heeft",

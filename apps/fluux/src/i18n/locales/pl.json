@@ -922,7 +922,8 @@
                     "senderKeyMissing": "Klucz nadawcy nie jest zapisany — podpis nie został sprawdzony",
                     "signerNotAccepted": "Podpis zweryfikowany, ale klucz podpisującego nie należy do akceptowanych",
                     "recheckFailed": "Ponowna weryfikacja nie powiodła się",
-                    "signatureMissing": "Wiadomość nie zawiera podpisu"
+                    "signcryptSignatureFailed": "Weryfikacja podpisu kluczem nadawcy nie powiodła się",
+                    "signcryptSignatureMissing": "Wiadomość nie zawiera podpisu"
                 }
             },
             "couldNotDecryptKeyUnavailable": "Zaszyfrowano kluczem, którego to urządzenie nie posiada",

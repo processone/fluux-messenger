@@ -922,7 +922,8 @@
                     "senderKeyMissing": "Klíč odesílatele není uložen — podpis nebyl zkontrolován",
                     "signerNotAccepted": "Podpis byl ověřen, ale klíč podepisujícího nepatří mezi přijímané",
                     "recheckFailed": "Opětovné ověření selhalo",
-                    "signatureMissing": "Zpráva neobsahuje podpis"
+                    "signcryptSignatureFailed": "Ověření podpisu klíčem odesílatele selhalo",
+                    "signcryptSignatureMissing": "Zpráva neobsahuje podpis"
                 }
             },
             "couldNotDecryptKeyUnavailable": "Zašifrováno klíčem, který toto zařízení nemá",

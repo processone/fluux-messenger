@@ -918,7 +918,8 @@
                     "senderKeyMissing": "Saatja võti pole salvestatud — allkirja ei kontrollitud",
                     "signerNotAccepted": "Allkiri on kinnitatud, kuid allkirjastaja võti pole lubatud võtmete seas",
                     "recheckFailed": "Uus kontroll ebaõnnestus",
-                    "signatureMissing": "Sõnumis pole allkirja"
+                    "signcryptSignatureFailed": "Allkirja kontroll saatja võtmega ebaõnnestus",
+                    "signcryptSignatureMissing": "Sõnumis pole allkirja"
                 }
             },
             "couldNotDecryptKeyUnavailable": "Krüpteeritud võtmega, mida sellel seadmel pole",

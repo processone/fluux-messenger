@@ -916,7 +916,8 @@
                     "senderKeyMissing": "A feladó kulcsa nincs tárolva — az aláírás nincs ellenőrizve",
                     "signerNotAccepted": "Az aláírás érvényes, de az aláíró kulcsa nincs az elfogadottak között",
                     "recheckFailed": "Az újbóli ellenőrzés sikertelen",
-                    "signatureMissing": "Az üzenet nem tartalmaz aláírást"
+                    "signcryptSignatureFailed": "Az aláírás ellenőrzése a feladó kulcsával sikertelen",
+                    "signcryptSignatureMissing": "Az üzenet nem tartalmaz aláírást"
                 }
             },
             "couldNotDecryptKeyUnavailable": "Olyan kulccsal titkosítva, amellyel ez az eszköz nem rendelkezik",

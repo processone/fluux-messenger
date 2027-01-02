@@ -921,7 +921,8 @@
                     "senderKeyMissing": "Chiave del mittente non salvata — firma non controllata",
                     "signerNotAccepted": "Firma verificata, ma la chiave del firmatario non è tra quelle accettate",
                     "recheckFailed": "La nuova verifica non è riuscita",
-                    "signatureMissing": "Il messaggio non contiene alcuna firma"
+                    "signcryptSignatureFailed": "La verifica della firma con la chiave del mittente non è riuscita",
+                    "signcryptSignatureMissing": "Il messaggio non contiene alcuna firma"
                 }
             },
             "couldNotDecryptKeyUnavailable": "Cifrato con una chiave che questo dispositivo non ha",

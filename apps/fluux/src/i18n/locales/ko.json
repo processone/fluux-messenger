@@ -916,7 +916,8 @@
                     "senderKeyMissing": "발신자의 키가 저장되지 않음 — 서명을 확인하지 않음",
                     "signerNotAccepted": "서명은 검증되었지만 서명자의 키가 허용된 키에 포함되지 않음",
                     "recheckFailed": "재검증 실패",
-                    "signatureMissing": "메시지에 서명이 없음"
+                    "signcryptSignatureFailed": "발신자의 키로 서명 검증 실패",
+                    "signcryptSignatureMissing": "메시지에 서명이 없음"
                 }
             },
             "couldNotDecryptKeyUnavailable": "이 기기에 없는 키로 암호화됨",

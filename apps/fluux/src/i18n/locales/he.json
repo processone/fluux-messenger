@@ -919,7 +919,8 @@
                     "senderKeyMissing": "מפתח השולח לא שמור — החתימה לא נבדקה",
                     "signerNotAccepted": "החתימה אומתה, אך מפתח החותם אינו בין המפתחות המקובלים",
                     "recheckFailed": "האימות החוזר נכשל",
-                    "signatureMissing": "ההודעה אינה מכילה חתימה"
+                    "signcryptSignatureFailed": "אימות החתימה מול מפתח השולח נכשל",
+                    "signcryptSignatureMissing": "ההודעה אינה מכילה חתימה"
                 }
             },
             "couldNotDecryptKeyUnavailable": "מוצפן במפתח שאין במכשיר הזה",

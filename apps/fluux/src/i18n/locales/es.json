@@ -920,7 +920,8 @@
                     "senderKeyMissing": "Clave del remitente no guardada — firma no comprobada",
                     "signerNotAccepted": "Firma verificada, pero la clave del firmante no está entre las admitidas",
                     "recheckFailed": "Falló la nueva verificación",
-                    "signatureMissing": "El mensaje no contiene ninguna firma"
+                    "signcryptSignatureFailed": "La firma no superó la verificación con la clave del remitente",
+                    "signcryptSignatureMissing": "El mensaje no contiene ninguna firma"
                 }
             },
             "couldNotDecryptKeyUnavailable": "Cifrado con una clave que este dispositivo no tiene",

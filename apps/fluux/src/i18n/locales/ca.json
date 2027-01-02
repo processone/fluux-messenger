@@ -920,7 +920,8 @@
                     "senderKeyMissing": "Clau del remitent no desada — signatura no comprovada",
                     "signerNotAccepted": "Signatura verificada, però la clau del signant no és entre les acceptades",
                     "recheckFailed": "Ha fallat la nova verificació",
-                    "signatureMissing": "El missatge no conté cap signatura"
+                    "signcryptSignatureFailed": "La signatura no ha superat la verificació amb la clau del remitent",
+                    "signcryptSignatureMissing": "El missatge no conté cap signatura"
                 }
             },
             "couldNotDecryptKeyUnavailable": "Xifrat amb una clau que aquest dispositiu no té",

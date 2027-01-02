@@ -919,7 +919,8 @@
                     "senderKeyMissing": "Sūtītāja atslēga nav saglabāta — paraksts nav pārbaudīts",
                     "signerNotAccepted": "Paraksts ir apstiprināts, bet parakstītāja atslēga nav starp pieņemtajām",
                     "recheckFailed": "Atkārtota pārbaude neizdevās",
-                    "signatureMissing": "Ziņojumā nav paraksta"
+                    "signcryptSignatureFailed": "Paraksta pārbaude ar sūtītāja atslēgu neizdevās",
+                    "signcryptSignatureMissing": "Ziņojumā nav paraksta"
                 }
             },
             "couldNotDecryptKeyUnavailable": "Šifrēts ar atslēgu, kuras šai ierīcei nav",

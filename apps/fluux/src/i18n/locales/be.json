@@ -920,7 +920,8 @@
                     "senderKeyMissing": "Ключ адпраўніка не захаваны — подпіс не правераны",
                     "signerNotAccepted": "Подпіс правераны, але ключ падпісанта не ўваходзіць у лік дапушчальных",
                     "recheckFailed": "Паўторная праверка не ўдалася",
-                    "signatureMissing": "Паведамленне не мае подпісу"
+                    "signcryptSignatureFailed": "Праверка подпісу ключом адпраўніка не пройдзена",
+                    "signcryptSignatureMissing": "Паведамленне не мае подпісу"
                 }
             },
             "couldNotDecryptKeyUnavailable": "Зашыфравана ключом, якога няма на гэтай прыладзе",
