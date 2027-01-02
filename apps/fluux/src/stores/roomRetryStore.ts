@@ -72,24 +72,27 @@ export const useRoomRetryStore = create<RoomRetryState>((set, get) => ({
 }))
 
 // Not in the store's state: nothing renders from it, and the failure handler reads it only when the text arrives.
-const shownNotices = new Map<string, number>()
+// A mounted room can still be out of sight, under the compact member list or behind a loading pane; the
+// layout then makes it inert or hidden, so that is read when the text arrives.
+const shownNotices = new Map<string, Set<Element>>()
 
-/** Marks a room's notice of kept text as on screen, until the returned release runs. */
-export function showRoomRetries(account: string, room: string): () => void {
+/** Registers where a room's notice of kept text shows, until the returned release runs. */
+export function showRoomRetries(account: string, room: string, place: Element): () => void {
   const key = roomRetryKey(account, room)
-  shownNotices.set(key, (shownNotices.get(key) ?? 0) + 1)
-  let released = false
+  const places = shownNotices.get(key) ?? new Set<Element>()
+  places.add(place)
+  shownNotices.set(key, places)
   return () => {
-    if (released) return
-    released = true
-    const left = (shownNotices.get(key) ?? 1) - 1
-    if (left > 0) shownNotices.set(key, left)
-    else shownNotices.delete(key)
+    places.delete(place)
+    if (places.size === 0 && shownNotices.get(key) === places) shownNotices.delete(key)
   }
 }
 
 export function roomRetriesShown(account: string, room: string): boolean {
-  return shownNotices.has(roomRetryKey(account, room))
+  for (const place of shownNotices.get(roomRetryKey(account, room)) ?? []) {
+    if (place.isConnected && !place.closest('[inert], [aria-hidden="true"]')) return true
+  }
+  return false
 }
 
 export function selectRoomRetries(account: string | null, room: string) {

@@ -843,8 +843,27 @@ describe('RoomView', () => {
     }
   })
 
+  // A toast reports newly kept text only while the notice is out of sight: at compact width the
+  // member list covers the room, which stays mounted.
+  it('reports its notice of kept text on screen only while the member list leaves the room uncovered', () => {
+    mockAccount = 'me@example.com'
+    mockActiveRoom = createRoom({ omemoEligible: true, occupantsList: [createOccupant({ nick: 'Alice' })] })
+    useRoomRetryStore.getState().add(mockAccount, mockActiveRoom.jid, { id: 'lost-1', body: 'private words' })
+    const { rerender, unmount } = render(<RoomView showOccupants covered />)
+    try {
+      expect(roomRetriesShown(mockAccount, mockActiveRoom.jid)).toBe(false)
+      rerender(<RoomView showOccupants covered={false} />)
+      expect(screen.getAllByText('private words')).toHaveLength(1)
+      expect(roomRetriesShown(mockAccount, mockActiveRoom.jid)).toBe(true)
+    } finally {
+      unmount()
+      useRoomRetryStore.setState({ retries: {} })
+      mockAccount = null
+    }
+  })
+
   // Like a public reply, a retry goes to the whole room, so the whisper composer does not offer it.
-  // While the notice can show kept text, it alone reports newly kept text (review of the retry toast).
+  // While the notice can show kept text, it alone reports newly kept text.
   it('offers kept room text, and reports its notice on screen, only while not whispering', () => {
     mockAccount = 'me@example.com'
     mockActiveRoom = createRoom({ omemoEligible: true, occupantsList: [createOccupant({ nick: 'Alice' })] })

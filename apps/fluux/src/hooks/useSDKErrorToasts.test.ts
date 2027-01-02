@@ -85,21 +85,46 @@ describe('useSDKErrorToasts', () => {
     expect(mockAddToast.mock.calls.flat().join(' ')).not.toContain('private words')
   })
 
-  // Review of the retry toast: the room's notice, with Retry beside the text, is then the only report.
+  // The room's notice, with Retry beside the text, is then the only report.
   it('leaves kept text to the room notice while that notice is on screen', () => {
     renderHook(() => useSDKErrorToasts())
     const callback = mockSubscribe.mock.calls.find(([name]) => name === 'room:omemo-retry-required')![1]
-    const release = showRoomRetries('me@example.com', room)
+    const place = document.body.appendChild(document.createElement('div'))
+    const release = showRoomRetries('me@example.com', room, place)
     try {
       callback({ roomJid: room, id: 'm1', body: 'private words' })
       callback({ roomJid: room, id: 'm2' })
     } finally {
       release()
+      place.remove()
     }
     expect(useRoomRetryStore.getState().retries).toEqual({ [roomRetryKey('me@example.com', room)]: [{ id: 'm1', body: 'private words' }] })
     expect(mockAddToast).toHaveBeenCalledExactlyOnceWith('error', 'team: Delivery unconfirmed')
     callback({ roomJid: room, id: 'm3', body: 'later words' })
     expect(mockAddToast).toHaveBeenLastCalledWith('error', 'team: Delivery unconfirmed. You can retry it from the room.')
+  })
+
+  // At compact width the member list covers the still-mounted room, which the layout makes inert and hidden.
+  it('names the room while its notice is covered, and leaves the text to the notice once uncovered', () => {
+    renderHook(() => useSDKErrorToasts())
+    const callback = mockSubscribe.mock.calls.find(([name]) => name === 'room:omemo-retry-required')![1]
+    const roomPane = document.body.appendChild(document.createElement('div'))
+    roomPane.setAttribute('inert', '')
+    roomPane.setAttribute('aria-hidden', 'true')
+    const release = showRoomRetries('me@example.com', room, roomPane.appendChild(document.createElement('div')))
+    try {
+      callback({ roomJid: room, id: 'm1', body: 'private words' })
+      expect(mockAddToast).toHaveBeenCalledExactlyOnceWith('error', 'team: Delivery unconfirmed. You can retry it from the room.')
+      roomPane.removeAttribute('inert')
+      roomPane.removeAttribute('aria-hidden')
+      callback({ roomJid: room, id: 'm2', body: 'later words' })
+    } finally {
+      release()
+      roomPane.remove()
+    }
+    expect(mockAddToast).toHaveBeenCalledOnce()
+    expect(mockAddToast.mock.calls.flat().join(' ')).not.toContain('private words')
+    expect(useRoomRetryStore.getState().retries[roomRetryKey('me@example.com', room)]).toHaveLength(2)
   })
 
   it('says only that delivery is unconfirmed when no account holds the text', () => {

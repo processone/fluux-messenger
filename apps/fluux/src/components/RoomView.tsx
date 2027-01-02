@@ -1894,7 +1894,9 @@ const RoomMessageInputContent = memo(function RoomMessageInputContent({
   const beginRetry = useRoomRetryStore((s) => s.begin)
   const settleRetry = useRoomRetryStore((s) => s.settle)
   const showsRetries = !!retryAccount && !whisperTarget
-  useEffect(() => showsRetries ? showRoomRetries(retryAccount, roomJid) : undefined, [showsRetries, retryAccount, roomJid])
+  const [retryPlace, setRetryPlace] = useState<HTMLDivElement | null>(null)
+  useEffect(() => showsRetries && retryPlace ? showRoomRetries(retryAccount, roomJid, retryPlace) : undefined,
+    [showsRetries, retryAccount, roomJid, retryPlace])
   // Narrow, reference-stable subscriptions: the composer re-renders on entity
   // changes (name/nickname) and occupant COUNT changes (join/leave), but NOT on
   // message churn nor on occupant metadata churn (show/avatar/presence flapping).
@@ -2505,6 +2507,7 @@ const RoomMessageInputContent = memo(function RoomMessageInputContent({
 
   return (
     <div
+      ref={setRetryPlace}
       onKeyDownCapture={(e) => {
         if (whisperTarget && e.key === 'Escape' && !attachmentWarning) {
           e.preventDefault()
