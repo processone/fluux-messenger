@@ -392,6 +392,31 @@ describe('useConversationEncryptionState', () => {
     expect(encryptionSendBlock(result.current)).toBeNull()
   })
 
+  it('offers a retry on another method whose keys could not be read, and keeps the encrypted route', async () => {
+    const { manager } = fakeManager(encrypted())
+    const unread = { protocolId: 'omemo:2', displayName: 'OMEMO', inUse: false, listUnavailable: true as const, identities: [] }
+    manager.listPeerIdentities.mockResolvedValue([unread, group()])
+    wire({ manager, omemo: true })
+    const { result } = renderHook(() => useConversationEncryptionState(PEER, 'chat'))
+    await waitFor(() => expect(result.current.kind).toBe('encrypted'))
+    expect(result.current).toMatchObject({ protocolId: 'openpgp', groups: [{ ...unread, retry: expect.any(Function) }, group()] })
+    expect(result.current).not.toHaveProperty('listError')
+  })
+
+  it.each<[string, ConversationSecurity, object | undefined, object | null, object]>([
+    ['lists no usable keys', { kind: 'unusable', protocolId: 'openpgp', displayName: 'OpenPGP', problems: [] }, {}, null, { kind: 'unsupported' }],
+    ['is still starting', { kind: 'unsupported', listUnavailable: true }, undefined, null, { kind: 'checking' }],
+    ['could not start', { kind: 'unsupported', listUnavailable: true }, undefined, { kind: 'transient', code: 'x' }, { kind: 'listUnavailable', reason: 'registration' }],
+  ])('keeps the retry for OMEMO keys that could not be read while OpenPGP %s', async (_name, security, plugin, registrationError, expected) => {
+    const { manager } = fakeManager(security)
+    manager.getPlugin.mockReturnValue(plugin)
+    manager.listPeerIdentities.mockResolvedValue([{ protocolId: 'omemo:2', displayName: 'OMEMO', inUse: false, listUnavailable: true, identities: [] }])
+    wire({ manager, omemo: true })
+    useEncryptionSettingsStore.setState({ registrationError } as never)
+    const { result } = renderHook(() => useConversationEncryptionState(PEER, 'chat'))
+    await waitFor(() => expect(result.current).toMatchObject({ ...expected, listError: { retry: expect.any(Function) } }))
+  })
+
   it('reports keys the SDK could not read as a list error, not as a rejected certificate', async () => {
     const state = await stateFor({ kind: 'unusable', protocolId: 'openpgp', displayName: 'OpenPGP', problems: [{ id: '', code: 'listing-failed', detail: '' }] })
     // The conversation is still encrypted: attachments must not fall back to plaintext.

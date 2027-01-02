@@ -240,6 +240,14 @@ describe('E2EEManager.getConversationSecurity with failing or empty listings', (
       problems: [{ code: 'listing-failed' }],
     })
   })
+
+  it('tells a failed first read from an empty list when no protocol is usable', async () => {
+    const { manager, plugin } = await setup()
+    plugin.probePeer = async () => { throw new Error('offline') }
+    expect(await manager.getConversationSecurity(target)).toEqual({ kind: 'unsupported' })
+    plugin.listPeerIdentities = async () => { throw new Error('offline') }
+    expect(await manager.getConversationSecurity(target)).toEqual({ kind: 'unsupported', listUnavailable: true })
+  })
 })
 
 describe('E2EEManager with two registered methods', () => {
@@ -301,6 +309,14 @@ describe('E2EEManager identities, decisions and events', () => {
   it('leaves out plugins that list nothing', async () => {
     const { manager } = await setup()
     expect(await manager.listPeerIdentities(PEER)).toEqual([])
+  })
+
+  it('keeps a plugin whose listing failed, marked unavailable and never in use', async () => {
+    const { manager, plugin } = await setup()
+    plugin.listPeerIdentities = async () => { throw new Error('offline') }
+    expect(await manager.listPeerIdentities(PEER)).toEqual([
+      { protocolId: 'listing', displayName: 'Listing', inUse: false, identities: [], listUnavailable: true },
+    ])
   })
 
   it('setIdentityTrust reaches the named plugin, signals the change and rejects an unknown protocol', async () => {

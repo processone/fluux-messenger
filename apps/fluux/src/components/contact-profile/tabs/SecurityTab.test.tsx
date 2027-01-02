@@ -265,6 +265,22 @@ describe('SecurityTab key list', () => {
     expect(retry).toHaveBeenCalledOnce()
   })
 
+  it.each<[string, string, (retry: () => void) => ConversationEncryptionState]>([
+    ['still starting', 'chat.encryption.checking', (retry) => ({ kind: 'checking', listError: { retry } })],
+    ['unable to start', 'contacts.encryption.unavailableNowTitle', (retry) => ({ kind: 'listUnavailable', reason: 'registration', listError: { retry } })],
+    ['rejecting its certificates', 'chat.encryption.rejectionCode.uid_mismatch', (retry) => ({
+      kind: 'rejected', reasons: [{ id: 'C', code: 'uid_mismatch', detail: 'x' }],
+      groups: [{ protocolId: 'omemo:2', displayName: 'OMEMO', inUse: false, listUnavailable: true, identities: [], retry }],
+    })],
+  ])('keeps the retry for unread keys beside a method %s', (_name, status, state) => {
+    const retry = vi.fn()
+    renderTab(state(retry))
+    expect(screen.getByText(status)).toBeInTheDocument()
+    expect(screen.getByText('contacts.encryption.listErrorTitle')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'contacts.encryption.tryAgain' }))
+    expect(retry).toHaveBeenCalledOnce()
+  })
+
   it('does not say a locked contact key receives messages before the own key is unlocked', () => {
     renderTab({ kind: 'keyLocked', groups: [{ protocolId: 'openpgp', displayName: 'OpenPGP', inUse: true, identities: [identity({ id: 'AAAA1111' })] }] })
     expect(screen.queryByText('contacts.encryption.receivesMessages')).not.toBeInTheDocument()
