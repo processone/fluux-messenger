@@ -112,6 +112,7 @@ describe('inconclusive backup probe', () => {
       await screen.findByText('settings.encryption.unlockDialogSetupTitle'),
     ).toBeInTheDocument()
     expect(screen.getAllByPlaceholderText('settings.encryption.unlockPassphrasePlaceholder')).toHaveLength(2)
+    expect(screen.getByText('settings.encryption.unlockConfirmPassphraseLabel')).toBeInTheDocument()
   })
 
   it('names the restore field by the backup passphrase it asks for', async () => {
@@ -126,7 +127,7 @@ describe('inconclusive backup probe', () => {
     render(<UnlockEncryptionDialog client={clientWith('absent')} onClose={() => {}} />)
 
     expect(
-      await screen.findByLabelText('settings.encryption.restorePassphraseLabel (confirm)'),
+      await screen.findByLabelText('settings.encryption.unlockConfirmPassphraseLabel'),
     ).toHaveAttribute('name', 'confirm-passphrase')
     expect(
       screen.getByLabelText('settings.encryption.restorePassphraseLabel'),

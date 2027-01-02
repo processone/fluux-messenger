@@ -115,6 +115,7 @@ describe('i18n', () => {
     // key checks above cannot see: the Forward strings, the encryption on/off texts of the chat
     // header and composer, and the reaction notification for a message with nothing to quote. The
     // closed-poll preview is listed too: it reached readers in English from the SDK.
+    // So is the label of the second passphrase field in the encryption setup dialog.
     // Danish and Norwegian "Send" is the language's own word, not a copied placeholder.
     const forwardKeys = enKeys.filter(key => key.startsWith('chat.forward'))
     const copiedFromEnglish = [
@@ -127,6 +128,7 @@ describe('i18n', () => {
       'chat.encryption.plaintextForcedTooltip',
       'reactions.mentionNoPreview',
       'preview.pollClosed',
+      'settings.encryption.unlockConfirmPassphraseLabel',
     ]
     const sameAsEnglish: Record<string, string[]> = { da: ['chat.forwardSend'], nb: ['chat.forwardSend'] }
     it.each(nonEnglish)('%s should translate every string first copied from English', (code) => {
@@ -135,6 +137,13 @@ describe('i18n', () => {
       const english = copiedFromEnglish.filter(key => !sameAsEnglish[code]?.includes(key) &&
         resolveKey(locales[code], key) === resolveKey(locales['en'], key))
       expect(english).toEqual([])
+    })
+
+    // 암호문 means ciphertext; 암호 문구 means passphrase.
+    it('names a passphrase, not ciphertext, in Korean', () => {
+      const passphraseKeys = enKeys.filter(key => /passphrase/i.test(String(resolveKey(locales['en'], key))))
+      expect(passphraseKeys.length).toBeGreaterThan(0)
+      expect(passphraseKeys.filter(key => String(resolveKey(locales['ko'], key)).includes('암호문'))).toEqual([])
     })
   })
 

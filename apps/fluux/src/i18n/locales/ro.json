@@ -1509,6 +1509,7 @@
             "rememberPassphrase": "Păstrează parola mea pe acest dispozitiv timp de 24 de ore",
             "rememberPassphraseHint": "Stocată criptat. Oricine are acces la acest dispozitiv o poate folosi până la expirare.",
             "unlockPassphrasePlaceholder": "Introduceți fraza de acces",
+            "unlockConfirmPassphraseLabel": "Frază de acces (confirmare)",
             "unlockPassphraseMismatch": "Parolele nu se potrivesc",
             "unlockPassphraseTooShort": "Parola trebuie să aibă cel puțin 8 caractere",
             "lockedBannerBody": "Cheia de criptare este blocată. Introdu parola pentru a activa criptarea pentru această sesiune.",
