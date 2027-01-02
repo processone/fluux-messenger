@@ -208,6 +208,10 @@ export function UnlockEncryptionDialog({ client, onClose }: UnlockEncryptionDial
         : t('settings.encryption.unlockAction')
 
   // A key kept in this browser has its own passphrase, which need not be the server backup's.
+  const passphraseLabel =
+    mode === 'restore'
+      ? t('settings.encryption.identityChoice.restorePassphraseLabel')
+      : t('settings.encryption.restorePassphraseLabel')
   const passphrasePlaceholder =
     mode === 'restore'
       ? t('settings.encryption.restorePassphrasePlaceholder')
@@ -245,7 +249,7 @@ export function UnlockEncryptionDialog({ client, onClose }: UnlockEncryptionDial
 
         <div className="flex-1 overflow-y-auto min-h-0 px-5">
           <label htmlFor={passphraseId} className="block text-sm text-fluux-text mb-1">
-            {t('settings.encryption.restorePassphraseLabel')}
+            {passphraseLabel}
           </label>
           <input
             id={passphraseId}
