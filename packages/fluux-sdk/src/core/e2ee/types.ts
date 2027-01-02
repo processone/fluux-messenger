@@ -448,7 +448,7 @@ export type IdentityTrustDecision = 'verified' | 'tofu' | 'untrusted' | 'accept-
 /** A listing can keep saved decisions even when its current device list is unavailable. */
 export interface PeerIdentityListing<T extends PeerIdentity = PeerIdentity> {
   identities: T[]
-  /** The current device list could not be confirmed. Saved rows do not authorize a send. */
+  /** The current device list could not be confirmed. Saved rows do not authorize a send; `identities` is empty if none are saved. */
   listUnavailable?: true
 }
 
@@ -465,7 +465,8 @@ export interface PeerIdentityGroup extends PeerIdentityListing {
  * registered plugins so the app needs no protocol branches.
  *
  * - `plaintextForced`: the user turned encryption off for this chat.
- * - `unsupported`: no registered protocol is usable with this chat.
+ * - `unsupported`: no registered protocol is usable with this chat. `listUnavailable`
+ *   is set when a protocol could not read the contact's keys, so they may exist.
  * - `unusable`: keys exist but none can receive messages; `problems` says why.
  * - `needsDecision`: the contact is verified and every usable key is waiting for a decision.
  * - `locked`: the own key is present but not usable now.
@@ -478,7 +479,7 @@ export interface PeerIdentityGroup extends PeerIdentityListing {
  */
 export type ConversationSecurity =
   | { kind: 'plaintextForced' }
-  | { kind: 'unsupported' }
+  | { kind: 'unsupported'; listUnavailable?: true }
   | { kind: 'unusable'; protocolId: string; displayName: string; problems: { id: string; code: string; detail: string }[] }
   | { kind: 'needsDecision'; protocolId: string; displayName: string; waiting: number; pending: number }
   | { kind: 'locked'; protocolId: string; displayName: string }

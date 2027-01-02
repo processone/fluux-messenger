@@ -265,9 +265,10 @@ export function ChatHeader({
           shield reads as part of the menu; desktop keeps the header's md gap. */}
       {!opening && <div className="flex items-center gap-1 md:gap-3" data-header-actions="">
         {/* Encryption status icon — only for 1:1 chats with E2EE on. A contact
-            without keys shows none; one whose every key waits shows a warning. */}
+            without keys shows none; one whose every key waits, or whose keys
+            could not be read, shows a warning. */}
         {encryptionState && encryptionState.kind !== 'disabled' &&
-          (encryptionState.kind !== 'unsupported' || encryptionState.needsDecision === true) && (
+          (encryptionState.kind !== 'unsupported' || encryptionState.needsDecision === true || !!encryptionState.listError) && (
           <EncryptionIcon
             state={encryptionState}
             peerName={name}
@@ -424,9 +425,10 @@ function EncryptionIcon({
     return <KeyLockedIcon fingerprint={state.fingerprint} />
   }
 
-  // These states block sends. The warning opens Security for a retry or a key decision.
+  // The warning opens Security for a retry or a key decision.
   if (state.kind === 'unsupported' || state.kind === 'listUnavailable') {
-    const unavailable = state.kind === 'listUnavailable' ? encryptionUnavailableCopy(state.reason) : null
+    const unavailable = state.kind === 'listUnavailable' ? encryptionUnavailableCopy(state.reason)
+      : state.listError ? encryptionUnavailableCopy() : null
     const pending = state.kind === 'unsupported' && waitsOnlyForTrustData(state)
     const label = t(unavailable ? unavailable.title
       : pending ? 'contacts.encryption.trustPendingTitle' : 'contacts.encryption.needsDecisionTitle')
