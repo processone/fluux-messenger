@@ -1413,6 +1413,7 @@
             "recoveryErrorDetails": "Détails techniques",
             "recoveryFailed": "La sauvegarde n’a pas pu être restaurée.",
             "storeMissing": "Les données de confiance locales sont introuvables. Restaurez-les et réessayez.",
+            "profileBusy": "Fluux est déjà ouvert sur ce profil, le chiffrement est donc désactivé ici. Utilisez le Fluux déjà ouvert, ou quittez-le et redémarrez celui-ci.",
             "resetTrust": "Réinitialiser la confiance locale",
             "resetTrustWarning": "Les clés que vous aviez refusées pourront à nouveau recevoir vos messages. Votre clé privée restera inchangée.",
             "keychainRetry": {

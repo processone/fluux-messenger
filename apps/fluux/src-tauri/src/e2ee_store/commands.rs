@@ -96,6 +96,8 @@ async fn run<R: Runtime, T: Send + 'static>(
         };
         #[cfg(all(not(test), not(any(target_os = "ios", target_os = "android"))))]
         let store = Store::system(app.path().app_data_dir()?);
+        #[cfg(all(not(test), not(any(target_os = "ios", target_os = "android"))))]
+        super::profile_lock::hold(&store.root)?;
         #[cfg(all(not(test), target_os = "ios"))]
         let store = Store::mobile(app.path().app_data_dir()?, crate::ios_keychain::IosOmemoKeys);
         #[cfg(all(not(test), target_os = "android"))]

@@ -1212,6 +1212,7 @@
             "recoveryErrorDetails": "Technical details",
             "recoveryFailed": "The backup could not be restored.",
             "storeMissing": "Local trust data is missing. Restore it and try again.",
+            "profileBusy": "Fluux is already open on this profile, so encryption is off here. Use the Fluux that is already open, or quit it and restart this one.",
             "resetTrust": "Reset local trust",
             "resetTrustWarning": "Keys you previously rejected may receive your messages again. Your private key will stay unchanged.",
             "keychainRetry": {

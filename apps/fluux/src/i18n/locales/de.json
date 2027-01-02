@@ -1380,6 +1380,7 @@
             "recoveryErrorDetails": "Technische Details",
             "recoveryFailed": "Das Backup konnte nicht wiederhergestellt werden.",
             "storeMissing": "Die lokalen Vertrauensdaten fehlen. Stelle sie wieder her und versuche es erneut.",
+            "profileBusy": "Fluux ist in diesem Profil bereits geöffnet, daher ist die Verschlüsselung hier aus. Verwende das bereits geöffnete Fluux oder beende es und starte dieses neu.",
             "resetTrust": "Lokales Vertrauen zurücksetzen",
             "resetTrustWarning": "Abgelehnte Schlüssel können wieder Nachrichten erhalten. Dein privater Schlüssel bleibt unverändert.",
             "keychainRetry": {

@@ -1383,6 +1383,7 @@
             "recoveryErrorDetails": "Technické podrobnosti",
             "recoveryFailed": "Zálohu se nepodařilo obnovit.",
             "storeMissing": "Místní údaje o důvěře chybí. Obnovte je a zkuste to znovu.",
+            "profileBusy": "Fluux je v tomto profilu již otevřený, takže šifrování je zde vypnuté. Použijte již otevřený Fluux, nebo jej ukončete a spusťte tento znovu.",
             "resetTrust": "Resetovat místní důvěru",
             "resetTrustWarning": "Odmítnuté klíče mohou znovu přijímat vaše zprávy. Váš soukromý klíč se nezmění.",
             "keychainRetry": {

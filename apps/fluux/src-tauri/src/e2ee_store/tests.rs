@@ -908,3 +908,12 @@ fn omemo_refusals_from_older_profiles_are_preserved_on_owner_discovery() {
     let recovered = store.get(ALICE, NS, &key).unwrap().expect("inactive contact");
     assert_eq!(serde_json::from_slice::<Value>(&recovered).unwrap(), row);
 }
+
+#[test]
+fn the_process_lock_file_belongs_to_the_profile() {
+    let fixture = Fixture::new();
+    let store = fixture.store(None);
+    let _lock = super::profile_lock::acquire(&store.root).unwrap();
+    store.put(ALICE, NS, REFUSAL.into(), DECISION).unwrap();
+    assert_eq!(store.get(ALICE, NS, REFUSAL).unwrap().as_deref(), Some(DECISION));
+}

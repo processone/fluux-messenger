@@ -79,7 +79,7 @@ describe('registerE2EEPlugins failure surfacing', () => {
     expect(useEncryptionSettingsStore.getState().registrationError?.code).toBe('e2ee-store-missing')
   })
 
-  it.each(['e2ee-keychain-refused', 'e2ee-keychain-unavailable'])('preserves %s without logging native details', async code => {
+  it.each(['e2ee-keychain-refused', 'e2ee-keychain-unavailable', 'e2ee-profile-busy'])('preserves %s without logging native details', async code => {
     await registerE2EEPlugins(makeClient(() => Promise.reject(code + ': private detail')))
     expect(useEncryptionSettingsStore.getState().registrationError).toEqual({ kind: 'transient', code })
     expect(JSON.stringify(errorSpy.mock.calls)).not.toContain('private detail')

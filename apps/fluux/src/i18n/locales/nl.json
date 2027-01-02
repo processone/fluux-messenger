@@ -1377,6 +1377,7 @@
             "recoveryErrorDetails": "Technische details",
             "recoveryFailed": "De back-up kon niet worden hersteld.",
             "storeMissing": "Lokale vertrouwensgegevens ontbreken. Herstel ze en probeer het opnieuw.",
+            "profileBusy": "Fluux is al geopend op dit profiel, dus versleuteling staat hier uit. Gebruik de Fluux die al open is, of sluit die af en start deze opnieuw.",
             "resetTrust": "Lokaal vertrouwen opnieuw instellen",
             "resetTrustWarning": "Geweigerde sleutels kunnen weer berichten ontvangen. Je privésleutel blijft ongewijzigd.",
             "keychainRetry": {

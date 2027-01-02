@@ -1383,6 +1383,7 @@
             "recoveryErrorDetails": "Sonraí teicniúla",
             "recoveryFailed": "Níorbh fhéidir an cúltaca a athchóiriú.",
             "storeMissing": "Tá sonraí áitiúla iontaoibhe ar iarraidh. Athchóirigh iad agus bain triail eile as.",
+            "profileBusy": "Tá Fluux oscailte cheana ar an bpróifíl seo, mar sin tá criptiú múchta anseo. Úsáid an Fluux atá oscailte cheana, nó scoir de agus atosaigh an ceann seo.",
             "resetTrust": "Athshocraigh iontaoibh áitiúil",
             "resetTrustWarning": "Seans go bhfaighidh eochracha ar dhiúltaigh tú dóibh do theachtaireachtaí arís. Ní athrófar d’eochair phríobháideach.",
             "keychainRetry": {

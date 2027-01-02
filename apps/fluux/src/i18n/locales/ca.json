@@ -1381,6 +1381,7 @@
             "recoveryErrorDetails": "Detalls tècnics",
             "recoveryFailed": "No s’ha pogut restaurar la còpia de seguretat.",
             "storeMissing": "Falten les dades de confiança locals. Restaureu-les i torneu-ho a provar.",
+            "profileBusy": "Fluux ja està obert en aquest perfil, així que el xifratge està desactivat aquí. Utilitzeu el Fluux que ja està obert, o tanqueu-lo i reinicieu aquest.",
             "resetTrust": "Restableix la confiança local",
             "resetTrustWarning": "Les claus rebutjades podrien tornar a rebre els vostres missatges. La clau privada no canviarà.",
             "keychainRetry": {

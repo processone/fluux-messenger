@@ -1382,6 +1382,7 @@
             "recoveryErrorDetails": "Dettagli tecnici",
             "recoveryFailed": "Impossibile ripristinare il backup.",
             "storeMissing": "Mancano i dati di fiducia locali. Ripristinali e riprova.",
+            "profileBusy": "Fluux è già aperto su questo profilo, quindi qui la crittografia è disattivata. Usa il Fluux già aperto, oppure chiudilo e riavvia questo.",
             "resetTrust": "Reimposta la fiducia locale",
             "resetTrustWarning": "Le chiavi rifiutate potrebbero ricevere di nuovo i tuoi messaggi. La tua chiave privata rimarrà invariata.",
             "keychainRetry": {

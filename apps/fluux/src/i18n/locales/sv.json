@@ -1377,6 +1377,7 @@
             "recoveryErrorDetails": "Tekniska detaljer",
             "recoveryFailed": "Säkerhetskopian kunde inte återställas.",
             "storeMissing": "Lokala tillitsdata saknas. Återställ dem och försök igen.",
+            "profileBusy": "Fluux är redan öppet på den här profilen, så kryptering är av här. Använd det Fluux som redan är öppet, eller avsluta det och starta om det här.",
             "resetTrust": "Nollställ lokal tillit",
             "resetTrustWarning": "Avvisade nycklar kan ta emot dina meddelanden igen. Din privata nyckel ändras inte.",
             "keychainRetry": {

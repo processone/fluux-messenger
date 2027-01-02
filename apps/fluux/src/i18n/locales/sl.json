@@ -1383,6 +1383,7 @@
             "recoveryErrorDetails": "Tehnične podrobnosti",
             "recoveryFailed": "Varnostne kopije ni bilo mogoče obnoviti.",
             "storeMissing": "Lokalni podatki o zaupanju manjkajo. Obnovite jih in poskusite znova.",
+            "profileBusy": "Fluux je v tem profilu že odprt, zato je šifriranje tukaj izklopljeno. Uporabite že odprti Fluux ali ga zaprite in znova zaženite tega.",
             "resetTrust": "Ponastavi lokalno zaupanje",
             "resetTrustWarning": "Zavrnjeni ključi lahko znova prejemajo vaša sporočila. Vaš zasebni ključ se ne bo spremenil.",
             "keychainRetry": {

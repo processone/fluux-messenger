@@ -1381,6 +1381,7 @@
             "recoveryErrorDetails": "Techninė informacija",
             "recoveryFailed": "Nepavyko atkurti atsarginės kopijos.",
             "storeMissing": "Trūksta vietinių pasitikėjimo duomenų. Atkurkite juos ir bandykite dar kartą.",
+            "profileBusy": "Fluux jau atidarytas šiame profilyje, todėl šifravimas čia išjungtas. Naudokite jau atidarytą Fluux arba jį uždarykite ir paleiskite šį iš naujo.",
             "resetTrust": "Nustatyti vietinį pasitikėjimą iš naujo",
             "resetTrustWarning": "Atmesti raktai vėl gali gauti jūsų žinutes. Jūsų privatusis raktas nepasikeis.",
             "keychainRetry": {

@@ -1193,6 +1193,8 @@ export function OpenPgpSettings() {
                 {pluginStatus === 'registration-failed' && !keychainBlocked && !missingStore &&
                   (registrationError?.code === 'pep-unsupported'
                     ? t('settings.encryption.statusPepUnsupported')
+                    : registrationError?.code === 'e2ee-profile-busy'
+                    ? t('settings.encryption.profileBusy')
                     : t('settings.encryption.statusRegistrationFailed', {
                         code: registrationError?.code,
                       }))}

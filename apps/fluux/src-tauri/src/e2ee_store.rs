@@ -19,6 +19,8 @@ use std::path::{Path, PathBuf};
 
 pub mod commands;
 mod omemo_refusals;
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
+mod profile_lock;
 // OpenPGP is a desktop feature: the Android and iPhone command lists never register its trust commands.
 #[cfg(not(any(target_os = "ios", target_os = "android")))]
 mod openpgp_trust;
@@ -484,6 +486,10 @@ fn scoped_profile(root: &Path) -> Result<(PathBuf, String)> {
     for entry in fs::read_dir(root).context("Inspect sealed store profile")? {
         let entry = entry?;
         if entry.file_name() == std::ffi::OsStr::new(&identity) {
+            continue;
+        }
+        #[cfg(not(any(target_os = "ios", target_os = "android")))]
+        if entry.file_name() == std::ffi::OsStr::new(profile_lock::FILE) && entry.file_type()?.is_file() {
             continue;
         }
         if !entry.file_type()?.is_dir() {

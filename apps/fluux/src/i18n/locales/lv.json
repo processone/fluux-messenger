@@ -1380,6 +1380,7 @@
             "recoveryErrorDetails": "Tehniskā informācija",
             "recoveryFailed": "Dublējumu neizdevās atjaunot.",
             "storeMissing": "Trūkst vietējo uzticamības datu. Atjaunojiet tos un mēģiniet vēlreiz.",
+            "profileBusy": "Fluux jau ir atvērts šajā profilā, tāpēc šifrēšana šeit ir izslēgta. Izmantojiet jau atvērto Fluux vai aizveriet to un restartējiet šo.",
             "resetTrust": "Atiestatīt vietējo uzticamību",
             "resetTrustWarning": "Noraidītās atslēgas var atkal saņemt jūsu ziņojumus. Jūsu privātā atslēga nemainīsies.",
             "keychainRetry": {

@@ -1377,6 +1377,7 @@
             "recoveryErrorDetails": "Tekniske detaljer",
             "recoveryFailed": "Sikkerhedskopien kunne ikke gendannes.",
             "storeMissing": "Lokale tillidsdata mangler. Gendan dem, og prøv igen.",
+            "profileBusy": "Fluux er allerede åben på denne profil, så kryptering er slået fra her. Brug den Fluux, der allerede er åben, eller luk den og genstart denne.",
             "resetTrust": "Nulstil lokal tillid",
             "resetTrustWarning": "Afviste nøgler kan modtage dine beskeder igen. Din private nøgle ændres ikke.",
             "keychainRetry": {

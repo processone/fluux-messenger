@@ -261,6 +261,13 @@ it('withdraws without publishing when canonical identity first resolves during c
   }
 })
 
+it('says Fluux is already open when another process holds the profile', async () => {
+  useEncryptionSettingsStore.getState().setOmemoEnabled(true)
+  useEncryptionSettingsStore.getState().setOmemoRegistration(false, { kind: 'transient', code: 'e2ee-profile-busy' })
+  render(<OmemoSettings />)
+  expect(await screen.findByText(/settings\.encryption\.profileBusy/)).toBeInTheDocument()
+})
+
 it('retries held macOS access only on an explicit OMEMO retry', async () => {
   useEncryptionSettingsStore.getState().setOmemoEnabled(true)
   useEncryptionSettingsStore.getState().setOmemoRegistration(false, { kind: 'transient', code: 'e2ee-keychain-refused' })

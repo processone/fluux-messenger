@@ -386,6 +386,17 @@ describe('OpenPgpSettings PEP support', () => {
       ).not.toBeInTheDocument()
     })
 
+    it('says Fluux is already open when another process holds the profile', async () => {
+      useEncryptionSettingsStore.setState({
+        openpgpEnabled: true,
+        registrationError: { kind: 'transient', code: 'e2ee-profile-busy' },
+      })
+
+      render(<OpenPgpSettings />)
+
+      expect(await screen.findByText('settings.encryption.profileBusy')).toBeInTheDocument()
+    })
+
     it('surfaces other registration failures with a generic message and code', async () => {
       useEncryptionSettingsStore.setState({
         openpgpEnabled: true,

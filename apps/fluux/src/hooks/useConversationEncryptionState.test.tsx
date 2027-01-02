@@ -122,6 +122,21 @@ describe('useConversationEncryptionState', () => {
     expect(result.current).toMatchObject({ kind: 'encrypted', protocolId: protocol })
   })
 
+  it.each(['openpgp', 'omemo:2'])('says %s is off because another process holds the profile', async protocol => {
+    const { manager } = fakeManager({ kind: 'unsupported' })
+    const pgp = protocol === 'openpgp'
+    manager.getPlugin.mockReturnValue(undefined)
+    wire({ manager, enabled: pgp, omemo: !pgp })
+    useEncryptionSettingsStore.setState({ omemoRegistered: false })
+    const { result } = renderHook(() => useConversationEncryptionState(PEER, 'chat'))
+    const failure = { kind: 'transient' as const, code: 'e2ee-profile-busy' }
+    await act(async () => {
+      if (pgp) useEncryptionSettingsStore.getState().notifyPluginRegistrationFailed(failure)
+      else useEncryptionSettingsStore.getState().setOmemoRegistration(false, failure)
+    })
+    expect(result.current).toMatchObject({ kind: 'listUnavailable', reason: 'profile-busy' })
+  })
+
   it('hides the previous security verdict until a fresh peer lookup settles', async () => {
     const { manager, emit } = fakeManager({ kind: 'unsupported' })
     wire({ manager })
