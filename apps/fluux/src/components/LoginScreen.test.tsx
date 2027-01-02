@@ -243,6 +243,20 @@ describe('LoginScreen', () => {
         useAdvancedModeStore.setState({ advancedMode: false })
     })
 
+    it.each([
+        ['mobile', 'android', 'login.protectedByAndroidKeystore'],
+        ['desktop', 'windows', 'login.storedInWindowsCredentialManager'],
+        ['desktop', 'linux', 'login.storedInSystemKeyring'],
+        ['desktop', 'macos', 'login.storedInKeychain'],
+        ['mobile', 'ios', 'login.storedInKeychain'],
+        ['web', 'android', 'login.staySignedIn'],
+    ] as const)('uses the right Remember me hint on %s/%s', async (shell, os, hint) => {
+        setTestPlatform(shell, os)
+        render(<LoginScreen />)
+
+        expect(await screen.findByRole('checkbox', { name: `login.rememberMe ${hint}` })).toBeInTheDocument()
+    })
+
     // FLM-1853: desktop renewal approval must not become an ordinary login or discover WSS.
     it.each([false, true])('sends one desktop retry (plain Connect supersedes it: %s)', async (plainConnect) => {
         setTestPlatform('desktop', 'macos')
@@ -821,7 +835,6 @@ describe('LoginScreen Remember me opt-out with a saved sign-in the form did not 
     })
 
     async function signIn(container: HTMLElement, jid = 'user@example.com', rememberMe = false) {
-        expect(await screen.findByText('login.storedInKeychain')).toBeInTheDocument()
         // Desktop first waits for a link that opened the app.
         await waitFor(() => expect(container.querySelector('#jid')).toBeEnabled(), { timeout: LAUNCH_LINK_WAIT_MS + 1000 })
         fireEvent.change(container.querySelector('#jid')!, { target: { value: jid } })
@@ -1546,7 +1559,7 @@ describe('LoginScreen credential validation', () => {
             + 'Platform secure storage failure: DBus error: The name org.freedesktop.secrets was not provided by any .service files')
         const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
         const { container } = render(<LoginScreen />)
-        await screen.findByText('login.storedInKeychain')
+        await waitFor(() => expect(container.querySelector('#jid')).toBeEnabled(), { timeout: LAUNCH_LINK_WAIT_MS + 1000 })
         fireEvent.change(container.querySelector('#jid')!, { target: { value: 'fixture@example.invalid' } })
         fireEvent.change(container.querySelector('#password')!, { target: { value: 'local-secret' } })
         fireEvent.click(container.querySelector('#remember')!)
@@ -1627,7 +1640,6 @@ describe('LoginScreen credential validation', () => {
         mockConnect.mockResolvedValue({ jid: 'fixture@example.invalid', authentication: { method: 'password', mechanism: 'PLAIN' } })
         useLoginPrefillStore.getState().setPrefill({ jid: 'fixture@example.invalid' })
         const { container } = render(<LoginScreen />)
-        await screen.findByText('login.storedInKeychain')
         await waitFor(() => expect((container.querySelector('#jid') as HTMLInputElement).value).toBe('fixture@example.invalid'))
         expect((container.querySelector('#remember') as HTMLInputElement).checked).toBe(false)
         fireEvent.change(container.querySelector('#password')!, { target: { value: 'typed-secret' } })
@@ -1656,7 +1668,7 @@ describe('LoginScreen credential validation', () => {
         mockNativeDelete.mockResolvedValue(undefined)
         mockConnect.mockResolvedValue({ jid: 'fixture@example.invalid', authentication: { method: 'password', mechanism: 'PLAIN' } })
         const { container } = render(<LoginScreen />)
-        await screen.findByText('login.storedInKeychain')
+        await waitFor(() => expect(container.querySelector('#jid')).toBeEnabled(), { timeout: LAUNCH_LINK_WAIT_MS + 1000 })
         expect((container.querySelector('#remember') as HTMLInputElement).checked).toBe(false)
         fireEvent.change(container.querySelector('#jid')!, { target: { value: 'fixture@example.invalid' } })
         fireEvent.change(container.querySelector('#password')!, { target: { value: 'typed-secret' } })
@@ -1688,7 +1700,7 @@ describe('LoginScreen credential validation', () => {
         const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
         try {
             const { container } = render(<LoginScreen />)
-            await screen.findByText('login.storedInKeychain')
+            await waitFor(() => expect(container.querySelector('#jid')).toBeEnabled(), { timeout: LAUNCH_LINK_WAIT_MS + 1000 })
             fireEvent.change(container.querySelector('#jid')!, { target: { value: 'fixture@example.invalid' } })
             fireEvent.change(container.querySelector('#password')!, { target: { value: 'typed-secret' } })
             fireEvent.click(screen.getByRole('button', { name: 'login.connect' }))
