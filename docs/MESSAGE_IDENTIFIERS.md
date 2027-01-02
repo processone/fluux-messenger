@@ -156,9 +156,10 @@ so an orphan delayed copy under a nick-level record is tombstoned: where nothing
 tombstone wins.
 
 The residuals this leaves. Two first deliveries with neither occupant id nor archive id share every
-discriminator a `MessageRowRef` carries (§4), so a pointer, a divider, a scroll anchor, or a
-retraction, correction or reaction naming that bare client id resolves to the earliest row; the app
-renders both rows under a key that adds the receipt instant. A re-delivery of the newcomer's message
+discriminator a `MessageRowRef` carries (§4), so a pointer, a divider, a scroll anchor or a
+correction naming that bare client id resolves to the earliest row, while a room reaction or
+retraction naming it reaches neither (§5); the app renders both rows under a key that adds the
+receipt instant. A re-delivery of the newcomer's message
 reaching a client whose cache does not hold the newcomer's row is folded into the tombstone. A
 re-delivery whose stamp sits exactly between two such rows attaches to neither and stays its own
 row. A server that re-sends after resumption without a delay stamp shows the re-sent copy as a
@@ -443,6 +444,88 @@ used; a bare reference can supply `ReplyTarget.stanzaId`. See the API comments i
 `core/types/outgoing.ts` for the precedence over lookup by client ID.
 MUC whispers are the exception: they are `<no-store>`, so the reference is the `originId`
 (see `resolveWhisperRouting`).
+
+A room reaction or retraction on a selected row passes that row as a `RoomMessageTarget`
+(`core/types/room.ts`). Its archive ID picks the row that carries it, or once carried it; without
+one, its client ID, author and audience do (`selectedRoomRows` in `utils/messageIdentity.ts`). A
+row that only shares its client ID is never taken in its place. The same row decides whisper
+routing, the wire reference and the local update, so a whisper keeps its private recipient and a
+retraction reaches the chosen row. The saved copy written is the one the selection names, in the
+window or out of it (`getSelectedRoomRow` in `utils/messageCache.ts`): one carrying its archive ID,
+or else its client ID, author and audience, never one that merely answers to the reference. A bare
+string is read as a receiving client reads it, among the rows of one audience: a row with that
+archive ID first, then the lookup by client ID (`findRoomMessageIndex`).
+
+Every path reads a room reference through one resolver, `resolveRoomReference` over
+`roomReferenceCandidates` (`utils/messageIdentity.ts`), with one ladder per use: a reaction tries
+the archive ID, then the client ID or a correction's archive ID, then the origin ID; a retraction
+reads archive-first (archive ID, a correction's archive ID, origin ID, then the client ID). Only
+rows of the audience it came through count, the best rung any of them reaches wins before the
+author is checked, and the rows there count as one message only when every pair of them are copies
+of it: a row without an archive ID can match two messages that are not each other, and two messages
+there leave it applied to neither. The sender checking its own action, a live arrival and an archive
+page all read it this way; a deferred retraction replayed later is applied only at an archive ID.
+
+When the reference sent is not the row's archive ID, a receiving client may resolve it to any row
+answering to it, so `resolveRoomActionTarget` refuses with `AmbiguousMessageTargetError` while
+another resident or saved row of the same audience answers to it; for a retraction, only rows of
+the same author count (XEP-0424), along with any row answering at a better rung than the chosen
+row, since a receiver settles on that rung before it checks the author. A saved row is placed on
+the ladder by the tiers its cache indexes matched, aliases included, not only by the IDs its fields
+still show. A selection the client itself cannot tell apart, or a bare string naming several
+rows, is refused the same way (`reason: 'indistinguishable'`). The saved check reads every identity
+tier of the cache through its indexes, aliases included (`getRoomReferenceCandidates`). It sees only
+what the cache keeps apart: two saved rows the cache merged on `from`+`id` stay one row there.
+Because that read waits, the target, its reference, its whisper recipient and the resident rows are
+read again once it returns; a failed read, a change of account, a reference that changed meanwhile
+or a whisper nick now held by an occupant that cannot be shown to be the same one (by occupant ID
+or real JID) refuses the action with `reason: 'unchecked'`. A retraction of a message sent to the
+whole room goes only by the archive ID the room gave it, the one reference receiving clients apply
+it at: a selected row without one is refused with `reason: 'unarchived'`. A bare string naming a
+resident row by another of its IDs goes as that row's archive ID; one naming no resident row goes
+only when it is the archive ID of one saved message of the author's, and is refused as
+`'unarchived'` otherwise. Either way the string is also checked as given, and another resident or
+saved row that answers to it refuses it as `'indistinguishable'`; for a retraction that is a row of
+the same author, or any row answering to the string at a better rung than the named row does, such
+as another occupant's message whose archive ID it is.
+
+A received room reaction, live or replayed from the archive, is resolved against the window, the
+archive page it came in, if any, and the saved history together, in the audience it came through: a whispered
+reaction reaches only the whisper with that occupant, and it is applied only when one message
+answers. A room reaction whose reference is a saved row's archive ID goes to that row even when
+the window or the archive page holds a row with that client ID. A reaction the window answers by
+archive ID is applied at once; any other waits for the saved history, and the reactions that
+arrive after it wait their turn, so each room's reactions are applied in the order they arrived.
+
+A received room retraction resolves archive-first among the sender's own messages in the audience
+it came through: a whisper retraction reaches only whispers, a room one only room messages, and a
+pending retraction keeps that audience (`isPrivate`), in its record and its aliases, so a room
+retraction and a whisper retraction on one reference never take each other's place. It is applied
+only to one target verified when it is handled. A live retraction the window answers at the archive
+ID is applied at once. Any other is read once against the saved history and then the window as it
+is at that moment (`retractUnresidentRoomTarget` in `stores/shared/retractionStorage.ts`): one
+message answering is retracted, in the window or where it is saved; two of the author's messages
+answering, or a saved history that cannot be read, leave it applied to nothing; none leaves it
+pending. A retraction sent to the room is applied only at an archive ID, the message's or an
+edit's: a row on an archive page not yet handed over is neither shown nor saved, and may answer to
+the same client or origin ID, so below the archive ID a room retraction is applied to nothing. Only
+a whisper's retraction, which names a whisper the room does not archive, is applied below it, and
+never to a first delivery received after the retraction. An archive page reads its own rows, the
+window and the saved history together the same way, once, and applies the retraction only where
+they name one message at an archive ID. A pending record is applied
+later only at an archive ID, the message's or a correction's, which no other message carries: by a
+replay when its target loads (history load, archive page, edit reconciliation, reply, search result
+or snapshot) or by its target's own cache write. Below the archive ID it is applied to nothing,
+since a message the caller does not hold may answer it too, and a message-link preview leaves its
+quote as it is unless the retraction names the quote's archive ID or an edit's. So a retraction that arrives before a message it names only by client or origin ID
+leaves that message shown. The room's preview shows a retraction only when the retracted message
+has the preview's audience, so a whisper stays the preview when a room message with its client ID is
+retracted. A selected row without an archive ID is retracted where it is saved only in the copies
+the cache would merge it with, in its own audience. The ledger record of a retracted room message
+keeps its audience, a whisper's with the counterpart it names, and one kept before records had an
+audience takes no alias of either; when that message had an archive or origin ID, the record
+applies only to a row carrying one of them, so a later write to another row with the same author
+and client ID keeps its content.
 
 On the receiving side, callers select a reference-resolution policy from §3 according to the
 operation's trust requirements.

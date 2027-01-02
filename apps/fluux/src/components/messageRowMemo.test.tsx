@@ -22,7 +22,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 // the old path is removed). Force the flag OFF so all rows mount and the counts are
 // comparable; virtualization mounts only the window, a separate concern.
 vi.mock('@/utils/featureFlags', () => ({ isFeatureEnabled: () => false }))
-import { act, fireEvent, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 
 // Count inner MessageBubble renders by message id. Both ChatMessageBubble and
 // RoomMessageBubbleWrapper render <MessageBubble message={message} .../>, so the
@@ -61,7 +61,8 @@ vi.mock('@/hooks/useRenderCostProbe', { spy: true })
 
 import { ChatMessageList } from './ChatView'
 import { RoomMessageList } from './RoomView'
-import type { Message, PollData, RoomMessage, Room } from '@fluux/sdk'
+import { AmbiguousMessageTargetError, type Message, type PollData, type RoomMessage, type Room } from '@fluux/sdk'
+import { useToastStore } from '@/stores/toastStore'
 import { messageRowId } from './conversation/messageRowIdentity'
 
 beforeEach(() => {
@@ -247,7 +248,7 @@ describe('message-row memo bailout (render-perf regression guard)', () => {
     expect(second.onClosePoll).toBeUndefined()
   })
 
-  it('uses archive references for room reactions, polls, and retraction', async () => {
+  it('acts on the selected room row for reactions, polls, and retraction', async () => {
     const poll: PollData = {
       title: 'Choose',
       options: [{ emoji: '1️⃣', label: 'One' }, { emoji: '2️⃣', label: 'Two' }],
@@ -276,19 +277,48 @@ describe('message-row memo bailout (render-perf regression guard)', () => {
     />)
     const bubble = bubblePropsByOccupant.get('client-id:occupant-a')!
 
+    const selected = expect.objectContaining({ id: 'client-id', stanzaId: 'archive-id', originId: 'origin-id', occupantId: 'occupant-a', from: message.from })
     bubble.onReaction?.('👍')
-    expect(sendReaction).toHaveBeenCalledWith(stubRoom.jid, 'archive-id', ['👍'])
+    expect(sendReaction).toHaveBeenCalledWith(stubRoom.jid, selected, ['👍'])
     bubble.onReaction?.('1️⃣')
-    expect(votePoll).toHaveBeenCalledWith(stubRoom.jid, 'archive-id', '1️⃣', [], poll)
+    expect(votePoll).toHaveBeenCalledWith(stubRoom.jid, selected, '1️⃣', [], poll)
     bubble.onPollVote?.('2️⃣')
-    expect(votePoll).toHaveBeenLastCalledWith(stubRoom.jid, 'archive-id', '2️⃣', [], poll, false)
+    expect(votePoll).toHaveBeenLastCalledWith(stubRoom.jid, selected, '2️⃣', [], poll, false)
     bubble.onClosePoll?.()
     expect(closePoll).toHaveBeenCalledWith(stubRoom.jid, 'archive-id')
 
     await act(async () => { await bubble.onDelete?.() })
     const confirm = screen.getAllByText('chat.deleteMessage').find(element => element.tagName === 'BUTTON')
     fireEvent.click(confirm!)
-    expect(retractMessage).toHaveBeenCalledWith(stubRoom.jid, 'archive-id')
+    expect(retractMessage).toHaveBeenCalledWith(stubRoom.jid, selected)
+  })
+
+  it.each([
+    ['cannot be told apart', 'indistinguishable', 'rooms.ambiguousMessageTarget'],
+    ['could not be checked against saved history', 'unchecked', 'rooms.messageTargetUnchecked'],
+  ] as const)('tells the person when a room row %s, instead of acting on another', async (_case, reason, notice) => {
+    useToastStore.setState({ toasts: [] })
+    const message = { ...roomMessages(1)[0], id: 'client-id', occupantId: 'occupant-a' }
+    const sendReaction = vi.fn().mockRejectedValue(new AmbiguousMessageTargetError(stubRoom.jid, 'client-id', reason))
+    render(<RoomMessageList messages={[message]} {...ROOM_PROPS} sendReaction={sendReaction} />)
+
+    bubblePropsByOccupant.get('client-id:occupant-a')!.onReaction?.('👍')
+
+    await waitFor(() => expect(useToastStore.getState().toasts.map(toast => [toast.type, toast.message, toast.wrap]))
+      .toEqual([['info', notice, true]]))
+  })
+
+  it('tells the person when a room message has no archive ID yet, instead of deleting it by another ID', async () => {
+    useToastStore.setState({ toasts: [] })
+    const message = { ...roomMessages(1)[0], id: 'client-id', occupantId: 'occupant-a', isOutgoing: true }
+    const retractMessage = vi.fn().mockRejectedValue(new AmbiguousMessageTargetError(stubRoom.jid, 'client-id', 'unarchived'))
+    render(<RoomMessageList messages={[message]} {...ROOM_PROPS} retractMessage={retractMessage} />)
+
+    await act(async () => { await bubblePropsByOccupant.get('client-id:occupant-a')!.onDelete?.() })
+    fireEvent.click(screen.getAllByText('chat.deleteMessage').find(element => element.tagName === 'BUTTON')!)
+
+    await waitFor(() => expect(useToastStore.getState().toasts.map(toast => [toast.type, toast.message, toast.wrap]))
+      .toEqual([['info', 'rooms.messageTargetUnarchived', true]]))
   })
 
   it('ChatMessageList: appending a message does not re-render existing rows', () => {

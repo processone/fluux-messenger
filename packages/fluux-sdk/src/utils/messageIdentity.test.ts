@@ -19,13 +19,16 @@ import {
   occupantConflict,
   receiptQualifiedKey,
   resolveMessageReference,
+  resolveRoomReference,
   retractionPrecedesDelivery,
   roomMessageAuthor,
+  roomReferenceCandidates,
   roomScope,
   sameLogicalMessage,
   searchDocumentFallbackKey,
   searchDocumentKey,
   selectMergeTargets,
+  selectedRoomRows,
   senderReference,
   tierKey,
 } from './messageIdentity'
@@ -378,6 +381,37 @@ describe('selectMergeTargets', () => {
   it('keeps a single re-delivery target, and leaves a chat scope alone', () => {
     expect(select(redelivery(1500), [alice])).toEqual([alice])
     expect(selectMergeTargets(CHAT_SCOPE, { ...bob, isDelayed: true }, keysOf(bob), [alice, bob], keysOf)).toEqual([alice, bob])
+  })
+})
+
+describe('selectedRoomRows', () => {
+  it('tells apart whispers from one author with one client ID by their counterpart', () => {
+    const message = { id: 'w', from: 'r@c/alice', stanzaId: undefined, originId: undefined, occupantId: undefined }
+    const whisper = { ...message, isPrivate: true as const }
+    const rows = [{ ...whisper, whisperWith: 'bob' }, { ...whisper, whisperWith: 'carol' }, message]
+    expect(selectedRoomRows(rows, { ...whisper, whisperWith: 'carol' })).toEqual([1])
+    expect(selectedRoomRows(rows, message)).toEqual([2])
+  })
+})
+
+describe('resolveRoomReference', () => {
+  const room = 'room@conference.example.com'
+  const post = { id: 'm', roomJid: room, from: `${room}/alice`, nick: 'alice', body: 'hi' }
+  const first = { ...post, stanzaId: 'arch-1' }
+  const second = { ...post, stanzaId: 'arch-2' }
+  const resolve = (rows: (typeof post & { stanzaId?: string })[]) =>
+    resolveRoomReference(roomReferenceCandidates(rows, 'm', 'retraction')).status
+
+  it.each([
+    ['before', [post, first, second]],
+    ['between', [first, post, second]],
+    ['after', [first, second, post]],
+  ])('refuses two archived messages with one client ID when a row without an archive ID comes %s them', (_, rows) => {
+    expect(resolve(rows)).toBe('ambiguous')
+  })
+
+  it('takes copies of one message, with or without its archive ID, as that message', () => {
+    expect(resolve([post, first, { ...first }])).toBe('unique')
   })
 })
 

@@ -196,7 +196,8 @@ it.each([undefined, 'legacy-stanza-id'])('preserves self-retraction with unverif
   render(<RoomMessageList {...props} />)
   fireEvent.click(screen.getByRole('button', { name: 'Delete test message' }))
   fireEvent.click(screen.getByRole('button', { name: 'Delete message' }))
-  expect(props.retractMessage).toHaveBeenCalledExactlyOnceWith(room.jid, stanzaId ?? message.id)
+  expect(props.retractMessage).toHaveBeenCalledExactlyOnceWith(room.jid,
+    expect.objectContaining({ id: message.id, from: message.from, ...(stanzaId && { stanzaId }) }))
   expect(props.moderateMessage).not.toHaveBeenCalled()
 })
 

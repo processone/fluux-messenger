@@ -320,10 +320,13 @@ describe.each([chatSurface, roomSurface])('timeline scenarios: $name store', (s)
       const before = s.window()
       vi.mocked(messageCache.updateMessageReactions).mockClear()
       const reactor = s.name === 'chat' ? 'bob@example.com' : 'bob'
+      // A room reaction reference is resolved to the saved row before that row is written.
+      const saved = s.message('evicted', '2024-01-15T10:00:00Z') as RoomMessage
+      if (s.name === 'room') vi.spyOn(messageCache, 'getRoomReferenceCandidates').mockResolvedValueOnce([{ row: saved, tiers: ['fallback'] }])
       await s.updateReactions('evicted', reactor, ['👍'])
       expect(messageCache.updateMessageReactions).toHaveBeenCalledTimes(1)
       // The write names its entity, message, reactor and emojis; a chat also stamps the reaction time.
-      const args = [s.name, s.id, 'evicted', reactor, ['👍']]
+      const args = [s.name, s.id, s.name === 'chat' ? 'evicted' : saved, reactor, ['👍']]
       expect(messageCache.updateMessageReactions).toHaveBeenCalledWith(
         ...(s.name === 'chat' ? [...args, undefined, expect.any(Number), undefined] : args) as Parameters<typeof messageCache.updateMessageReactions>)
       expect(s.window()).toBe(before)
@@ -477,7 +480,8 @@ describe.each([chatSurface, roomSurface])('timeline scenarios: $name store', (s)
       try {
         s.recordPendingRetraction('late-target')
         expect(s.pendingRetractionCount()).toBe(1)
-        await s.add(s.message('late-target', '2024-01-15T10:00:00Z', { from: s.name === 'chat' ? s.id : `${s.id}/alice` }))
+        // A room retraction is applied only at the archive ID the room gave its target.
+        await s.add(s.message('late-target', '2024-01-15T10:00:00Z', s.name === 'chat' ? { from: s.id } : { from: `${s.id}/alice`, stanzaId: 'late-target' }))
         await vi.waitFor(() => expect(s.getMessage('late-target')?.isRetracted).toBe(true))
       } finally {
         messageCache._resetDBForTesting()

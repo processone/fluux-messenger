@@ -48,7 +48,7 @@ import {
 import { dataToElement } from '../e2ee/stanzaAdapter'
 import type { E2EEManager, EncryptedPayload } from '../e2ee'
 import { E2EEEncryptionRequiredError } from '../e2ee'
-import { WhisperCounterpartGoneError } from '../errors'
+import { AmbiguousMessageTargetError, WhisperCounterpartGoneError } from '../errors'
 import {
   decryptStanzaInPlace, deferRoomOmemo,
   dropUnauthenticatedLegacyExtensions,
@@ -80,6 +80,8 @@ import type {
   HistoryResult,
   MessageSecurityContext,
   RoomMessage,
+  RoomMessageTarget,
+  RoomOccupant,
   RoomHistoryQueryOptions,
   RoomHistoryResult,
   HistorySearchOptions,
@@ -94,7 +96,7 @@ import { checkForMention, mentionsAll } from '../mentionDetection'
 import { parsePollElement, parsePollClosedElement } from '../poll'
 import { logWarn } from '../logger'
 import { parseXMPPError, formatXMPPError, UNCONFIRMED_DELIVERY_ERROR } from '../../utils/xmppError'
-import { archiveIdentityConflict, archiveReference, chatMessageAuthor, messageReferences, resolveMessageReference, roomMessageAuthor, roomScope, sameLogicalMessage, selectRoomReference, senderReference } from '../../utils/messageIdentity'
+import { archiveIdentityConflict, archiveReference, chatMessageAuthor, isRoomArchiveRung, messageReferences, resolveMessageReference, resolveRoomReference, roomCopiesOfOneMessage, roomMessageAuthor, roomReferenceCandidates, roomScope, sameLogicalMessage, sameRoomAudience, selectedRoomRows, selectRoomReference, senderReference, type RoomReferenceCandidate } from '../../utils/messageIdentity'
 import { signalAuthentication } from '../../utils/signalAuthentication'
 import type { MAM } from './MAM'
 import type { CorrectionReceipts } from './CorrectionReceipts'
@@ -255,6 +257,27 @@ function hasPostPayload(stanza: Element, body: string | null): boolean {
 }
 
 type ReplayPeer = { roomStanzaId?: string; senderKey: string }
+
+type WhisperRoute = { recipient: string; referenceId: string; nick: string; counterpart: RoomOccupant }
+
+/** The room row a reaction or retraction acts on, the reference it sends and its private recipient. */
+type RoomActionTarget = {
+  resident?: RoomMessage
+  row?: Exclude<RoomMessageTarget, string>
+  referenceId: string
+  whisper: WhisperRoute | null
+}
+
+/**
+ * Whether two routes reach the same whisper counterpart. An occupant object is replaced on every
+ * presence, so a replacement counts only when its occupant ID or real JID shows it is the same person.
+ */
+function sameWhisperRoute(a: WhisperRoute | null, b: WhisperRoute | null): boolean {
+  if (!a || !b) return a === b
+  if (a.counterpart === b.counterpart) return a.recipient === b.recipient
+  const { occupantId, jid } = a.counterpart
+  return !!(occupantId || jid) && occupantId === b.counterpart.occupantId && jid === b.counterpart.jid
+}
 
 export class Chat extends BaseModule {
   private mamModule: MAM
@@ -461,7 +484,7 @@ export class Chat extends BaseModule {
     if (isWhisper) {
       const whisperReactions = parseReactionsSignal(stanza)
       if (whisperReactions) {
-        this.handleIncomingReaction(stanza, whisperReactions.el, from!, bareFrom, bareTo, 'groupchat', isSentCarbon)
+        this.handleIncomingReaction(stanza, whisperReactions.el, from!, bareFrom, bareTo, 'groupchat', isSentCarbon, true)
         return { handled: true }
       }
 
@@ -471,7 +494,7 @@ export class Chat extends BaseModule {
         // XEP-0428 fallback notice, never shown as a new whisper.
         this.handleIncomingRetraction(
           stanza, whisperRetraction.targetId, from!, bareFrom, bareTo, 'groupchat', isSentCarbon,
-          stanza.getChild('occupant-id', NS_OCCUPANT_ID)?.attrs.id,
+          stanza.getChild('occupant-id', NS_OCCUPANT_ID)?.attrs.id, true,
         )
         return { handled: true }
       }
@@ -1946,8 +1969,9 @@ export class Chat extends BaseModule {
    * reactions from this user on the same message.
    *
    * @param to - Recipient JID (user for chat, room for groupchat)
-   * @param target - Message ID or selected chat identity; see {@link ChatMessageTarget}
+   * @param target - Message ID or selected message identity; see {@link ChatMessageTarget} and {@link RoomMessageTarget}
    * @param emojis - Array of emoji characters (empty array removes reactions)
+   * @throws {AmbiguousMessageTargetError} In a room, when the reference would also name another message
    *
    * @example
    * ```typescript
@@ -1961,19 +1985,18 @@ export class Chat extends BaseModule {
    * await client.messages.sendReaction('room@conference.example.com', 'msg-456', ['🎉'])
    * ```
    */
-  async sendReaction(to: string, target: ChatMessageTarget, emojis: string[]): Promise<void> {
+  async sendReaction(to: string, target: ChatMessageTarget | RoomMessageTarget, emojis: string[]): Promise<void> {
     const messageId = typeof target === 'string' ? target : target.id
     const type = this.conversationKind(to)
     // XEP-0045 §7.5: a reaction on a whisper is addressed privately to the one
     // occupant; whispers are <no-store> so the reference is the origin-id.
-    const whisper = type === 'groupchat' ? this.resolveWhisperRouting(to, messageId) : null
+    // Other clients (e.g. Gajim) reference room messages by stanzaId in reactions.
+    const roomTarget = type === 'groupchat' ? await this.resolveRoomActionTarget(to, target, 'reaction') : undefined
+    const whisper = roomTarget?.whisper ?? null
     const isWhisper = whisper !== null
     const recipient = isWhisper ? whisper.recipient : (type === 'chat' ? getBareJid(to) : to)
     const wireType: 'chat' | 'groupchat' = isWhisper ? 'chat' : type
-
-    // For MUC, prefer stanzaId (server-assigned, stable) over client-generated id
-    // Other clients (e.g. Gajim) reference messages by stanzaId in reactions
-    const referenceId = isWhisper ? whisper.referenceId : this.getMessageReferenceId(to, messageId, type)
+    const referenceId = roomTarget?.referenceId ?? messageId
 
     const reactionElements = emojis.map(emoji => xml('reaction', {}, emoji))
 
@@ -2007,10 +2030,10 @@ export class Chat extends BaseModule {
     await this.sendPreparedChat(message, security)
 
     // SDK events only - bindings call store methods
-    // Use the original messageId for local store updates (store matches by both id and stanzaId)
     if (type === 'groupchat') {
       const room = this.deps.stores?.room.getRoom(to)
-      if (room) this.deps.emitSDK('room:reactions', { roomJid: to, messageId, reactorNick: room.nickname, emojis, isLive: true })
+      const selected = roomTarget?.resident ?? roomTarget?.row
+      if (room) this.deps.emitSDK('room:reactions', { roomJid: to, messageId, ...(selected && { target: selected }), reactorNick: room.nickname, emojis, isLive: true })
     } else {
       const myBareJid = getBareJid(this.deps.getCurrentJid() ?? '')
       if (myBareJid) this.deps.emitSDK('chat:reactions', { conversationId: to, messageId, ...(typeof target !== 'string' && { target }), reactorJid: myBareJid, emojis, isLive: true })
@@ -2265,7 +2288,9 @@ export class Chat extends BaseModule {
    * original message, and not all clients support retraction.
    *
    * @param to - Recipient JID (user for chat, room for groupchat)
-   * @param target - Message ID or selected chat identity; see {@link ChatMessageTarget}
+   * @param target - Message ID or selected message identity; see {@link ChatMessageTarget} and {@link RoomMessageTarget}
+   * @throws {AmbiguousMessageTargetError} In a room, when the reference would also name another message of the same author,
+   *   or when a message sent to the whole room has no archive ID from the room yet
    *
    * @example
    * ```typescript
@@ -2281,19 +2306,18 @@ export class Chat extends BaseModule {
    * - Retracted messages are marked with `isRetracted: true` and `retractedAt`
    * - A fallback message is included for clients that don't support XEP-0424
    */
-  async sendRetraction(to: string, target: ChatMessageTarget): Promise<void> {
+  async sendRetraction(to: string, target: ChatMessageTarget | RoomMessageTarget): Promise<void> {
     const originalMessageId = typeof target === 'string' ? target : target.id
     const type = this.conversationKind(to)
     const originalChatMessage = type === 'chat' ? this.deps.stores?.chat.getMessage(to, target) : undefined
     // XEP-0045 §7.5: a retraction of a whisper is addressed privately to the one
     // occupant; whispers are <no-store> so the reference is the origin-id.
-    const whisper = type === 'groupchat' ? this.resolveWhisperRouting(to, originalMessageId) : null
+    const roomTarget = type === 'groupchat' ? await this.resolveRoomActionTarget(to, target, 'retraction') : undefined
+    const whisper = roomTarget?.whisper ?? null
     const isWhisper = whisper !== null
     const recipient = isWhisper ? whisper.recipient : (type === 'chat' ? getBareJid(to) : to)
     const wireType: 'chat' | 'groupchat' = isWhisper ? 'chat' : type
-
-    // For MUC, prefer stanzaId (server-assigned, stable) for the retraction reference
-    const referenceId = isWhisper ? whisper.referenceId : this.getMessageReferenceId(to, originalMessageId, type)
+    const referenceId = roomTarget?.referenceId ?? originalMessageId
 
     // XEP-0424: Message Retraction with fallback for non-supporting clients
     const fallbackBody = 'This person attempted to retract a previous message, but it\'s unsupported by your client.'
@@ -2331,9 +2355,9 @@ export class Chat extends BaseModule {
     const retractedAt = new Date()
     const updates = { isRetracted: true, retractedAt }
     if (type === 'groupchat') {
-      const originalMessage = this.deps.stores?.room.getMessage(to, originalMessageId)
-      if (originalMessage) {
-        this.deps.emitSDK('room:message-updated', { roomJid: to, messageId: originalMessageId, updates })
+      const selected = roomTarget?.resident ?? roomTarget?.row
+      if (selected) {
+        this.deps.emitSDK('room:message-updated', { roomJid: to, messageId: originalMessageId, selection: selected, updates })
       }
     } else {
       if (originalChatMessage || typeof target !== 'string') {
@@ -2758,7 +2782,15 @@ export class Chat extends BaseModule {
     roomJid: string,
     messageId: string,
     msg = this.deps.stores?.room.getMessage(roomJid, messageId),
-  ): { recipient: string; referenceId: string; nick: string } | null {
+  ): WhisperRoute | null {
+    return this.whisperRoute(roomJid, msg, messageId)
+  }
+
+  private whisperRoute(
+    roomJid: string,
+    msg: Exclude<RoomMessageTarget, string> | undefined,
+    messageId: string,
+  ): WhisperRoute | null {
     if (!msg?.isPrivate || !msg.whisperWith) return null
 
     const occupants = this.getRoomWithOccupants(roomJid)?.occupants
@@ -2770,9 +2802,111 @@ export class Chat extends BaseModule {
     } else if (occupants?.has(msg.whisperWith)) {
       nick = msg.whisperWith
     }
-    if (!nick) throw new WhisperCounterpartGoneError(roomJid, msg.whisperWith)
+    const counterpart = nick ? occupants?.get(nick) : undefined
+    if (!nick || !counterpart) throw new WhisperCounterpartGoneError(roomJid, msg.whisperWith)
 
-    return { recipient: `${roomJid}/${nick}`, referenceId: senderReference({ originId: msg.originId, id: messageId }), nick }
+    return { recipient: `${roomJid}/${nick}`, referenceId: senderReference({ originId: msg.originId, id: messageId }), nick, counterpart }
+  }
+
+  /**
+   * The room message a reaction or retraction acts on, the reference it sends and its private
+   * recipient. A reference that is not the row's archive ID can name other rows of its audience too,
+   * and a receiving client may apply the action to any of them: refuse when another resident or saved
+   * row answers to it. A retraction only reaches its author's messages (XEP-0424), so only that
+   * author's rows count for it, and any row a receiving client would take first because it answers
+   * at a better rung of the same ladder ({@link resolveRoomReference}), read for a saved row at the
+   * tiers its indexes matched. Reading the saved rows waits, so the target, its reference,
+   * its recipient and the resident rows are read again once it returns, in the same session, and a
+   * route that no longer reaches the same audience and counterpart is refused. A retraction of a
+   * message sent to the whole room names it by the archive ID the room gave it, the only reference a
+   * receiving client applies it at: a row without that ID is refused. A bare reference names a
+   * resident row by any of its IDs and is sent as that row's archive ID, or, naming no resident row,
+   * goes only as the archive ID of one saved message of the author's; either way, another resident or
+   * saved row that counts and answers to it as given refuses it, another author's row counting for a
+   * retraction when it answers better than the named row does.
+   */
+  private async resolveRoomActionTarget(
+    roomJid: string,
+    requested: ChatMessageTarget | RoomMessageTarget,
+    action: 'reaction' | 'retraction',
+  ): Promise<RoomActionTarget> {
+    const target: RoomMessageTarget = typeof requested === 'string' || 'from' in requested ? requested : archiveReference(requested)
+    const messageId = typeof target === 'string' ? target : target.id
+    const selected = this.selectRoomActionTarget(roomJid, target, action)
+    if (selected.asked === selected.row?.stanzaId) return selected
+    const unarchived = (chosen: RoomActionTarget) => action === 'retraction' && !chosen.whisper && chosen.referenceId !== chosen.row?.stanzaId
+    if (unarchived(selected) && selected.row) throw new AmbiguousMessageTargetError(roomJid, messageId, 'unarchived')
+    const store = this.deps.stores?.room
+    const session = captureStorageScope()
+    const account = this.deps.getCurrentJid()
+    const saved = store?.getReferenceCandidates ? await store.getReferenceCandidates(roomJid, selected.asked) : []
+    const unchecked = () => new AmbiguousMessageTargetError(roomJid, messageId, 'unchecked')
+    if (!saved || !session.isCurrent() || account !== this.deps.getCurrentJid()) throw unchecked()
+    const current = this.selectRoomActionTarget(roomJid, target, action)
+    if (!sameWhisperRoute(selected.whisper, current.whisper)) throw unchecked()
+    if (current.asked === current.row?.stanzaId) return current
+    if (unarchived(current) && current.row) throw new AmbiguousMessageTargetError(roomJid, messageId, 'unarchived')
+    if (current.referenceId !== selected.referenceId) throw unchecked()
+    const held = current.row && { ...current.row, roomJid }
+    const tiers = new Map(saved.map(entry => [entry.row, entry.tiers]))
+    const others = roomReferenceCandidates(saved.map(entry => entry.row), current.asked, action, row => tiers.get(row) ?? [])
+      .filter(other => current.counts(other) && !(held && roomCopiesOfOneMessage(other.row, held)))
+    if (others.length > (current.row ? 0 : 1)) throw new AmbiguousMessageTargetError(roomJid, messageId)
+    if (unarchived(current) && !(others.length === 1 && isRoomArchiveRung(action, others[0].rung) && current.authored(others[0].row))) {
+      throw new AmbiguousMessageTargetError(roomJid, messageId, 'unarchived')
+    }
+    return current
+  }
+
+  /** {@link resolveRoomActionTarget} from the resident rows alone; `counts` says which other rows collide. */
+  private selectRoomActionTarget(
+    roomJid: string,
+    target: RoomMessageTarget,
+    action: 'reaction' | 'retraction',
+  ): RoomActionTarget & {
+    asked: string
+    counts: (other: RoomReferenceCandidate<RoomMessage>) => boolean
+    authored: (other: RoomMessage) => boolean
+  } {
+    const store = this.deps.stores?.room
+    const messageId = typeof target === 'string' ? target : target.id
+    const rows = store?.getAllRoomMessages().find(entry => entry.jid === roomJid)?.messages ?? []
+    let resident: RoomMessage | undefined
+    if (typeof target === 'string') {
+      if ((resolveMessageReference(rows, target, 'client-id-first')?.candidates.length ?? 0) > 1) {
+        throw new AmbiguousMessageTargetError(roomJid, target)
+      }
+      resident = store?.getMessage(roomJid, target)
+    } else {
+      const matches = selectedRoomRows(rows, target)
+      if (matches.length > 1) throw new AmbiguousMessageTargetError(roomJid, messageId)
+      resident = rows[matches[0]]
+    }
+    const row = resident ?? (typeof target === 'string' ? undefined : target)
+    const whisper = this.whisperRoute(roomJid, row, messageId)
+    const referenceId = whisper ? whisper.referenceId : archiveReference({ stanzaId: row?.stanzaId, id: messageId })
+    const room = store?.getRoom(roomJid)
+    const self = room ? roomSelf(room) : undefined
+    const author = row
+      ? { actorJid: row.from, actorOccupantId: row.occupantId }
+      : self && { actorJid: `${roomJid}/${self.nick}`, actorOccupantId: self.occupantId }
+    // A bare reference sent as the row's archive ID instead is checked as given: it may be another
+    // message's archive ID, the one the caller meant.
+    const asked = typeof target === 'string' && !whisper ? target : referenceId
+    // A receiving client takes the reference's best rung before it checks the author (XEP-0424),
+    // so another author's row that answers there keeps the retraction from this one. A bare
+    // reference is placed where the row answers to it as given, so another author's row that answers
+    // to it better, such as one with that archive ID, keeps it from becoming this row's archive ID.
+    const own = roomReferenceCandidates([row ?? { id: referenceId }], asked, action)[0]
+    const ownRung = own ? own.rung : Infinity
+    const authored = (other: RoomMessage) => !!author && roomMessageAuthor(other, author)
+    const counts = ({ row: other, rung }: RoomReferenceCandidate<RoomMessage>) => sameRoomAudience(other, row ?? {}) &&
+      (action === 'reaction' || authored(other) || rung < ownRung)
+    if (asked !== row?.stanzaId && roomReferenceCandidates(rows, asked, action)
+      .some(other => other.row !== resident && counts(other))) {
+      throw new AmbiguousMessageTargetError(roomJid, messageId)
+    }
+    return { resident, row, referenceId, whisper, asked, counts, authored }
   }
 
   /**
@@ -2790,7 +2924,8 @@ export class Chat extends BaseModule {
     return messageId
   }
 
-  private handleIncomingReaction(stanza: Element, reactionsEl: Element, from: string, bareFrom: string, bareTo: string | undefined, type: string, isSentCarbon: boolean): void {
+  /** `privately`: the reaction came as a whisper, so it names a whisper shared with its sender. */
+  private handleIncomingReaction(stanza: Element, reactionsEl: Element, from: string, bareFrom: string, bareTo: string | undefined, type: string, isSentCarbon: boolean, privately = false): void {
     const messageId = reactionsEl.attrs.id
     if (!messageId) return
 
@@ -2817,7 +2952,9 @@ export class Chat extends BaseModule {
     if (type === 'groupchat') {
       const roomNick = getResource(from)
       if (roomNick) {
-        this.deps.emitSDK('room:reactions', { roomJid: conversationId, messageId, reactorNick: roomNick, emojis, isLive, ...(timestamp && { timestamp }) })
+        const occupantId = privately ? stanza.getChild('occupant-id', NS_OCCUPANT_ID)?.attrs.id : undefined
+        const whisper = privately ? { whisperWith: roomNick, ...(occupantId && { whisperWithOccupantId: occupantId }) } : undefined
+        this.deps.emitSDK('room:reactions', { roomJid: conversationId, messageId, reactorNick: roomNick, emojis, isLive, ...(timestamp && { timestamp }), ...(whisper && { whisper }) })
       }
     } else {
       this.deps.emitSDK('chat:reactions', { conversationId, messageId, reactorJid: bareFrom, emojis, isLive,
@@ -2967,11 +3104,17 @@ export class Chat extends BaseModule {
    * Only the ACTIVE conversation keeps its messages resident, so a retraction
    * arriving for a backgrounded conversation — or for a message older than the
    * loaded window — cannot resolve here. That is not a reason to drop it: the
-   * store records it and replays it the moment the target loads. A target that
+   * store records it and replays it the moment the target loads. In a room one
+   * sent to the room is applied only at the archive ID the room gave the target or
+   * one of its edits, and a whisper's retraction is checked against the saved
+   * history first; a later replay applies either only at the archive ID. A target that
    * IS loaded but was written by someone else, or is encrypted while nothing proves
    * who retracted it, makes the retraction unauthorized and it is dropped outright.
+   * In a room the target is the sender's own message in the audience the retraction
+   * came through: a whisper retraction (`privately`) names a whisper, a room one a
+   * room message.
    */
-  private handleIncomingRetraction(stanza: Element, originalId: string, from: string, bareFrom: string, bareTo: string | undefined, type: string, isSentCarbon: boolean, senderOccupantId?: string): void {
+  private handleIncomingRetraction(stanza: Element, originalId: string, from: string, bareFrom: string, bareTo: string | undefined, type: string, isSentCarbon: boolean, senderOccupantId?: string, privately = false): void {
     const myBareJid = getBareJid(this.deps.getCurrentJid() ?? '')
     const isOutgoing = isSentCarbon || bareFrom === myBareJid
     const conversationId = isOutgoing ? bareTo : bareFrom
@@ -2979,17 +3122,23 @@ export class Chat extends BaseModule {
 
     // SDK events only - bindings call store methods
     if (type === 'groupchat') {
-      const original = this.deps.stores?.room.getMessage(conversationId, originalId)
-      const retractionData = applyRetraction(!!original && this.isSameMucAuthor(original, from, senderOccupantId))
-      if (retractionData) {
+      const actor = { actorJid: from, ...(senderOccupantId ? { actorOccupantId: senderOccupantId } : {}) }
+      const rows = this.deps.stores?.room.getAllRoomMessages().find(entry => entry.jid === conversationId)?.messages ?? []
+      // The window decides alone only at the archive ID; below it the store reads the saved history too.
+      const resolution = resolveRoomReference(roomReferenceCandidates(rows, originalId, 'retraction'), {
+        audience: { isPrivate: privately }, isAuthor: row => roomMessageAuthor(row, actor),
+      })
+      const original = resolution.status === 'unique' && resolution.rung === 0 ? resolution.row : undefined
+      const retractionData = applyRetraction(!!original)
+      if (retractionData && original) {
         shareInboundRecovery(stanza, retractionData)
-        this.deps.emitSDK('room:message-updated', { roomJid: conversationId, messageId: originalId, updates: retractionData })
-      } else if (!original) {
+        this.deps.emitSDK('room:message-updated', { roomJid: conversationId, messageId: originalId, selection: original, updates: retractionData })
+      } else if (resolution.status !== 'none' || !resolution.authoritative || resolution.rung !== 0) {
         const pending = {
           roomJid: conversationId,
           targetId: originalId,
-          actorJid: from,
-          ...(senderOccupantId ? { actorOccupantId: senderOccupantId } : {}),
+          ...actor,
+          ...(privately && { isPrivate: true as const }),
         }
         shareInboundRecovery(stanza, pending)
         this.deps.emitSDK('room:retraction-pending', pending)

@@ -518,7 +518,7 @@ describe('MUC Whispers', () => {
       await connectClient()
       vi.mocked(mockStores.room.getRoom).mockReturnValue(roomWithBob())
       vi.mocked(mockStores.room.getMessage).mockReturnValue({
-        type: 'groupchat', id: 'm-1', originId: 'm-1', roomJid: ROOM,
+        type: 'groupchat', id: 'm-1', originId: 'm-1', stanzaId: 'archive-m-1', roomJid: ROOM,
         from: `${ROOM}/me`, nick: 'me', body: 'hi', timestamp: new Date(), isOutgoing: true,
       } as any)
 
@@ -628,13 +628,13 @@ describe('MUC Whispers', () => {
       expect((call![1] as { updates: Record<string, unknown> }).updates.forwarded).toBeUndefined()
     })
 
-    it('incoming whisper retraction marks the whisper retracted (not a new whisper)', async () => {
+    it('incoming whisper retraction goes to the store to check its saved history (not a new whisper)', async () => {
       await connectClient()
       vi.mocked(mockStores.room.getRoom).mockReturnValue(createMockRoom(ROOM, { joined: true, nickname: 'me' }))
-      vi.mocked(mockStores.room.getMessage).mockReturnValue({
+      vi.mocked(mockStores.room.getAllRoomMessages).mockReturnValue([{ jid: ROOM, messages: [{
         id: 'bw-1', from: `${ROOM}/bob`, nick: 'bob', occupantId: 'occ-bob',
         isPrivate: true, whisperWith: 'bob', timestamp: new Date(),
-      } as any)
+      } as any] }])
 
       const stanza = createMockElement('message', {
         from: `${ROOM}/bob`, to: 'user@example.com', type: 'chat', id: 'rt-1',
@@ -646,9 +646,10 @@ describe('MUC Whispers', () => {
       ])
       mockXmppClientInstance._emit('stanza', stanza)
 
-      expect(emitSDKSpy).toHaveBeenCalledWith('room:message-updated', expect.objectContaining({
-        roomJid: ROOM, messageId: 'bw-1', updates: expect.objectContaining({ isRetracted: true }),
+      expect(emitSDKSpy).toHaveBeenCalledWith('room:retraction-pending', expect.objectContaining({
+        roomJid: ROOM, targetId: 'bw-1', actorJid: `${ROOM}/bob`, actorOccupantId: 'occ-bob', isPrivate: true,
       }))
+      expect(emitSDKSpy).not.toHaveBeenCalledWith('room:message-updated', expect.anything())
       expect(emitSDKSpy).not.toHaveBeenCalledWith('room:whisper', expect.anything())
     })
 

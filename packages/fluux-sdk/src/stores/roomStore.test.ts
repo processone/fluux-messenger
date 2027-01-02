@@ -4101,33 +4101,34 @@ describe('roomStore', () => {
   // ==================== Reaction Tests ====================
 
   describe('updateReactions', () => {
-    it('should add reactions to a message', () => {
+    // A client ID reference waits for the saved history to show no archive row carries it as its archive ID.
+    it('should add reactions to a message', async () => {
       const messages = [createMessage('msg1', 'test@conference.example.com', 'alice', 'Hello')]
       roomStore.getState().addRoom(createRoom('test@conference.example.com'), messages)
 
       roomStore.getState().updateReactions('test@conference.example.com', 'msg1', 'bob', ['👍', '❤️'])
 
-      expect(roomWindow('test@conference.example.com')[0].reactions).toEqual({ '👍': ['bob'], '❤️': ['bob'] })
+      await vi.waitFor(() => expect(roomWindow('test@conference.example.com')[0].reactions).toEqual({ '👍': ['bob'], '❤️': ['bob'] }))
     })
 
-    it('should replace reactions from the same reactor', () => {
+    it('should replace reactions from the same reactor', async () => {
       const messages = [createMessage('msg1', 'test@conference.example.com', 'alice', 'Hello')]
       messages[0].reactions = { '👍': ['bob'] }
       roomStore.getState().addRoom(createRoom('test@conference.example.com'), messages)
 
       roomStore.getState().updateReactions('test@conference.example.com', 'msg1', 'bob', ['❤️'])
 
-      expect(roomWindow('test@conference.example.com')[0].reactions).toEqual({ '❤️': ['bob'] })
+      await vi.waitFor(() => expect(roomWindow('test@conference.example.com')[0].reactions).toEqual({ '❤️': ['bob'] }))
     })
 
-    it('should remove all reactions when empty array is passed', () => {
+    it('should remove all reactions when empty array is passed', async () => {
       const messages = [createMessage('msg1', 'test@conference.example.com', 'alice', 'Hello')]
       messages[0].reactions = { '👍': ['bob'] }
       roomStore.getState().addRoom(createRoom('test@conference.example.com'), messages)
 
       roomStore.getState().updateReactions('test@conference.example.com', 'msg1', 'bob', [])
 
-      expect(roomWindow('test@conference.example.com')[0].reactions).toBeUndefined()
+      await vi.waitFor(() => expect(roomWindow('test@conference.example.com')[0].reactions).toBeUndefined())
     })
 
     it('should find message by stanzaId when reaction references server-assigned ID', () => {
@@ -4135,22 +4136,23 @@ describe('roomStore', () => {
       messages[0].stanzaId = 'server-stanza-id-123'
       roomStore.getState().addRoom(createRoom('test@conference.example.com'), messages)
 
+      const persist = vi.spyOn(messageCache, 'updateMessageReactions')
+
       // Reaction references the stanzaId (as other clients like Gajim may do)
       roomStore.getState().updateReactions('test@conference.example.com', 'server-stanza-id-123', 'bob', ['👍'])
 
       expect(roomWindow('test@conference.example.com')[0].reactions).toEqual({ '👍': ['bob'] })
-      expect(messageCache.updateMessage).toHaveBeenCalledWith(
+      // Saved on the one row that carries that archive ID.
+      expect(persist).toHaveBeenCalledWith(
         'room',
         'test@conference.example.com',
-        'msg1',
-        { reactions: { '👍': ['bob'] } },
-        'test@conference.example.com/alice',
-        undefined,
-        expect.objectContaining({ stanzaId: 'server-stanza-id-123' }),
+        expect.objectContaining({ id: 'msg1', stanzaId: 'server-stanza-id-123' }),
+        'bob',
+        ['👍'],
       )
     })
 
-    it('should find message by originId when a reaction references the sender id', () => {
+    it('should find message by originId when a reaction references the sender id', async () => {
       const messages = [createMessage('muc-rewritten-id', 'test@conference.example.com', 'alice', 'Hello')]
       messages[0].originId = 'sender-origin-uuid'
       messages[0].stanzaId = 'server-stanza-id-789'
@@ -4159,7 +4161,7 @@ describe('roomStore', () => {
       // Reaction references the sender-assigned origin-id (e.g. a corrected message)
       roomStore.getState().updateReactions('test@conference.example.com', 'sender-origin-uuid', 'bob', ['👍'])
 
-      expect(roomWindow('test@conference.example.com')[0].reactions).toEqual({ '👍': ['bob'] })
+      await vi.waitFor(() => expect(roomWindow('test@conference.example.com')[0].reactions).toEqual({ '👍': ['bob'] }))
     })
 
     it('should replace reactions when referenced by stanzaId', () => {
@@ -4173,6 +4175,21 @@ describe('roomStore', () => {
       roomStore.getState().updateReactions('test@conference.example.com', 'server-stanza-id-456', 'bob', ['❤️'])
 
       expect(roomWindow('test@conference.example.com')[0].reactions).toEqual({ '❤️': ['bob'] })
+    })
+
+    it.each(['switchAccount', 'removeRoom'] as const)('applies a reaction after %s without waiting on a lookup started before it', async (change) => {
+      const roomJid = 'test@conference.example.com'
+      const lookup = vi.spyOn(messageCache, 'getRoomReferenceCandidates').mockReturnValueOnce(new Promise(() => {}))
+      roomStore.getState().addRoom(createRoom(roomJid), [createMessage('msg1', roomJid, 'alice', 'Hello')])
+      void roomStore.getState().updateReactions(roomJid, 'msg1', 'bob', ['👍'])
+      await vi.waitFor(() => expect(lookup).toHaveBeenCalled())
+
+      if (change === 'switchAccount') roomStore.getState().switchAccount('other@example.com')
+      else roomStore.getState().removeRoom(roomJid)
+      roomStore.getState().addRoom(createRoom(roomJid), [{ ...createMessage('msg2', roomJid, 'alice', 'Hi'), stanzaId: 'archive-2' }])
+      void roomStore.getState().updateReactions(roomJid, 'archive-2', 'bob', ['👍'])
+
+      expect(roomWindow(roomJid)[0].reactions).toEqual({ '👍': ['bob'] })
     })
   })
 
@@ -7181,31 +7198,44 @@ describe('roomStore pending retractions', () => {
     return { ...message, isDelayed: true, timestamp: new Date(Date.now() + 1_000) }
   }
 
-  it('tombstones the target when it arrives after the retraction', async () => {
-    roomStore.getState().recordPendingRetraction(roomJid, 'm1', `${roomJid}/edaveine`, 'occ-1')
+  const archived = (message: RoomMessage): RoomMessage => ({ ...message, stanzaId: 'archive-1' })
+  const whispered = (message: RoomMessage): RoomMessage => ({ ...message, isPrivate: true, whisperWith: 'edaveine' })
 
-    await roomStore.getState().addMessage(roomJid, redelivered(occupantMessage('m1')))
+  it('tombstones the target when it arrives after the retraction', async () => {
+    roomStore.getState().recordPendingRetraction(roomJid, 'archive-1', `${roomJid}/edaveine`, 'occ-1')
+
+    await roomStore.getState().addMessage(roomJid, redelivered(archived(occupantMessage('m1'))))
 
     expect(roomWindow(roomJid)[0]).toMatchObject({
       id: 'm1',
       isRetracted: true,
     })
+    expect(roomStore.getState().pendingRetractions.get(roomJid)).toMatchObject([{ targetId: 'archive-1' }])
+  })
+
+  // Below the archive ID, a message not in the window may answer the record too.
+  it('leaves a target named by client ID when it arrives after the retraction, and keeps the record', async () => {
+    roomStore.getState().recordPendingRetraction(roomJid, 'm1', `${roomJid}/edaveine`, 'occ-1')
+
+    await roomStore.getState().addMessage(roomJid, redelivered(archived(occupantMessage('m1'))))
+
+    expect(roomWindow(roomJid)[0].isRetracted).toBeUndefined()
     expect(roomStore.getState().pendingRetractions.get(roomJid)).toMatchObject([{ targetId: 'm1' }])
   })
 
   it('matches the author by occupant-id, not by nick', async () => {
     // Same nick, different occupant: a nick can be reassigned after its owner leaves.
-    roomStore.getState().recordPendingRetraction(roomJid, 'm1', `${roomJid}/edaveine`, 'occ-other')
+    roomStore.getState().recordPendingRetraction(roomJid, 'archive-1', `${roomJid}/edaveine`, 'occ-other')
 
-    await roomStore.getState().addMessage(roomJid, redelivered(occupantMessage('m1')))
+    await roomStore.getState().addMessage(roomJid, redelivered(archived(occupantMessage('m1'))))
 
     expect(roomWindow(roomJid)[0].isRetracted).toBeUndefined()
   })
 
   it('falls back to the full room JID when neither side has an occupant-id', async () => {
-    roomStore.getState().recordPendingRetraction(roomJid, 'm1', `${roomJid}/edaveine`)
+    roomStore.getState().recordPendingRetraction(roomJid, 'archive-1', `${roomJid}/edaveine`)
 
-    await roomStore.getState().addMessage(roomJid, redelivered(createMessage('m1', roomJid, 'edaveine', 'to retract')))
+    await roomStore.getState().addMessage(roomJid, redelivered(archived(createMessage('m1', roomJid, 'edaveine', 'to retract'))))
 
     expect(roomWindow(roomJid)[0]).toMatchObject({ isRetracted: true })
   })
@@ -7275,21 +7305,37 @@ describe('roomStore pending retractions', () => {
     ])
   })
 
-  it('applies to a resident target without recording anything', () => {
+  it.each([['a whisper', true], ['a room message', false]] as const)('applies a retraction by client ID to %s resident alone, once the saved history shows no other, only when it came as a whisper', async (_case, privately) => {
     roomStore.setState({ activeRoomJid: roomJid })
-    roomStore.getState().addMessage(roomJid, occupantMessage('m1'))
+    const message = occupantMessage('m1')
+    roomStore.getState().addMessage(roomJid, privately ? whispered(message) : message)
+    const lookup = vi.spyOn(messageCache, 'getRoomReferenceCandidates')
 
-    roomStore.getState().recordPendingRetraction(roomJid, 'm1', `${roomJid}/edaveine`, 'occ-1')
+    roomStore.getState().recordPendingRetraction(roomJid, 'm1', `${roomJid}/edaveine`, 'occ-1', undefined, undefined, privately)
+
+    await vi.waitFor(() => expect(lookup).toHaveBeenCalled())
+    await lookup.mock.results[0].value
+    await flushRetractionStorage()
+    expect(roomWindow(roomJid)[0].isRetracted ?? false).toBe(privately)
+    expect(roomStore.getState().pendingRetractions.get(roomJid) ?? []).toHaveLength(privately ? 0 : 1)
+  })
+
+  it('applies a resident target named by its archive ID at once', () => {
+    roomStore.setState({ activeRoomJid: roomJid })
+    roomStore.getState().addMessage(roomJid, archived(occupantMessage('m1')))
+
+    roomStore.getState().recordPendingRetraction(roomJid, 'archive-1', `${roomJid}/edaveine`, 'occ-1')
 
     expect(roomWindow(roomJid)[0]).toMatchObject({ isRetracted: true })
     expect(roomStore.getState().pendingRetractions.get(roomJid) ?? []).toHaveLength(0)
   })
 
-  it('retracts the authorized occupant when resident client ids collide', () => {
+  // A room retraction is applied only at an archive ID, so the occupant check below it is a whisper's.
+  it('retracts the authorized occupant\'s whisper when resident client ids collide', async () => {
     roomStore.setState({ activeRoomJid: roomJid })
-    const departed = { ...occupantMessage('m1', new Date(1_000)), occupantId: 'occ-departed', body: 'departed' }
+    const departed = { ...whispered(occupantMessage('m1', new Date(1_000))), occupantId: 'occ-departed', body: 'departed' }
     const newcomer = {
-      ...occupantMessage('m1', new Date(2_000)),
+      ...whispered(occupantMessage('m1', new Date(2_000))),
       occupantId: 'occ-newcomer',
       body: 'newcomer',
     }
@@ -7299,23 +7345,26 @@ describe('roomStore pending retractions', () => {
       roomJid,
       'm1',
       `${roomJid}/edaveine`,
-      'occ-newcomer'
+      'occ-newcomer',
+      undefined,
+      undefined,
+      true,
     )
 
-    expect(roomWindow(roomJid)).toEqual([
+    await vi.waitFor(() => expect(roomWindow(roomJid)).toEqual([
       expect.objectContaining({ occupantId: 'occ-departed', body: 'departed' }),
       expect.objectContaining({ occupantId: 'occ-newcomer', body: 'newcomer', isRetracted: true }),
-    ])
+    ]))
   })
 
   it('replays the record when the room hydrates from the cache', async () => {
-    roomStore.getState().recordPendingRetraction(roomJid, 'm1', `${roomJid}/edaveine`, 'occ-1')
-    vi.mocked(messageCache.getMessages).mockResolvedValue([occupantMessage('m1')])
+    roomStore.getState().recordPendingRetraction(roomJid, 'archive-1', `${roomJid}/edaveine`, 'occ-1')
+    vi.mocked(messageCache.getMessages).mockResolvedValue([archived(occupantMessage('m1'))])
 
     await roomStore.getState().loadMessagesFromCache(roomJid)
 
     expect(roomWindow(roomJid)[0]).toMatchObject({ isRetracted: true })
-    expect(roomStore.getState().pendingRetractions.get(roomJid)).toMatchObject([{ targetId: 'm1' }])
+    expect(roomStore.getState().pendingRetractions.get(roomJid)).toMatchObject([{ targetId: 'archive-1' }])
     await flushRetractionStorage()
     expect(messageCache.updateMessageWithResult).toHaveBeenCalledWith(
       'room',
@@ -7333,15 +7382,15 @@ describe('roomStore pending retractions', () => {
 
   it('replays the record when the target arrives in a MAM page', () => {
     roomStore.setState({ activeRoomJid: roomJid })
-    roomStore.getState().recordPendingRetraction(roomJid, 'm1', `${roomJid}/edaveine`, 'occ-1')
+    roomStore.getState().recordPendingRetraction(roomJid, 'archive-1', `${roomJid}/edaveine`, 'occ-1')
 
-    roomStore.getState().mergeRoomMAMMessages(roomJid, [occupantMessage('m1')], {}, true, 'backward')
+    roomStore.getState().mergeRoomMAMMessages(roomJid, [archived(occupantMessage('m1'))], {}, true, 'backward')
 
     expect(roomWindow(roomJid)[0]).toMatchObject({
       id: 'm1',
       isRetracted: true,
     })
-    expect(roomStore.getState().pendingRetractions.get(roomJid)).toMatchObject([{ targetId: 'm1' }])
+    expect(roomStore.getState().pendingRetractions.get(roomJid)).toMatchObject([{ targetId: 'archive-1' }])
     // The tombstone rides the archive write instead of racing it.
     expect(messageCache.saveMessages).toHaveBeenCalledWith('room', [
       expect.objectContaining({ id: 'm1', isRetracted: true }),

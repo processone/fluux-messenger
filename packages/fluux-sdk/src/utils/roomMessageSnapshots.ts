@@ -60,7 +60,7 @@ export function reconcileRoomMessageSnapshots(
     return resident ? retainRetraction(message, resident) : message
   })
   const source = current.every((message, i) => message === messages[i]) ? messages : current
-  return applyPendingRetractions(source, pending, roomRetractionAuthorized).messages
+  return applyPendingRetractions(source, pending, roomRetractionAuthorized, true).messages
 }
 
 export function createRoomMessageSnapshotSelector(messages: RoomMessage[], roomJid?: string) {

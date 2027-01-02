@@ -55,11 +55,13 @@ import {
   identityKeys,
   isFallbackKey,
   roomScope,
+  sameRoomAudience,
   type IdentityFields,
   type IdentityScope,
   type RoomIdentityFields,
 } from './messageIdentity'
 import { publishDiagnostic, type RetractionLedgerEvictedDiagnostic } from '../diagnostics/channel'
+import type { RoomAudience } from '../core/types/room'
 
 /** Which entity a retraction belongs to. Mirrors `transientUnread.ScopeKey`. */
 export interface RetractionScope {
@@ -72,6 +74,8 @@ export interface RetractionScope {
 export interface PendingRetractionIdentity extends Pick<SignalActor, 'unauthenticated'> {
   targetId?: string
   moderation?: ModerationMetadata
+  /** A room whisper retraction: it is filed apart from a room one with the same reference. */
+  isPrivate?: boolean
   actorJid: string
   actorOccupantId?: string
   /**
@@ -117,6 +121,11 @@ export interface VerifiedRetraction extends Pick<SignalActor, 'unauthenticated'>
   /** Epoch ms on the client's own clock; the rotation order. */
   notedAt: number
   moderation?: ModerationMetadata
+  /** Whether a room record's message was a whisper; absent on records kept before audiences were. */
+  isPrivate?: boolean
+  /** A whisper record's counterpart, as its message named it. */
+  whisperWith?: string
+  whisperWithOccupantId?: string
 }
 
 /** What carries the ledger across restarts and reads the cache on its behalf. */
@@ -326,13 +335,18 @@ function removeRecord(ledger: Ledger, key: string, persist: boolean): void {
   if (persist) queueDelete(ledger, key)
 }
 
-/** The records under any of these aliases that are about the same retraction as `incoming`. */
+/**
+ * The records under any of these aliases that are about the same retraction as `incoming`. A record
+ * kept before audiences were is about neither audience for certain, so it takes no alias of one, and
+ * a whisper record takes none of a whisper with another counterpart.
+ */
 function matchingRecords(ledger: Ledger, incoming: VerifiedRetraction): VerifiedRetraction[] {
   const matches = new Map<string, VerifiedRetraction>()
   for (const alias of indexedAliases(incoming)) {
     for (const key of ledger.byAlias.get(aliasKey(incoming.kind, incoming.entityId, alias)) ?? []) {
       const record = ledger.records.get(key)
-      if (record && !matches.has(key) && sameActor(record, incoming) && sameArchiveQualification(record, incoming)) {
+      if (record && !matches.has(key) && sameActor(record, incoming) && sameArchiveQualification(record, incoming) &&
+        record.isPrivate === incoming.isPrivate && (!record.isPrivate || sameRoomAudience(record, incoming))) {
         matches.set(key, record)
       }
     }
@@ -627,8 +641,8 @@ async function rotateOnce(ledger: Ledger): Promise<void> {
  * contributes one per id tier it carries, so a note made from the reference alone
  * still resolves once the message itself shows up.
  */
-function rawAlias(reference: string): string {
-  return `ref${SEP}${reference}`
+function rawAlias(reference: string, isPrivate?: boolean): string {
+  return isPrivate ? `ref${SEP}private${SEP}${reference}` : `ref${SEP}${reference}`
 }
 
 export interface PendingRetractionAlias {
@@ -638,7 +652,8 @@ export interface PendingRetractionAlias {
 }
 
 function rawAliasesOf(
-  m: Pick<IdentityFields, 'id' | 'stanzaId' | 'originId' | 'correctionStanzaIds'>
+  m: Pick<IdentityFields, 'id' | 'stanzaId' | 'originId' | 'correctionStanzaIds'>,
+  isPrivate = false
 ): PendingRetractionAlias[] {
   const aliases = new Map<string, boolean>()
   for (const [reference, authoritative] of [
@@ -650,7 +665,7 @@ function rawAliasesOf(
     if (!reference) continue
     aliases.set(reference, (aliases.get(reference) ?? false) || authoritative)
   }
-  return [...aliases].map(([reference, authoritative]) => ({ reference, alias: rawAlias(reference), authoritative }))
+  return [...aliases].map(([reference, authoritative]) => ({ reference, alias: rawAlias(reference, isPrivate), authoritative }))
 }
 
 /** Every verified alias a chat message is known under. */
@@ -669,8 +684,13 @@ export function chatPendingRetractionAliases(
   return rawAliasesOf(m)
 }
 
-export function roomPendingRetractionAliases(m: RoomIdentityFields): PendingRetractionAlias[] {
-  return rawAliasesOf(m)
+/**
+ * A whisper answers only to the references a whisper retraction was filed under. A room row's cache
+ * write takes a pending retraction only by an archive ID, its own or a correction's, which no other
+ * message carries: a lower reference may name a saved message the write cannot see.
+ */
+export function roomPendingRetractionAliases(m: RoomIdentityFields & { isPrivate?: boolean }): PendingRetractionAlias[] {
+  return rawAliasesOf({ id: '', stanzaId: m.stanzaId, correctionStanzaIds: m.correctionStanzaIds }, !!m.isPrivate)
 }
 
 // =============================================================================
@@ -697,7 +717,7 @@ export function notePendingRetractionIdentity(
   targetId: string,
   record: PendingRetractionIdentity
 ): void {
-  const key = `${scopePrefix(scope)}${rawAlias(targetId)}`
+  const key = `${scopePrefix(scope)}${rawAlias(targetId, record.isPrivate)}`
   const known = pending.get(key) ?? []
   const actorIndex = known.findIndex((candidate) => sameActor(candidate, record))
   if (actorIndex === -1) {
@@ -721,9 +741,10 @@ export function notePendingRetractionIdentity(
 
 export function clearPendingRetractionIdentity(
   scope: RetractionScope,
-  targetId: string
+  targetId: string,
+  isPrivate?: boolean
 ): void {
-  const key = `${scopePrefix(scope)}${rawAlias(targetId)}`
+  const key = `${scopePrefix(scope)}${rawAlias(targetId, isPrivate)}`
   const records = pending.get(key)
   if (records) pendingCount -= records.length
   pending.delete(key)
@@ -736,10 +757,10 @@ export function consumePendingRetractionIdentity(
   authoritative: boolean
 ): void {
   if (authoritative) {
-    clearPendingRetractionIdentity(scope, targetId)
+    clearPendingRetractionIdentity(scope, targetId, record.isPrivate)
     return
   }
-  const key = `${scopePrefix(scope)}${rawAlias(targetId)}`
+  const key = `${scopePrefix(scope)}${rawAlias(targetId, record.isPrivate)}`
   const records = pending.get(key)
   if (!records) return
   const remaining = records.filter((candidate) => !sameActor(candidate, record))
@@ -802,7 +823,7 @@ export function adoptPendingRetraction(
 export function noteRetractedIdentity(
   scope: RetractionScope,
   aliases: readonly string[],
-  actor: Pick<IdentityFields, 'from' | 'occupantId' | 'stanzaId' | 'originId'> & SignalRow & { ownArchiveId?: string; ownArchiveBy?: string },
+  actor: Pick<IdentityFields, 'from' | 'occupantId' | 'stanzaId' | 'originId'> & SignalRow & RoomAudience & { ownArchiveId?: string; ownArchiveBy?: string },
   retractedAt: number,
   moderation?: ModerationMetadata
 ): void {
@@ -825,11 +846,17 @@ export function noteRetractedIdentity(
     retractedAt,
     notedAt: Date.now(),
     ...(moderation ? { moderation } : {}),
+    ...(scope.kind === 'room' && { isPrivate: !!actor.isPrivate }),
+    ...(scope.kind === 'room' && actor.isPrivate && actor.whisperWith && { whisperWith: actor.whisperWith }),
+    ...(scope.kind === 'room' && actor.isPrivate && actor.whisperWithOccupantId && { whisperWithOccupantId: actor.whisperWithOccupantId }),
   }
   const anchor = ownArchive
     ? [uniqueAliases[0], verifiedChatArchiveAlias(ownArchive.id, ownArchive.by), actor.originId ?? ''].join(SEP)
     : uniqueAliases[0]
-  incoming.key = recordKey(scope, incoming, incoming.unauthenticated ? `${anchor}${SEP}unauthenticated` : anchor)
+  const audience = incoming.isPrivate === undefined ? undefined : incoming.isPrivate ? 'private' : 'public'
+  const counterpart = incoming.whisperWithOccupantId ?? incoming.whisperWith
+  const suffixes = [incoming.unauthenticated && 'unauthenticated', audience, counterpart].filter(Boolean)
+  incoming.key = recordKey(scope, incoming, [anchor, ...suffixes].join(SEP))
   upsertRecord(ledger, incoming, matchingRecords(ledger, incoming), true)
   rotateIfNeeded(ledger)
 }

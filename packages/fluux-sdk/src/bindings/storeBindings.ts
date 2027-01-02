@@ -284,9 +284,10 @@ export function createStoreBindings(
   })
 
   on('room:retraction-pending', event => {
-    const { roomJid, targetId, actorJid, actorOccupantId } = event
+    const { roomJid, targetId, actorJid, actorOccupantId, isPrivate } = event
     const stores = getStores()
-    if (hasInboundRecovery(event)) stores.room.recordPendingRetraction(roomJid, targetId, actorJid, actorOccupantId, undefined, event)
+    if (hasInboundRecovery(event)) stores.room.recordPendingRetraction(roomJid, targetId, actorJid, actorOccupantId, undefined, event, isPrivate)
+    else if (isPrivate) stores.room.recordPendingRetraction(roomJid, targetId, actorJid, actorOccupantId, undefined, undefined, isPrivate)
     else stores.room.recordPendingRetraction(roomJid, targetId, actorJid, actorOccupantId)
   })
 
@@ -561,16 +562,16 @@ export function createStoreBindings(
     })
   })
 
-  on('room:message-updated', ({ roomJid, messageId, target, updates, correctionActor, onCorrectionMissing, onCorrectionResolved }) => {
+  on('room:message-updated', ({ roomJid, messageId, target, selection, updates, correctionActor, onCorrectionMissing, onCorrectionResolved }) => {
     const stores = getStores()
     if (correctionActor && (onCorrectionMissing || onCorrectionResolved)) stores.room.updateMessage(roomJid, messageId, updates, undefined, target, correctionActor, onCorrectionMissing, onCorrectionResolved)
     else if (correctionActor) stores.room.updateMessage(roomJid, messageId, updates, undefined, target, correctionActor)
-    else stores.room.updateMessage(roomJid, messageId, updates)
+    else stores.room.updateMessage(roomJid, selection ?? messageId, updates)
   })
 
-  on('room:reactions', ({ roomJid, messageId, reactorNick, emojis }) => {
+  on('room:reactions', ({ roomJid, messageId, target, whisper, reactorNick, emojis }) => {
     const stores = getStores()
-    stores.room.updateReactions(roomJid, messageId, reactorNick, emojis)
+    stores.room.updateReactions(roomJid, target ?? messageId, reactorNick, emojis, whisper && { isPrivate: true, ...whisper })
   })
 
   on('room:poll-vote', ({ roomJid, messageId, emojis }) => {

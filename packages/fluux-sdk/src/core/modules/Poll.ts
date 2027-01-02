@@ -17,6 +17,8 @@ import { xml, type Element } from '@xmpp/client'
 import { BaseModule, type ModuleDependencies } from './BaseModule'
 import type { Chat } from './Chat'
 import type { PollData, PollSettings } from '../types/message-base'
+import type { RoomMessageTarget } from '../types/room'
+import { archiveReference } from '../../utils/messageIdentity'
 import { NS_POLL } from '../namespaces'
 import { NS_FALLBACK, NS_HINTS } from '../namespaces'
 import { generateUUID } from '../../utils/uuid'
@@ -169,7 +171,7 @@ export class Poll extends BaseModule {
    * In multi-vote mode, toggles the selected emoji.
    *
    * @param roomJid - The room JID
-   * @param messageId - The poll message ID
+   * @param target - The poll message ID, or the selected poll message; see {@link RoomMessageTarget}
    * @param optionEmoji - The emoji of the option being voted for
    * @param currentMyReactions - The user's current reaction emojis on this message
    * @param poll - The poll data (for settings and option emojis)
@@ -177,7 +179,7 @@ export class Poll extends BaseModule {
    */
   async vote(
     roomJid: string,
-    messageId: string,
+    target: RoomMessageTarget,
     optionEmoji: string,
     currentMyReactions: string[],
     poll: PollData,
@@ -203,8 +205,9 @@ export class Poll extends BaseModule {
       newReactions = enforceSingleVote(currentMyReactions, optionEmoji, pollEmojis)
     }
 
-    await this.chat.sendReaction(roomJid, messageId, newReactions)
+    await this.chat.sendReaction(roomJid, target, newReactions)
 
+    const messageId = typeof target === 'string' ? target : archiveReference(target)
     this.deps.emitSDK('room:poll-vote', { roomJid, messageId, emojis: newReactions })
   }
 

@@ -37,7 +37,7 @@ import { redactSavedCopy } from '../savedStore'
 import { connectionStore } from '../connectionStore'
 import { buildSavedMessage } from '../../utils/savedMessageBuilder'
 import { getStorageScopeJid } from '../../utils/storageScope'
-import { canonicalReference, chatArchiveConflict, chatArchivePair, chatMessageAuthor, correctionReferences, referenceProbes, resolveMessageReference, roomMessageAuthor } from '../../utils/messageIdentity'
+import { canonicalReference, chatArchiveConflict, chatArchivePair, chatMessageAuthor, correctionReferences, isRoomArchiveRung, matchesMessageRowAlias, referenceProbes, resolveMessageReference, resolveRoomReference, roomCopiesOfOneMessage, roomMessageAuthor, roomReferenceCandidates, roomScope, sameRoomAudience, tierKey } from '../../utils/messageIdentity'
 import { type PendingRetraction } from './pendingRetractions'
 
 export type PendingRetractionOutcome = 'pending' | 'consumed' | 'resolved' | 'unconfirmed'
@@ -146,24 +146,36 @@ export async function retractChatMessageInStorage(
   return !requireRecoverable || (cacheConfirmed && await persistRetractionLedger(storageScope))
 }
 
-/** Room twin of {@link retractChatMessageInStorage}. */
+/**
+ * Room twin of {@link retractChatMessageInStorage}. `selected`: the message is the one row a person
+ * or a resolved retraction chose, so only saved copies of it in its audience are that message: with
+ * an archive ID, the rows that carry it or once carried it; without one, the rows the cache would
+ * merge it with. A same-author row without that evidence keeps its content.
+ */
 export async function retractRoomMessageInStorage(
   roomJid: string,
   message: RoomMessage,
   updates: Partial<RoomMessage> = {},
   storageScope: string | null = getStorageScopeJid(),
   requireRecoverable = false,
+  selected = false,
 ): Promise<boolean> {
   // See the chat twin: `updates` may carry XEP-0425 moderator fields.
   const retractedAt = message.retractedAt ?? updates.retractedAt ?? new Date()
   const scope: RetractionScope = { kind: 'room', entityId: roomJid, accountScope: storageScope }
   noteRetractedIdentity(scope, roomRetractionAliases(message), message, retractedAt.getTime(), moderationMetadata({ ...message, ...updates }))
   const actor = { actorJid: message.from, actorOccupantId: message.occupantId }
-  const copies = (await messageCache.findMessageCopies(
+  const found = (await messageCache.findMessageCopies(
     'room', roomJid,
     message,
     storageScope
   )).filter((copy) => roomMessageAuthor(copy.message, actor))
+  const archive = message.stanzaId && tierKey(roomScope(roomJid), 'stanzaId', message.stanzaId)
+  const copies = selected
+    ? found.filter(copy => sameRoomAudience(copy.message, message) && (archive
+        ? copy.identityKeys.includes(archive) || matchesMessageRowAlias(copy.message.localRowRef, message)
+        : roomCopiesOfOneMessage(copy.message, message)))
+    : found
   const targets: messageCache.RoomMessageCopy[] = copies.length > 0
     ? copies
     : [{
@@ -186,9 +198,13 @@ export async function retractRoomMessageInStorage(
       { ...updates, isRetracted: true, retractedAt: targetRetractedAt },
       target.message.from, storageScope, target.message, target.cacheKey || undefined,
     ] as const
-    if (requireRecoverable) {
-      if (await messageCache.updateMessageWithResult(...args) === 'failed') cacheConfirmed = false
-    } else await messageCache.updateMessage(...args)
+    // Written by its identity alone, the message could land on a saved row left out above. The
+    // ledger note already keeps a later save of it from landing its body.
+    if (target.cacheKey || found.length === 0) {
+      if (requireRecoverable) {
+        if (await messageCache.updateMessageWithResult(...args) === 'failed') cacheConfirmed = false
+      } else await messageCache.updateMessage(...args)
+    }
     redactSavedCopy(buildSavedMessage({ ...target.message, isRetracted: true }, connectionStore.getState().jid ?? ''))
     removeRetractedSearchCopy(target.message, storageScope, { identityKeys: target.identityKeys, ids: target.ids })
   }
@@ -274,31 +290,66 @@ export async function retractUnresidentChatTarget(
  * The candidate list can hold more than one row — after a nick reassignment an
  * old archive copy and a recent message share room, nick and client id. The
  * XEP-0424 authorship gate picks between them on the occupant-id, exactly as it
- * does for a resident window. Cache resolution returns only the highest matching
- * identity tier. Successful resolution returns the authorized tombstone so callers
- * can reconcile row-dependent state even when the row is outside the loaded window.
+ * does for a resident window. The saved rows and the window `held.window` returns
+ * once they are read are read together ({@link resolveRoomReference}), and the
+ * retraction is applied only when they show one message it names: a resident target
+ * is retracted by `held.retract` in that same step. Two of the author's messages
+ * answering, or saved rows that cannot be read, leave the record applied to nothing,
+ * and so does a window of `undefined`, which means the record is no longer to be
+ * applied. A retraction sent to the room is applied only at the archive ID the room
+ * gave the message or one of its edits: a row still on its way, on an archive page
+ * not yet handed over, is counted by no check and may be the message a client or
+ * origin ID names. Only a whisper's retraction, whose rows the room does not archive,
+ * is applied below it. A record left pending is taken later only at the room's archive ID: by a
+ * replay, or by its target's own cache write. Successful resolution returns the
+ * authorized tombstone so callers can reconcile row-dependent state even when the
+ * row is outside the loaded window.
  */
 export async function retractUnresidentRoomTarget(
   roomJid: string,
   record: PendingRetraction,
   storageScope: string | null = getStorageScopeJid(),
-): Promise<'pending' | 'consumed' | 'unconfirmed' | { message: RoomMessage }> {
+  held: {
+    window?: () => readonly RoomMessage[] | undefined
+    retract?: (message: RoomMessage) => void
+  } = {},
+): Promise<'pending' | 'consumed' | 'unconfirmed' | { message: RoomMessage; resident?: true }> {
   const scope: RetractionScope = { kind: 'room', entityId: roomJid, accountScope: storageScope }
-  notePendingRetractionIdentity(scope, record.targetId, record)
-
-  const resolution = await messageCache.findRetractionTargets(
-    'room', roomJid,
-    record.targetId,
-    storageScope
-  )
-  const target = resolution?.candidates.find((message) =>
-    roomRetractionAuthorized(message, record, storageScope)
-  )
-  if (!target && resolution?.authoritative && !record.moderation) {
-    clearPendingRetractionIdentity(scope, record.targetId)
-    return 'consumed'
+  // A moderation names the room's archive ID, which no other message carries, so a cache write of it
+  // may take the retraction at once; an occupant's reference may name two messages, so it waits.
+  if (record.moderation) notePendingRetractionIdentity(scope, record.targetId, record)
+  const saved = await messageCache.getRoomReferenceCandidates(roomJid, record.targetId, storageScope)
+  // Read after the saved rows, so a message that joined the window while they were read is counted.
+  const resident = held.window ? held.window() : []
+  if (!resident || !saved) return 'pending'
+  const tiers = new Map(saved.map(entry => [entry.row, entry.tiers]))
+  const resolution = resolveRoomReference([
+    ...roomReferenceCandidates(resident, record.targetId, 'retraction'),
+    ...roomReferenceCandidates(saved.map(entry => entry.row), record.targetId, 'retraction', row => tiers.get(row) ?? []),
+  ], { audience: { isPrivate: record.isPrivate }, isAuthor: message => roomRetractionAuthorized(message, record, storageScope) })
+  // Below the archive ID, a retraction sent to the room decides nothing: the message whose archive ID
+  // it names may not have arrived yet.
+  const below = !record.isPrivate && (resolution.rung === undefined || !isRoomArchiveRung('retraction', resolution.rung))
+  if (resolution.status !== 'unique' || below) {
+    if (resolution.status === 'ambiguous' && !below) {
+      consumePendingRetractionIdentity(scope, record.targetId, record, false)
+      return 'pending'
+    }
+    if (resolution.authoritative && !below && !record.moderation) {
+      clearPendingRetractionIdentity(scope, record.targetId, record.isPrivate)
+      return 'consumed'
+    }
+    // This alias lets the target's own cache write, still on its way, take the retraction at the
+    // archive ID.
+    if (!record.moderation) notePendingRetractionIdentity(scope, record.targetId, record)
+    return 'pending'
   }
-  if (!target) return 'pending'
+  const target = resolution.row
+  const message = { ...target, ...record.moderation, isRetracted: true, retractedAt: target.retractedAt ?? new Date(record.retractedAt) }
+  if (resident.includes(target)) {
+    held.retract?.(target)
+    return { message, resident: true }
+  }
 
   const recoverable = await retractRoomMessageInStorage(
     roomJid,
@@ -306,15 +357,14 @@ export async function retractUnresidentRoomTarget(
     { retractedAt: new Date(record.retractedAt), ...record.moderation },
     storageScope,
     true,
+    true,
   )
   if (!recoverable) return 'unconfirmed'
   consumePendingRetractionIdentity(
     scope,
     record.targetId,
     record,
-    resolution?.authoritative ?? false
+    resolution.authoritative
   )
-  return {
-    message: { ...target, ...record.moderation, isRetracted: true, retractedAt: target.retractedAt ?? new Date(record.retractedAt) },
-  }
+  return { message }
 }
