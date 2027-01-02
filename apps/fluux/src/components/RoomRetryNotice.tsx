@@ -33,7 +33,8 @@ export function RoomRetryNotice({ retries, onRetry, onDismiss, blocked }: RoomRe
             <li key={item.id} className="flex items-start gap-2 py-0.5">
               <button type="button" aria-expanded={open} onClick={() => setExpanded(open ? null : item.id)}
                 className="min-w-0 flex-1 text-start text-fluux-muted hover:text-fluux-text">
-                <bdi className={`block break-words ${open ? 'whitespace-pre-wrap' : 'line-clamp-2'}`}>{item.body}</bdi>
+                {/* Tailwind emits `block` after `line-clamp-2`, so `block` on the collapsed text would undo its clamp. */}
+                <bdi className={`break-words ${open ? 'block whitespace-pre-wrap' : 'line-clamp-2'}`}>{item.body}</bdi>
               </button>
               <button type="button" disabled={sending || blocked} onClick={() => { void onRetry(item) }}
                 className="shrink-0 font-medium text-fluux-brand hover:underline disabled:opacity-50">

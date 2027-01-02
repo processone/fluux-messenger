@@ -29,6 +29,7 @@ import { ThemeProvider } from './providers/ThemeProvider'
 import { useThemeStore } from './stores/themeStore'
 import { useSettingsStore } from './stores/settingsStore'
 import { useToastStore } from './stores/toastStore'
+import { useRoomRetryStore } from './stores/roomRetryStore'
 import { useArrivalJumpStore } from './stores/arrivalJumpStore'
 import { useEncryptionSettingsStore } from './stores/encryptionSettingsStore'
 import { setOpenPGPTrustView, type OpenPGPTrustView } from './e2ee/openpgpTrustView'
@@ -244,6 +245,8 @@ setSessionPassphrase('demo')
 ;(window as any).__eventsStore = eventsStore
 ;(window as any).__arrivalJumpStore = useArrivalJumpStore
 ;(window as any).__toastStore = useToastStore
+;(window as any).__roomRetryStore = useRoomRetryStore
+;(window as any).__setDemoStorageScope = setDemoStorageScope
 ;(window as unknown as { __cacheMigrationStore: typeof cacheMigrationStore }).__cacheMigrationStore = cacheMigrationStore
 ;(window as any).__themeStore = useThemeStore
 ;(window as any).__settingsStore = useSettingsStore
