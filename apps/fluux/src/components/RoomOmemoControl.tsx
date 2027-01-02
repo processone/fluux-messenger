@@ -44,6 +44,7 @@ export function RoomOmemoControl({ account, room, policy, connected, revision, o
   const { t } = useTranslation()
   const { client } = useXMPPContext()
   const registered = useEncryptionSettingsStore(s => s.omemoEnabled && s.omemoRegistered)
+  const profileBusy = useEncryptionSettingsStore(s => s.omemoRegistrationError?.code === 'e2ee-profile-busy')
   const [open, setOpen] = useState(false)
   const [confirm, setConfirm] = useState(false)
   const [failed, setFailed] = useState(false)
@@ -172,7 +173,7 @@ export function RoomOmemoControl({ account, room, policy, connected, revision, o
         <div role="status" className="mt-3">
           {failed || policy === 'unknown' ? t('contacts.encryption.unavailableNowTitle')
             : !connected ? t('settings.encryption.omemoDevices.offline')
-            : !registered ? t('settings.categories.encryption') + ' → ' + t('settings.encryption.omemo.label')
+            : !registered ? profileBusy ? t('settings.encryption.profileBusy') : t('settings.categories.encryption') + ' → ' + t('settings.encryption.omemo.label')
             : checking ? t('settings.encryption.omemoDevices.loading')
             : mixed ? t('rooms.omemoMixed')
             : !ready ? issues.length ? t('chat.encryption.blocked') : t('rooms.omemoIncomplete')

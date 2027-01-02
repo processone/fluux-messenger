@@ -4,7 +4,7 @@ import { E2EEPluginError, getBareJid, getStorageScopeJid, useConnectionStatus, u
 import { ConfirmDialog } from '@/components/ConfirmDialog'
 import { SettingsSection } from '@/components/ui/SettingsSection'
 import { Toggle } from '@/components/ui/Toggle'
-import { retryKeychainAccess } from '@/e2ee/keychainAccess'
+import { nativeStorageFailure, retryKeychainAccess } from '@/e2ee/keychainAccess'
 import { resolveOmemoSendPolicy } from '@/e2ee/encryptionSendPolicy'
 import { getOmemoAvailability, supportsOmemoEndpoint, type OmemoAvailability } from '@/e2ee/omemoAvailability'
 import { eraseSealedAccount, watchLinuxOmemoStorageMode, type LinuxOmemoStorageMode } from '@/e2ee/TauriKeychainStorageBackend'
@@ -110,6 +110,8 @@ export function OmemoSettings() {
         try {
           await turnOffOmemo(client)
         } catch (error) {
+          // Another process owns this profile's keys: keep the opt-in, so no send falls back to plaintext.
+          if (nativeStorageFailure(error)?.code === 'e2ee-profile-busy') throw error
           const code = error instanceof E2EEPluginError ? error.code : undefined
           addToast('error', t(`${key}.failure.${code}`, { defaultValue: t(`${key}.failure.omemo-withdraw-list`) }))
           checkAccount()
@@ -119,8 +121,8 @@ export function OmemoSettings() {
       await eraseSealedAccount(confirmAccount, checkAccount)
       addToast('success', t(`${key}.erased`))
       setConfirmAccount(null)
-    } catch {
-      addToast('error', t(`${key}.eraseFailed`))
+    } catch (error) {
+      addToast('error', t(nativeStorageFailure(error)?.code === 'e2ee-profile-busy' ? 'settings.encryption.profileBusy' : `${key}.eraseFailed`))
     } finally {
       releasePublication?.()
       resumeOmemoMaintenance(client)

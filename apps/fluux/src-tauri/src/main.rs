@@ -1917,6 +1917,8 @@ fn main() {
     };
     #[cfg(target_os = "linux")]
     let app = app.manage(e2ee_store::StorageModes::default());
+    #[cfg(not(any(target_os = "ios", target_os = "android")))]
+    let app = app.manage(e2ee_store::ProfileLock::default());
     let app = app
         .manage(window_behavior::WindowBehavior::default())
         .manage(window_behavior::NormalPosition::default())

@@ -15,6 +15,7 @@ struct Memory {
     read: Option<&'static str>,
     write: Option<&'static str>,
     erase: Option<&'static str>,
+    stale: bool,
 }
 
 #[derive(Clone, Default)]
@@ -47,6 +48,13 @@ impl SecretStore for TestSecrets {
             return Err(error.into());
         }
         state.values.remove(account);
+        Ok(())
+    }
+
+    fn verify_cached_current(&self) -> Result<(), String> {
+        if self.0.lock().unwrap().stale {
+            return Err("Secrets changed; quit and reopen this app".into());
+        }
         Ok(())
     }
 
@@ -567,6 +575,7 @@ fn with_desktop_ipc(store: Store, actions: impl FnOnce(&Invoke, &std::sync::atom
     let app = mock_builder()
         .manage(store)
         .manage(StorageModes::default())
+        .manage(ProfileLock::default())
         .invoke_handler(tauri::generate_handler![
             #[cfg(target_os = "macos")]
             commands::e2ee_store_retry_keychain_access,
@@ -607,6 +616,8 @@ fn with_desktop_ipc(store: Store, actions: impl FnOnce(&Invoke, &std::sync::atom
         )
         .map(|body| body.deserialize().unwrap())
     }, &changes);
+    // The mock app outlives this call; its process would have ended here.
+    tauri::Manager::state::<ProfileLock>(&app).release();
 }
 
 // FLM-1201 part 1: isolated command routing, byte round-trip and explicit account erasure.
@@ -910,10 +921,27 @@ fn omemo_refusals_from_older_profiles_are_preserved_on_owner_discovery() {
 }
 
 #[test]
-fn the_process_lock_file_belongs_to_the_profile() {
+fn desktop_ipc_admits_only_the_profile_lock_holder_with_current_keys() {
     let fixture = Fixture::new();
     let store = fixture.store(None);
-    let _lock = super::profile_lock::acquire(&store.root).unwrap();
-    store.put(ALICE, NS, REFUSAL.into(), DECISION).unwrap();
-    assert_eq!(store.get(ALICE, NS, REFUSAL).unwrap().as_deref(), Some(DECISION));
+    let mut other = super::profile_lock::tests::hold_in_child(&store.root);
+    let busy = |error: Value| error.as_str().unwrap().starts_with("e2ee-profile-busy:");
+    with_desktop_ipc(store, |invoke, _| {
+        let put = || invoke("e2ee_store_put", json!({"account": ALICE, "namespace": NS, "key": REFUSAL, "valueB64": B64.encode(DECISION)}));
+        let get = || invoke("e2ee_store_get", json!({"account": ALICE, "namespace": NS, "key": REFUSAL}));
+        assert!(busy(put().unwrap_err()));
+        assert!(busy(get().unwrap_err()));
+        other.kill().unwrap();
+        other.wait().unwrap();
+        // Keys cached before taking over are checked before any sealed access.
+        fixture.secrets.0.lock().unwrap().stale = true;
+        assert!(busy(get().unwrap_err()));
+        fixture.secrets.0.lock().unwrap().stale = false;
+        put().unwrap();
+        assert_eq!(get().unwrap(), json!(B64.encode(DECISION)));
+        // The holder keeps the lock, so the check does not run again.
+        fixture.secrets.0.lock().unwrap().stale = true;
+        get().unwrap();
+    });
+    println!("the sealed store commands refused a profile another process held, or keys cached before taking over, and admitted the holder");
 }

@@ -498,6 +498,19 @@ impl<S: Backend> Secrets<S> {
             _ => Ok(RefusedRetry::NothingRefused),
         }
     }
+    /// A combined item this launch read before another process last saved it
+    /// is stale. Nothing cached, or only a refusal, holds no stale value.
+    #[cfg(target_os = "macos")]
+    pub(crate) fn verify_cached_bundle(&self) -> Result<(), String> {
+        let cache = self
+            .cache
+            .lock()
+            .map_err(|_| "macOS secrets lock poisoned".to_string())?;
+        match cache.as_ref() {
+            Some(Ok(_)) => self.store.verify_bundle_revision().map_err(|error| error.to_string()),
+            _ => Ok(()),
+        }
+    }
     pub(crate) fn get_bundled_slot(&self, account: &str) -> Result<Option<String>, String> {
         self.access("read", |bundle| Ok(bundle.items.get(account).cloned()))
         .map_err(|error| error.to_string())
@@ -1105,6 +1118,10 @@ mod native {
         writer.erase_bundled_slot(slot).unwrap();
         assert_eq!(open().get_bundled_slot(slot).unwrap(), None);
         writer.erase_bundled_slot(slot).unwrap();
+        // A process taking over the sealed store must not lay a stale cache over it.
+        assert!(stale.verify_cached_bundle().unwrap_err().contains("quit and reopen"));
+        writer.verify_cached_bundle().unwrap();
+        open().verify_cached_bundle().unwrap();
         std::fs::remove_dir_all(dir).unwrap();
         println!("stale bundled erase returned: {refused}; current erase removed only the bundled slot");
     }

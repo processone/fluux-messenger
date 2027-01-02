@@ -96,8 +96,6 @@ async fn run<R: Runtime, T: Send + 'static>(
         };
         #[cfg(all(not(test), not(any(target_os = "ios", target_os = "android"))))]
         let store = Store::system(app.path().app_data_dir()?);
-        #[cfg(all(not(test), not(any(target_os = "ios", target_os = "android"))))]
-        super::profile_lock::hold(&store.root)?;
         #[cfg(all(not(test), target_os = "ios"))]
         let store = Store::mobile(app.path().app_data_dir()?, crate::ios_keychain::IosOmemoKeys);
         #[cfg(all(not(test), target_os = "android"))]
@@ -107,6 +105,18 @@ async fn run<R: Runtime, T: Send + 'static>(
                 .context("No Android OMEMO key store configured")?;
             Store::mobile(keys.profile()?, keys.inner().clone())
         };
+        #[cfg(not(any(target_os = "ios", target_os = "android")))]
+        {
+            use anyhow::Context as _;
+            let lock = app.try_state::<super::ProfileLock>().context("No sealed store profile lock configured")?;
+            // Keychain items cached before this process took over may predate
+            // what the last holder saved, and must not be laid over its rows.
+            lock.hold(&store.root, || {
+                store.secrets.verify_cached_current().map_err(|_| {
+                    anyhow::anyhow!("{}: another copy of Fluux changed this profile; restart Fluux", super::profile_lock::BUSY)
+                })
+            })?;
+        }
         #[cfg(any(target_os = "linux", test))]
         let store = {
             use super::storage_mode::CHANGED_EVENT;

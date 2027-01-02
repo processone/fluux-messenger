@@ -9,18 +9,22 @@
 use anyhow::{bail, Context, Result};
 use std::fs::{File, TryLockError};
 use std::path::Path;
+use std::sync::{Mutex, PoisonError};
 
-/// Kept at the top of the store folder, beside the profile's identity directory.
-pub(super) const FILE: &str = "process.lock";
+// Earlier versions accept a directory holding only `.lock` files beside the
+// profile's identity directory, so they still open a profile this one used.
+const DIR: &str = "process";
+const FILE: &str = "process.lock";
 pub(super) const BUSY: &str = "e2ee-profile-busy";
 
 pub(super) fn acquire(root: &Path) -> Result<File> {
-    super::private_dir(root)?;
+    let dir = root.join(DIR);
+    super::private_dir(&dir)?;
     let file = super::private_file()
         .read(true)
         .create(true)
         .truncate(false)
-        .open(root.join(FILE))
+        .open(dir.join(FILE))
         .context("Open sealed store profile lock")?;
     match file.try_lock() {
         Ok(()) => Ok(file),
@@ -29,28 +33,57 @@ pub(super) fn acquire(root: &Path) -> Result<File> {
     }
 }
 
-/// Takes the lock on first use and keeps it until the process ends. A refused
-/// attempt holds nothing, so a later call can take the lock once the other
-/// process has quit.
-#[cfg(all(not(test), not(any(target_os = "ios", target_os = "android"))))]
-pub(super) fn hold(root: &Path) -> Result<()> {
-    use std::sync::{Mutex, PoisonError};
-    static HELD: Mutex<Option<File>> = Mutex::new(None);
-    let mut held = HELD.lock().unwrap_or_else(PoisonError::into_inner);
-    if held.is_none() {
-        *held = Some(acquire(root)?);
+/// The lock this process holds, kept in the app's state for its whole life.
+#[derive(Default)]
+pub struct ProfileLock(Mutex<Option<File>>);
+
+impl ProfileLock {
+    /// Takes the lock on first use. `admit` runs once, right after the lock is
+    /// taken; its failure gives the lock back. A refused attempt holds nothing,
+    /// so a later call can take the lock once the other process has quit.
+    pub(super) fn hold(&self, root: &Path, admit: impl FnOnce() -> Result<()>) -> Result<()> {
+        let mut held = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        if held.is_none() {
+            let file = acquire(root)?;
+            admit()?;
+            *held = Some(file);
+        }
+        Ok(())
     }
-    Ok(())
+
+    #[cfg(test)]
+    pub(super) fn release(&self) {
+        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = None;
+    }
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use std::io::{BufRead, BufReader, Read};
-    use std::process::{Command, Stdio};
+    use std::process::{Child, Command, Stdio};
 
     const CHILD: &str = "FLUUX_PROFILE_LOCK_CHILD";
     const HELD: &str = "profile-lock-held";
+    const NAME: &str =
+        "e2ee_store::profile_lock::tests::a_second_process_is_refused_until_the_first_one_ends";
+
+    /// Another process holding `root` until it is killed.
+    pub(in crate::e2ee_store) fn hold_in_child(root: &Path) -> Child {
+        let mut child = Command::new(std::env::current_exe().unwrap())
+            .args([NAME, "--exact", "--nocapture", "--test-threads=1"])
+            .env(CHILD, root)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
+        assert!(
+            lines.any(|line| line.unwrap().contains(HELD)),
+            "the other process never took the lock"
+        );
+        child
+    }
 
     #[test]
     fn a_second_process_is_refused_until_the_first_one_ends() {
@@ -64,23 +97,7 @@ mod tests {
         let root = std::env::temp_dir()
             .join(format!("fluux-profile-lock-{}", uuid::Uuid::new_v4()))
             .join("e2ee-store-v1");
-        let mut child = Command::new(std::env::current_exe().unwrap())
-            .args([
-                "e2ee_store::profile_lock::tests::a_second_process_is_refused_until_the_first_one_ends",
-                "--exact",
-                "--nocapture",
-                "--test-threads=1",
-            ])
-            .env(CHILD, &root)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .spawn()
-            .unwrap();
-        let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
-        assert!(
-            lines.any(|line| line.unwrap().contains(HELD)),
-            "the first process never took the lock"
-        );
+        let mut child = hold_in_child(&root);
 
         let refused = acquire(&root).unwrap_err().to_string();
         assert!(refused.starts_with(&format!("{BUSY}:")), "{refused}");
@@ -88,8 +105,7 @@ mod tests {
         // A kill stands for a crash: the holder runs no cleanup.
         child.kill().unwrap();
         child.wait().unwrap();
-        let held = acquire(&root).unwrap();
-        drop(held);
+        drop(acquire(&root).unwrap());
         std::fs::remove_dir_all(root.parent().unwrap()).unwrap();
     }
 }

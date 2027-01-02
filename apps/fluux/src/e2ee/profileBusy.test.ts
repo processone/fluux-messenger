@@ -1,48 +1,86 @@
-// @vitest-environment node
 // Two Fluux processes on one profile used to share the sealed store, so the later one
 // could write back an older trust row and undo a refusal or a verified mark. The native
-// store now answers every call from the second process with e2ee-profile-busy.
-import { expect, it, vi } from 'vitest'
-import { createPluginStorage, serializePayloadEnvelope } from '@fluux/sdk'
+// store now admits only the process holding the profile lock; the other one gets
+// e2ee-profile-busy from every store call.
+import { afterEach, expect, it, vi } from 'vitest'
+import { createPluginStorage, E2EEManager, InMemoryStorageBackend, serializePayloadEnvelope, type StorageBackend } from '@fluux/sdk'
+import type { XMPPClient } from '@fluux/sdk/core'
 import { xml } from '@xmpp/client'
+import { setPlatformForTesting } from '@/platform'
+import { saveOmemoEnabled, useEncryptionSettingsStore } from '@/stores/encryptionSettingsStore'
 import { OmemoPlugin } from '../../../../packages/omemo-plugin/src/OmemoPlugin'
 import { createMockPluginContext, withoutOmemo2 } from '../../../../packages/omemo-plugin/src/testing/MockPluginContext'
-import { nativeStorageFailure } from './keychainAccess'
-import { TauriKeychainStorageBackend } from './TauriKeychainStorageBackend'
+import { setStorageScopeJid } from '../../../../packages/fluux-sdk/src/utils/storageScope'
+import { OMEMO_ID, registerOmemo } from './registerOmemo'
+import { configureAccountEncryption } from './registerPlugins'
+import { prepareAccountEncryption } from './sealedAccountIdentity'
 
-const BUSY = 'e2ee-profile-busy: Fluux is already open on this profile'
-const ipc = vi.hoisted(() => ({ invoke: vi.fn() }))
-vi.mock('@tauri-apps/api/core', () => ipc)
+vi.unmock('@fluux/sdk')
+const native = vi.hoisted(() => ({ invoke: vi.fn() }))
+vi.mock('@tauri-apps/api/core', () => native)
+
+type Process = 'first' | 'second'
+type Args = { account: string; namespace: string; key: string; valueB64: string; prefix: string }
+
+afterEach(() => {
+  useEncryptionSettingsStore.getState().setOmemoRegistration(false)
+  useEncryptionSettingsStore.setState({ omemoEnabled: false })
+  setStorageScopeJid(null)
+  localStorage.clear()
+  native.invoke.mockReset()
+})
 
 it.each([
   ['legacy', 'direct', 'untrusted'], ['omemo2', 'direct', 'untrusted'], ['legacy', 'room', 'untrusted'], ['omemo2', 'room', 'untrusted'],
   ['legacy', 'direct', 'verified'], ['omemo2', 'direct', 'verified'],
-] as const)('a second process keeps the %s %s %s decision and never encrypts', async (version, kind, decision) => {
+] as const)('a second process keeps the %s %s %s decision, stays unregistered and refuses plaintext', async (version, kind, decision) => {
   const me = `${version}${kind}${decision}@example.org`
   const peer = 'bob@example.org'
+  const row = 'e2ee/omemo:2\0device-trust/2/' + peer
+  // One sealed store for the profile. Only the lock holder reaches it, as in the native command gate.
+  const records = new Map<string, string>()
+  const holder: Process = 'first'
+  const denied: string[] = []
+  const store = async (process: Process, command: string, args: Args) => {
+    if (command === 'e2ee_store_account_key') return args.account
+    if (command === 'e2ee_omemo_availability') return 'available'
+    if (process !== holder) {
+      denied.push(command)
+      throw 'e2ee-profile-busy: Fluux is already open on this profile'
+    }
+    switch (command) {
+      case 'e2ee_store_get': return records.get(args.key) ?? null
+      case 'e2ee_store_put': records.set(args.key, args.valueB64); return undefined
+      case 'e2ee_store_delete': records.delete(args.key); return undefined
+      case 'e2ee_store_list': return [...records.keys()].filter((key) => key.startsWith(args.prefix))
+      default: throw new Error(`Unexpected native command: ${command}`)
+    }
+  }
+  // The app's own adapter, TauriKeychainStorageBackend, runs in the second process.
+  native.invoke.mockImplementation((command: string, args: Args) => store('second', command, args))
+  const first: StorageBackend = {
+    get: async (key) => {
+      const value = await store('first', 'e2ee_store_get', { key } as Args) as string | null
+      return value === null ? null : Uint8Array.from(atob(value), (char) => char.charCodeAt(0))
+    },
+    put: async (key, value) => { await store('first', 'e2ee_store_put', { key, valueB64: btoa(String.fromCharCode(...value)) } as Args) },
+    delete: async (key) => { await store('first', 'e2ee_store_delete', { key } as Args) },
+    list: (prefix) => store('first', 'e2ee_store_list', { prefix } as Args) as Promise<string[]>,
+  }
+
   const { net } = createMockPluginContext(me)
-  const plugins: OmemoPlugin[] = []
-  const storeCalls: string[] = []
-  ipc.invoke.mockImplementation(async (command: string, args: { account: string }) => {
-    // The account key is a pure canonicalization, not a store access.
-    if (command === 'e2ee_store_account_key') return args.account.toLowerCase()
-    storeCalls.push(command)
-    throw BUSY
-  })
-  let shared: ReturnType<typeof createMockPluginContext>['ctx']['storage'] | undefined
-  async function client(jid: string, second = false) {
+  const context = (jid: string) => {
     const { ctx } = createMockPluginContext(jid, net)
     if (version === 'legacy') withoutOmemo2(ctx)
-    if (jid === me && !second) shared ??= ctx.storage
-    const storage = second
-      ? createPluginStorage(new TauriKeychainStorageBackend(jid, 'omemo'), 'e2ee/omemo:2')
-      : jid === me ? shared! : ctx.storage
-    const p = new OmemoPlugin()
-    plugins.push(p)
-    // The app registers a plugin through init, so its failure leaves OMEMO off.
-    const failure = await p.init({ ...ctx, storage }).then(() => undefined, (error: unknown) => error)
-    if (!second && failure) throw failure
-    return { p, failure }
+    return ctx
+  }
+  const plugins: OmemoPlugin[] = []
+  const start = async (jid: string, storage = context(jid).storage) => {
+    const plugin = new OmemoPlugin()
+    plugins.push(plugin)
+    await plugin.init({ ...context(jid), storage })
+    await plugin.ensureIdentity()
+    return plugin
   }
   const encrypt = async (p: OmemoPlugin) => {
     try {
@@ -57,30 +95,35 @@ it.each([
       return !!await p.encrypt(handle, new TextEncoder().encode(serializePayloadEnvelope([xml('body', {}, 'fixture')])))
     } catch { return false }
   }
-  const row = async () => {
-    const bytes = await shared!.get('device-trust/2/' + peer)
-    const state = JSON.parse(new TextDecoder().decode(bytes!))
-    return Object.values(state.keys as Record<string, { decision: string }>).map(k => k.decision)
-  }
+
+  const restore = setPlatformForTesting({ shell: 'desktop', os: 'macos' })
+  const secondCtx = context(me)
+  const manager = new E2EEManager({ storage: new InMemoryStorageBackend(), xmpp: secondCtx.xmpp, account: secondCtx.account })
+  const client = { e2ee: manager, subscribe: () => () => {}, getJid: () => `${me}/Fluux`,
+    setE2EEStorageBackend: manager.setStorage.bind(manager) } as unknown as XMPPClient
   try {
-    await (await client(peer)).p.ensureIdentity()
-    const { p: first } = await client(me)
-    await first.ensureIdentity()
-    const [id] = await first.listPeerIdentities(peer)
+    await start(peer)
+    const owner = await start(me, createPluginStorage(first, 'e2ee/omemo:2'))
+    const [id] = await owner.listPeerIdentities(peer)
     expect(id.version).toBe(version)
-    await first.setIdentityTrust(peer, id.id, decision)
+    await owner.setIdentityTrust(peer, id.id, decision)
+    const decided = records.get(row)
+    expect(decided).toBeDefined()
 
-    const { p: second, failure } = await client(me, true)
-    expect(nativeStorageFailure(failure)?.code).toBe('e2ee-profile-busy')
-    await expect(second.ensureIdentity()).rejects.toThrow()
-    await second.listPeerIdentities(peer).catch(() => [])
-    expect(await encrypt(second)).toBe(false)
-    expect(storeCalls.length).toBeGreaterThan(0)
-    expect(storeCalls).not.toContain('e2ee_store_erase_account')
+    setStorageScopeJid(me)
+    await prepareAccountEncryption(me)
+    await saveOmemoEnabled(me, true, () => {})
+    configureAccountEncryption(manager)
+    await registerOmemo(client)
+    expect(useEncryptionSettingsStore.getState().omemoRegistrationError?.code).toBe('e2ee-profile-busy')
+    expect(manager.getPlugin(OMEMO_ID)).toBeNull()
+    expect(denied.length).toBeGreaterThan(0)
+    await expect(manager.assertPlaintextPermitted({ kind: 'direct', peer })).rejects.toMatchObject({ code: 'omemo-not-ready' })
 
-    expect(await row()).toContain(decision)
-    if (decision === 'untrusted') expect(await encrypt(first)).toBe(false)
+    expect(records.get(row)).toBe(decided)
+    if (decision === 'untrusted') expect(await encrypt(owner)).toBe(false)
   } finally {
     await Promise.allSettled(plugins.map(p => p.shutdown()))
+    restore()
   }
 }, 30000)

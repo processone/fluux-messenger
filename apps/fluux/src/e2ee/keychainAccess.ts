@@ -6,7 +6,6 @@ export function nativeStorageFailure(error: unknown) {
   if (message === 'e2ee-store-tampered: missing-initialized-store') {
     return { kind: 'transient' as const, code: 'e2ee-store-missing' }
   }
-  // Another Fluux process holds this profile's sealed store.
   if (message.startsWith('e2ee-profile-busy:')) return { kind: 'transient' as const, code: 'e2ee-profile-busy' }
   return keychainFailure(error)
 }

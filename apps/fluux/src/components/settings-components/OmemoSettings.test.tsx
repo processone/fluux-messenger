@@ -9,7 +9,7 @@ import { fetchDeviceList, legacyBundleNode } from '../../../../../packages/omemo
 import { useE2EEPluginRegistration } from '@/hooks/useE2EEPluginRegistration'
 import { useToastStore } from '@/stores/toastStore'
 import { resetPlatformDetection, setPlatformForTesting } from '@/platform'
-import { useEncryptionSettingsStore } from '@/stores/encryptionSettingsStore'
+import { loadOmemoEnabled, useEncryptionSettingsStore } from '@/stores/encryptionSettingsStore'
 import { prepareAccountEncryption } from '@/e2ee/sealedAccountIdentity'
 import { setStorageScopeJid } from '../../../../../packages/fluux-sdk/src/utils/storageScope'
 import { OmemoSettings } from './OmemoSettings'
@@ -213,6 +213,27 @@ it('erases an unreadable sealed store and reports failed server withdrawal separ
   expect(unregister).toHaveBeenCalledWith('omemo:2')
   expect(invoke).toHaveBeenLastCalledWith('e2ee_store_erase_account', { account, confirmed: true })
   expect(useEncryptionSettingsStore.getState().omemoEnabled).toBe(false)
+})
+
+it('keeps OMEMO on and says Fluux is already open when another process holds the profile during erasure', async () => {
+  useEncryptionSettingsStore.getState().setOmemoEnabled(true)
+  const busy = 'e2ee-profile-busy: Fluux is already open on this profile'
+  withdrawIdentity.mockRejectedValueOnce(busy)
+  invoke.mockImplementation(async (command, args) => {
+    if (command === 'e2ee_store_account_key') return args.account
+    if (command === 'e2ee_omemo_availability') return 'available'
+    throw busy
+  })
+  render(<OmemoSettings />)
+  fireEvent.click(await screen.findByRole('button', { name: `${label}.eraseAction` }))
+  const [, confirm] = screen.getAllByRole('button', { name: `${label}.eraseAction` })
+  fireEvent.click(confirm)
+  await waitFor(() => expect(useToastStore.getState().toasts).toEqual([
+    expect.objectContaining({ type: 'error', message: 'settings.encryption.profileBusy' }),
+  ]))
+  expect(unregister).not.toHaveBeenCalled()
+  expect(invoke).not.toHaveBeenCalledWith('e2ee_store_erase_account', expect.anything())
+  expect(loadOmemoEnabled(account)).toBe(true)
 })
 
 it('withdraws without publishing when canonical identity first resolves during confirmed erasure (FLM-1201 part 3)', async () => {

@@ -13,7 +13,13 @@ const client = {
   subscribe: () => () => {},
 }
 vi.mock('@fluux/sdk', () => ({ getStorageScopeJid: () => account, useXMPPContext: () => ({ client }) }))
-vi.mock('@/stores/encryptionSettingsStore', () => ({ useEncryptionSettingsStore: () => true }))
+const settings = vi.hoisted(() => {
+  const registered = { omemoEnabled: true, omemoRegistered: true, omemoRegistrationError: null as { code: string } | null }
+  return { registered, state: { ...registered } }
+})
+vi.mock('@/stores/encryptionSettingsStore', () => ({
+  useEncryptionSettingsStore: (select: (state: typeof settings.state) => unknown) => select(settings.state),
+}))
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }))
 
 const ready = vi.fn()
@@ -31,6 +37,7 @@ afterEach(() => {
   vi.useRealTimers()
   localStorage.clear()
   vi.clearAllMocks()
+  settings.state = { ...settings.registered }
 })
 
 const paused = { status: 'blocked', reason: 'coverage', issues: [{ jid: 'alice@example.org', code: 'no-devices' }] }
@@ -64,6 +71,14 @@ it('bounds retries and leaves trust decisions to the user', async () => {
   view.rerender(control(true))
   await act(() => vi.advanceTimersByTimeAsync(120_000))
   expect(resolve).toHaveBeenCalledTimes(5)
+  expect(ready).not.toHaveBeenCalledWith(true)
+})
+
+it('says Fluux is already open when another process holds the profile', async () => {
+  settings.state = { omemoEnabled: true, omemoRegistered: false, omemoRegistrationError: { code: 'e2ee-profile-busy' } }
+  render(<RoomOmemoControl account={account} room={room} policy="required" connected revision={0} onReady={ready} />)
+  fireEvent.click(screen.getByRole('button', { name: /OMEMO/ }))
+  expect((await screen.findByRole('status')).textContent).toBe('settings.encryption.profileBusy')
   expect(ready).not.toHaveBeenCalledWith(true)
 })
 
