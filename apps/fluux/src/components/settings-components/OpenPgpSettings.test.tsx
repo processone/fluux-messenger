@@ -297,7 +297,7 @@ describe('OpenPgpSettings PEP support', () => {
       }
     })
 
-    it('keeps a keychain retry busy after Settings is left and reopened, until macOS answers', async () => {
+    it('keeps a keychain retry busy after Settings is left and reopened, then gives macOS’s refusal there', async () => {
       usePlatform('desktop')
       setStorageScopeJid('me@example.com')
       let refuse: (reason: unknown) => void = () => {}
@@ -317,6 +317,7 @@ describe('OpenPgpSettings PEP support', () => {
         fireEvent.click(busy)
         expect(invoke).toHaveBeenCalledOnce()
         await act(async () => { refuse(new Error('e2ee-keychain-refused: again')) })
+        expect(screen.getByText('settings.encryption.keychainRetry.refusedAgain')).toBeVisible()
         expect(screen.getByRole('button', { name: 'settings.encryption.keychainRetry.action' })).toBeEnabled()
       } finally {
         setStorageScopeJid(null)

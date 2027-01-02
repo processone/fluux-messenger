@@ -41,8 +41,9 @@ interface EncryptionSettingsState {
   registrationError: E2EERegistrationFailure | null
   notifyPluginRegistrationFailed: (failure: E2EERegistrationFailure) => void
   /**
-   * A retry of the OpenPGP setup started from Settings, from its start until it settles. Settings
-   * can close and open again while it runs, so the attempt holds this, not the panel.
+   * A retry of the OpenPGP setup started from Settings, from its start until it settles, and then
+   * why it failed if it did. Settings can close and open again while it runs, so the attempt holds
+   * this, not the panel.
    */
   keyRetry: KeyRetry | null
   rehydrate: () => void
@@ -54,6 +55,8 @@ export interface KeyRetry {
   manager: object
   /** OpenPGP is registering again. Whether the device already holds a key is not known yet. */
   registering: boolean
+  /** Why the settled attempt failed, as a translation key; the next attempt replaces it. */
+  failed?: string
 }
 
 const STORAGE_KEY_BASE = 'fluux-e2ee-openpgp-enabled'

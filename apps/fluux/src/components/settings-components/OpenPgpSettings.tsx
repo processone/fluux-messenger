@@ -202,9 +202,10 @@ export function OpenPgpSettings() {
     (registrationError?.code === 'e2ee-keychain-refused' || registrationError?.code === 'e2ee-keychain-unavailable')
   const missingStore = platform().shell === 'desktop' && registrationError?.code === 'e2ee-store-missing'
   const [resetManager, setResetManager] = useState<E2EEManager | null>(null)
-  const [retryError, setRetryError] = useState<string | null>(null)
   const keyRetry = useEncryptionSettingsStore((s) => s.keyRetry)
-  const retrying = !!jid && keyRetry?.manager === client.e2ee && keyRetry?.account === getBareJid(jid)
+  const ownRetry = jid && keyRetry?.manager === client.e2ee && keyRetry?.account === getBareJid(jid) ? keyRetry : null
+  const retrying = !!ownRetry && !ownRetry.failed
+  const retryError = ownRetry?.failed ?? null
   const retryBusy = keychainRetryBusy || retrying
   async function retryRegistration(reset = false) {
     const manager = client.e2ee
@@ -220,7 +221,7 @@ export function OpenPgpSettings() {
       useEncryptionSettingsStore.setState({ keyRetry: next })
     }
     useEncryptionSettingsStore.setState({ keyRetry: attempt })
-    setRetryError(null)
+    let failed: string | undefined
     try {
       if (missingStore) {
         const current = () => client.e2ee === manager && manager.getAccountJid() === account &&
@@ -237,11 +238,11 @@ export function OpenPgpSettings() {
       await registerE2EEPlugins(client)
       if (client.e2ee === manager && enabled() && manager.getPlugin('openpgp')) client.notifyE2EEKeyUnlocked()
     } catch (error) {
-      if (missingStore && client.e2ee === manager) setRetryError('contacts.encryption.unavailableNowTitle')
-      else if (client.e2ee === manager) setRetryError(keychainFailure(error)?.code === 'e2ee-keychain-refused'
-        ? 'settings.encryption.keychainRetry.refusedAgain' : 'settings.encryption.keychainRetry.failed')
+      failed = missingStore ? 'contacts.encryption.unavailableNowTitle'
+        : keychainFailure(error)?.code === 'e2ee-keychain-refused'
+          ? 'settings.encryption.keychainRetry.refusedAgain' : 'settings.encryption.keychainRetry.failed'
     } finally {
-      mark(null)
+      mark(failed ? { account, manager, registering: false, failed } : null)
       setResetManager(null)
     }
   }
