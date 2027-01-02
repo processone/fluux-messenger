@@ -237,4 +237,72 @@ describe('ContactProfileView', () => {
       expect(useToastStore.getState().toasts.some((t) => t.type === 'error' && t.message === 'decision not allowed')).toBe(true),
     )
   })
+
+  describe('keyboard focus when a key check replaces the pressed control', () => {
+    const identity = encState.oneKey.groups[0].identities[0]
+    const withDecision = (trust: string, decision: string) => ({
+      ...encState.oneKey, trust, groups: [{ ...encState.oneKey.groups[0], identities: [{ ...identity, trust, allowedDecisions: [decision] }] }],
+    })
+    const press = (name: RegExp) => {
+      const button = screen.getAllByRole('button', { name }).at(-1)!
+      button.focus()
+      fireEvent.click(button)
+    }
+
+    it.each([
+      ['turning encryption off', encState.oneKey, /disableForContact|Disable encryption for this contact/, { kind: 'plaintextForced' }, /enableEncryption|Re-enable encryption/],
+      ['turning encryption on', { kind: 'plaintextForced' }, /enableEncryption|Re-enable encryption/, { ...encState.oneKey, groups: [] }, /disableForContact|Disable encryption for this contact/],
+      ['a trust decision', withDecision('tofu', 'untrusted'), /distrustButton|Don't trust this key/, withDecision('untrusted', 'tofu'), /trustButton|Trust this key/],
+    ])('stays in the security details after %s, and Tab reaches what replaced it', (_action, before, pressed, after, next) => {
+      useContactSecurityRequestStore.getState().requestContactSecurity(contact.jid)
+      encState.current = before
+      const { rerender } = render(<ContactProfileView {...props} />)
+      const details = screen.getByRole('group', { name: 'Security details' })
+      press(pressed)
+      encState.current = { kind: 'checking' }
+      rerender(<ContactProfileView {...props} />)
+      expect(details).toHaveFocus()
+      encState.current = after
+      rerender(<ContactProfileView {...props} />)
+      expect(details).toHaveFocus()
+      fireEvent.keyDown(details, { key: 'Tab' })
+      expect(within(details).getByRole('button', { name: next })).toHaveFocus()
+    })
+
+    it.each([
+      ['keeps its own focus', false],
+      ['loses its own focused control', true],
+    ])('returns to the security details only once a confirmation in front closes, when that one %s', async (_name, lost) => {
+      useContactSecurityRequestStore.getState().requestContactSecurity(contact.jid)
+      const { rerender } = render(<ContactProfileView {...props} />)
+      const details = screen.getByRole('group', { name: 'Security details' })
+      press(/removeVerification|Remove verification/)
+      const title = screen.getByRole('heading', { name: /removeVerification|Remove verification/ })
+      const confirm = within(title.closest<HTMLElement>('.fluux-glass')!).getByRole('button', { name: /removeVerification|Remove verification/ })
+      confirm.focus()
+      if (lost) confirm.blur()
+      encState.current = { kind: 'checking' }
+      rerender(<ContactProfileView {...props} />)
+      expect(lost ? document.body : confirm).toHaveFocus()
+      fireEvent.click(confirm)
+      await waitFor(() => expect(title).not.toBeInTheDocument())
+      expect(e2ee.setIdentityTrust).toHaveBeenCalledExactlyOnceWith('openpgp', contact.jid, 'ABCD1234', 'tofu')
+      expect(details).toHaveFocus()
+      encState.current = withDecision('tofu', 'verified')
+      rerender(<ContactProfileView {...props} />)
+      fireEvent.keyDown(details, { key: 'Tab' })
+      expect(within(details).getByRole('button', { name: /Verify fingerprint|verifyButton/ })).toHaveFocus()
+    })
+
+    it('leaves focus on a control the key check keeps', () => {
+      useContactSecurityRequestStore.getState().requestContactSecurity(contact.jid)
+      const { rerender } = render(<ContactProfileView {...props} />)
+      screen.getByRole('button', { name: /disableForContact|Disable encryption for this contact/ }).focus()
+      const back = screen.getAllByRole('button', { name: 'Back' }).at(-1)!
+      back.focus()
+      encState.current = { kind: 'checking' }
+      rerender(<ContactProfileView {...props} />)
+      expect(back).toHaveFocus()
+    })
+  })
 })
