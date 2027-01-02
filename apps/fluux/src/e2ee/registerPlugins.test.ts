@@ -79,10 +79,18 @@ describe('registerE2EEPlugins failure surfacing', () => {
     expect(useEncryptionSettingsStore.getState().registrationError?.code).toBe('e2ee-store-missing')
   })
 
-  it.each(['e2ee-keychain-refused', 'e2ee-keychain-unavailable', 'e2ee-profile-busy'])('preserves %s without logging native details', async code => {
+  it.each(['e2ee-keychain-refused', 'e2ee-keychain-unavailable', 'e2ee-profile-busy', 'e2ee-keys-unconfirmed'])('preserves %s without logging native details', async code => {
     await registerE2EEPlugins(makeClient(() => Promise.reject(code + ': private detail')))
     expect(useEncryptionSettingsStore.getState().registrationError).toEqual({ kind: 'transient', code })
     expect(JSON.stringify(errorSpy.mock.calls)).not.toContain('private detail')
+  })
+
+  it('says the profile is busy when the OpenPGP unlock is refused for it', async () => {
+    const native = 'e2ee-profile-busy: Fluux is already open on this profile'
+    await registerE2EEPlugins(makeClient(() => Promise.reject(
+      new E2EEPluginError('transient', 'unknown', `SequoiaPgpPlugin: ensureKeyMaterial: ${native}`, native),
+    )))
+    expect(useEncryptionSettingsStore.getState().registrationError).toEqual({ kind: 'transient', code: 'e2ee-profile-busy' })
   })
 
   it('stores kind + code from an E2EEPluginError (pep-unsupported)', async () => {

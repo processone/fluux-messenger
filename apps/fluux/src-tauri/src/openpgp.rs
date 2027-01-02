@@ -369,9 +369,18 @@ impl OpenpgpState {
     /// can overlap the Argon2id KDF with Tauri window creation / React
     /// boot without speculatively generating a key for a user who
     /// hasn't actually enabled E2EE. No-op when there's no persisted
-    /// key for `account_jid`.
-    pub fn prewarm_if_persisted(self: &Arc<Self>, account_jid: String, user_id: String) {
+    /// key for `account_jid`, or when `claim` cannot take the profile lock.
+    pub fn prewarm_if_persisted(
+        self: &Arc<Self>,
+        account_jid: String,
+        user_id: String,
+        claim: impl FnOnce() -> Result<(), String>,
+    ) {
         if !self.storage.has_persisted_key(&account_jid) {
+            return;
+        }
+        if let Err(error) = claim() {
+            tracing::info!("openpgp prewarm skipped for {account_jid}: {error}");
             return;
         }
         self.prewarm(account_jid, user_id);
@@ -1011,11 +1020,13 @@ pub fn validate_cert(public_armored: &str) -> Result<CertValidation> {
 /// Returns the [`PublicKeyInfo`] DTO — the secret key block stays in
 /// the Rust process. See [`PublicKeyInfo`] for the rationale.
 #[tauri::command]
-pub async fn openpgp_ensure_key(
+pub async fn openpgp_ensure_key<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
     account_jid: String,
     user_id: String,
     state: State<'_, Arc<OpenpgpState>>,
 ) -> Result<PublicKeyInfo, String> {
+    claim_profile(app).await?;
     let state = Arc::clone(&state);
     state
         .ensure_key(account_jid, user_id)
@@ -1031,13 +1042,29 @@ pub async fn openpgp_ensure_key(
 /// `OpenpgpState::prewarm` schedules work through Tauri's async
 /// runtime so callers do not need to be inside a current Tokio reactor.
 #[tauri::command]
-pub async fn openpgp_prewarm(
+pub async fn openpgp_prewarm<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
     account_jid: String,
     user_id: String,
     state: State<'_, Arc<OpenpgpState>>,
 ) -> Result<(), String> {
+    claim_profile(app).await?;
     Arc::clone(&state).prewarm(account_jid, user_id);
     Ok(())
+}
+
+/// A desktop unlock needs the profile lock first; see
+/// `e2ee_store::commands::claim_profile`. Mobile has one process per profile.
+async fn claim_profile<R: tauri::Runtime>(app: tauri::AppHandle<R>) -> Result<(), String> {
+    #[cfg(not(any(target_os = "ios", target_os = "android")))]
+    return tauri::async_runtime::spawn_blocking(move || crate::e2ee_store::commands::claim_profile(&app))
+        .await
+        .map_err(|error| format!("Profile lock task failed: {error}"))?;
+    #[cfg(any(target_os = "ios", target_os = "android"))]
+    {
+        let _ = app;
+        Ok(())
+    }
 }
 
 #[tauri::command]
@@ -2817,6 +2844,19 @@ mod tests {
         );
     }
 
+    /// Startup prewarm unlocks nothing when the profile lock is refused.
+    #[test]
+    fn boot_prewarm_needs_the_profile_lock() {
+        let dir = fresh_tmp_dir();
+        let jid = "alice@example.com";
+        Arc::new(OpenpgpState::for_testing(dir.clone())).ensure_key_sync(jid, "Alice").unwrap();
+        let state = Arc::new(OpenpgpState::for_testing(dir));
+        state.prewarm_if_persisted(jid.into(), "Alice".into(), || Err("e2ee-profile-busy: held".into()));
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        assert_eq!(state.blocking_run_count(), 0);
+        assert!(state.entries.lock().unwrap().is_empty());
+    }
+
     /// Boot setup can call prewarm from a blocking thread, where there
     /// is no current Tokio reactor. The state should still schedule on
     /// Tauri's global async runtime instead of panicking.
@@ -3232,7 +3272,7 @@ mod tests {
             let rt = tokio::runtime::Builder::new_current_thread()
                 .build()
                 .unwrap();
-            state.prewarm_if_persisted(credentials.jid.clone(), "Alice".into());
+            state.prewarm_if_persisted(credentials.jid.clone(), "Alice".into(), || Ok(()));
             while state.blocking_run_count() == 0 {
                 std::thread::yield_now();
             }

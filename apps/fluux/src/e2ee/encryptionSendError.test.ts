@@ -70,9 +70,9 @@ describe('encryptionSendErrorKey', () => {
 })
 
 describe('encryptionUnavailableCopy', () => {
-  it('says Fluux is already open when another process holds the profile', () => {
-    expect(encryptionUnavailableCopy('profile-busy')).toEqual({
-      title: 'contacts.encryption.unavailableNowTitle', description: 'settings.encryption.profileBusy',
+  it.each([['profile-busy', 'profileBusy'], ['keys-unconfirmed', 'keysUnconfirmed']] as const)('explains %s', (reason, message) => {
+    expect(encryptionUnavailableCopy(reason)).toEqual({
+      title: 'contacts.encryption.unavailableNowTitle', description: `settings.encryption.${message}`,
     })
   })
 })

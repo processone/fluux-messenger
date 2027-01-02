@@ -11,6 +11,10 @@ import { saveOmemoEnabled, useEncryptionSettingsStore } from '@/stores/encryptio
 import { OmemoPlugin } from '../../../../packages/omemo-plugin/src/OmemoPlugin'
 import { createMockPluginContext, withoutOmemo2 } from '../../../../packages/omemo-plugin/src/testing/MockPluginContext'
 import { setStorageScopeJid } from '../../../../packages/fluux-sdk/src/utils/storageScope'
+import { Chat } from '../../../../packages/fluux-sdk/src/core/modules/Chat'
+import { MAM } from '../../../../packages/fluux-sdk/src/core/modules/MAM'
+import type { ModuleDependencies } from '../../../../packages/fluux-sdk/src/core/modules/BaseModule'
+import { createMockRoom, createMockStores } from '../../../../packages/fluux-sdk/src/core/test-utils'
 import { OMEMO_ID, registerOmemo } from './registerOmemo'
 import { configureAccountEncryption } from './registerPlugins'
 import { prepareAccountEncryption } from './sealedAccountIdentity'
@@ -36,6 +40,7 @@ it.each([
 ] as const)('a second process keeps the %s %s %s decision, stays unregistered and refuses plaintext', async (version, kind, decision) => {
   const me = `${version}${kind}${decision}@example.org`
   const peer = 'bob@example.org'
+  const roomJid = 'team@conference.example.org'
   const row = 'e2ee/omemo:2\0device-trust/2/' + peer
   // One sealed store for the profile. Only the lock holder reaches it, as in the native command gate.
   const records = new Map<string, string>()
@@ -86,7 +91,7 @@ it.each([
     try {
       if (kind === 'room') {
         const ready = await p.prepareOmemoRoomText({
-          status: 'ready', roomJid: 'team@conference.example.org', account: me,
+          status: 'ready', roomJid, account: me,
           jids: [me, peer], isCurrent: () => true,
         }, 'fixture')
         return ready.isCurrent() && !!ready.payload.stanzaElement
@@ -98,7 +103,7 @@ it.each([
 
   const restore = setPlatformForTesting({ shell: 'desktop', os: 'macos' })
   const secondCtx = context(me)
-  const manager = new E2EEManager({ storage: new InMemoryStorageBackend(), xmpp: secondCtx.xmpp, account: secondCtx.account })
+  const manager = new E2EEManager({ storage: new InMemoryStorageBackend(), xmpp: secondCtx.xmpp, account: secondCtx.account, roomOmemo: true })
   const client = { e2ee: manager, subscribe: () => () => {}, getJid: () => `${me}/Fluux`,
     setE2EEStorageBackend: manager.setStorage.bind(manager) } as unknown as XMPPClient
   try {
@@ -119,6 +124,20 @@ it.each([
     expect(manager.getPlugin(OMEMO_ID)).toBeNull()
     expect(denied.length).toBeGreaterThan(0)
     await expect(manager.assertPlaintextPermitted({ kind: 'direct', peer })).rejects.toMatchObject({ code: 'omemo-not-ready' })
+    if (kind === 'room') {
+      // The SDK's own protected-room send, as the room composer calls it.
+      const stores = createMockStores()
+      stores.room.getRoom.mockReturnValue(createMockRoom(roomJid, { joined: true }))
+      const sendStanza = vi.fn()
+      const deps = {
+        stores, getCurrentJid: () => me, getXmpp: () => ({}), emitSDK: vi.fn(), sendStanza,
+        getE2EEManager: () => manager, requiresRoomOmemo: (jid: string) => jid === roomJid,
+        resolveOmemoRecipients: async () => ({ status: 'ready', roomJid, account: me, jids: [me, peer], isCurrent: () => true }),
+      } as unknown as ModuleDependencies
+      await expect(new Chat(deps, new MAM(deps)).sendMessage(roomJid, 'fixture'))
+        .rejects.toMatchObject({ name: 'E2EEEncryptionRequiredError' })
+      expect(sendStanza).not.toHaveBeenCalled()
+    }
 
     expect(records.get(row)).toBe(decided)
     if (decision === 'untrusted') expect(await encrypt(owner)).toBe(false)

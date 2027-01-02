@@ -16,6 +16,9 @@ use std::sync::{Mutex, PoisonError};
 const DIR: &str = "process";
 const FILE: &str = "process.lock";
 pub(super) const BUSY: &str = "e2ee-profile-busy";
+/// The keychain items this process loaded could not be confirmed current
+/// when it took the lock: stale, or their revision unreadable for now.
+pub(super) const UNCONFIRMED: &str = "e2ee-keys-unconfirmed";
 
 pub(super) fn acquire(root: &Path) -> Result<File> {
     let dir = root.join(DIR);

@@ -1378,6 +1378,7 @@
             "recoveryFailed": "Sikkerhetskopien kunne ikke gjenopprettes.",
             "storeMissing": "Lokale tillitsdata mangler. Gjenopprett dem og prøv igjen.",
             "profileBusy": "Fluux er allerede åpen på denne profilen, så kryptering er slått av her. Bruk Fluux som allerede er åpen, eller avslutt den og start denne på nytt.",
+            "keysUnconfirmed": "Fluux kunne ikke bekrefte at de innlastede krypteringsnøklene fortsatt er gjeldende, så kryptering er slått av her. Prøv igjen; hvis det fortsetter, avslutt Fluux og åpne det på nytt.",
             "resetTrust": "Nullstill lokal tillit",
             "resetTrustWarning": "Avviste nøkler kan motta meldingene dine igjen. Den private nøkkelen din forblir uendret.",
             "keychainRetry": {

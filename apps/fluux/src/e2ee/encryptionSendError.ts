@@ -1,6 +1,6 @@
 import { E2EEEncryptionRequiredError, isE2EEPluginError } from '@fluux/sdk'
 
-export type EncryptionUnavailableReason = 'strategy-unavailable' | 'keychain' | 'profile-busy' | 'registration'
+export type EncryptionUnavailableReason = 'strategy-unavailable' | 'keychain' | 'profile-busy' | 'keys-unconfirmed' | 'registration'
 
 export function encryptionUnavailableCopy(reason?: EncryptionUnavailableReason): { title: string; description?: string } {
   if (reason === 'keychain') {
@@ -8,6 +8,9 @@ export function encryptionUnavailableCopy(reason?: EncryptionUnavailableReason):
   }
   if (reason === 'profile-busy') {
     return { title: 'contacts.encryption.unavailableNowTitle', description: 'settings.encryption.profileBusy' }
+  }
+  if (reason === 'keys-unconfirmed') {
+    return { title: 'contacts.encryption.unavailableNowTitle', description: 'settings.encryption.keysUnconfirmed' }
   }
   if (reason === 'registration') return { title: 'contacts.encryption.unavailableNowTitle' }
   return reason === 'strategy-unavailable'

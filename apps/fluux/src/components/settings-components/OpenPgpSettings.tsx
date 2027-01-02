@@ -6,7 +6,7 @@ import { SettingsSection } from '@/components/ui/SettingsSection'
 import { SettingsDisclosure } from '@/components/ui/SettingsDisclosure'
 import { useConnection, useXMPPContext, getBareJid, getStorageScopeJid, isE2EEPluginError } from '@fluux/sdk'
 import { useEncryptionSettingsStore, type KeyRetry } from '@/stores/encryptionSettingsStore'
-import { retryKeychainAccess, keychainFailure } from '@/e2ee/keychainAccess'
+import { retryKeychainAccess, keychainFailure, profileAccessMessage } from '@/e2ee/keychainAccess'
 import { registerE2EEPlugins, unregisterE2EEPlugins } from '@/e2ee/registerPlugins'
 import {
   deleteOwnKey,
@@ -1193,8 +1193,8 @@ export function OpenPgpSettings() {
                 {pluginStatus === 'registration-failed' && !keychainBlocked && !missingStore &&
                   (registrationError?.code === 'pep-unsupported'
                     ? t('settings.encryption.statusPepUnsupported')
-                    : registrationError?.code === 'e2ee-profile-busy'
-                    ? t('settings.encryption.profileBusy')
+                    : profileAccessMessage(registrationError?.code)
+                    ? t(profileAccessMessage(registrationError?.code)!)
                     : t('settings.encryption.statusRegistrationFailed', {
                         code: registrationError?.code,
                       }))}

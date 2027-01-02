@@ -572,11 +572,16 @@ fn with_desktop_ipc(store: Store, actions: impl FnOnce(&Invoke, &std::sync::atom
     use std::sync::atomic::{AtomicUsize, Ordering};
     use tauri::test::{get_ipc_response, mock_builder, mock_context, noop_assets, INVOKE_KEY};
     use tauri::Listener as _;
+    let openpgp = crate::openpgp::OpenpgpState::for_testing(store.root.with_file_name("openpgp-state"));
     let app = mock_builder()
         .manage(store)
         .manage(StorageModes::default())
         .manage(ProfileLock::default())
+        .manage(Arc::new(openpgp))
         .invoke_handler(tauri::generate_handler![
+            crate::openpgp::openpgp_ensure_key,
+            crate::openpgp::openpgp_prewarm,
+            crate::openpgp::openpgp_has_persisted_key,
             #[cfg(target_os = "macos")]
             commands::e2ee_store_retry_keychain_access,
             commands::e2ee_store_account_key,
@@ -922,24 +927,36 @@ fn omemo_refusals_from_older_profiles_are_preserved_on_owner_discovery() {
 
 #[test]
 fn desktop_ipc_admits_only_the_profile_lock_holder_with_current_keys() {
+    use super::profile_lock::acquire;
     let fixture = Fixture::new();
     let store = fixture.store(None);
-    let mut other = super::profile_lock::tests::hold_in_child(&store.root);
-    let busy = |error: Value| error.as_str().unwrap().starts_with("e2ee-profile-busy:");
+    let root = store.root.clone();
+    let mut other = super::profile_lock::tests::hold_in_child(&root);
+    let busy = |error: &str| error.starts_with("e2ee-profile-busy:");
+    let unconfirmed = |error: Value| error.as_str().unwrap().starts_with("e2ee-keys-unconfirmed:");
     with_desktop_ipc(store, |invoke, _| {
         let put = || invoke("e2ee_store_put", json!({"account": ALICE, "namespace": NS, "key": REFUSAL, "valueB64": B64.encode(DECISION)}));
         let get = || invoke("e2ee_store_get", json!({"account": ALICE, "namespace": NS, "key": REFUSAL}));
-        assert!(busy(put().unwrap_err()));
-        assert!(busy(get().unwrap_err()));
+        assert!(busy(put().unwrap_err().as_str().unwrap()));
+        assert!(busy(get().unwrap_err().as_str().unwrap()));
+        // Nor may it unlock or create the OpenPGP key before the holder quits.
+        let key = json!({"accountJid": ALICE, "userId": format!("xmpp:{ALICE}")});
+        assert!(busy(invoke("openpgp_prewarm", key.clone()).unwrap_err().as_str().unwrap()));
+        assert!(busy(invoke("openpgp_ensure_key", key).unwrap_err().as_str().unwrap()));
+        assert_eq!(invoke("openpgp_has_persisted_key", json!({"accountJid": ALICE})).unwrap(), json!(false));
         other.kill().unwrap();
         other.wait().unwrap();
         // Keys cached before taking over are checked before any sealed access.
         fixture.secrets.0.lock().unwrap().stale = true;
-        assert!(busy(get().unwrap_err()));
+        assert!(unconfirmed(get().unwrap_err()));
+        // A refused admission keeps no lock and remembers nothing.
+        drop(acquire(&root).unwrap());
+        assert!(unconfirmed(get().unwrap_err()));
         fixture.secrets.0.lock().unwrap().stale = false;
         put().unwrap();
         assert_eq!(get().unwrap(), json!(B64.encode(DECISION)));
-        // The holder keeps the lock, so the check does not run again.
+        // An admitted process keeps the lock, so the check does not run again.
+        assert!(busy(&acquire(&root).unwrap_err().to_string()));
         fixture.secrets.0.lock().unwrap().stale = true;
         get().unwrap();
     });

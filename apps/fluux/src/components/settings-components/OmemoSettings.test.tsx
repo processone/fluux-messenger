@@ -215,9 +215,11 @@ it('erases an unreadable sealed store and reports failed server withdrawal separ
   expect(useEncryptionSettingsStore.getState().omemoEnabled).toBe(false)
 })
 
-it('keeps OMEMO on and says Fluux is already open when another process holds the profile during erasure', async () => {
+it.each([
+  ['e2ee-profile-busy: Fluux is already open on this profile', 'profileBusy'],
+  ['e2ee-keys-unconfirmed: Secrets changed; quit and reopen this app', 'keysUnconfirmed'],
+])('keeps OMEMO on when the native store refuses erasure with %s', async (busy, message) => {
   useEncryptionSettingsStore.getState().setOmemoEnabled(true)
-  const busy = 'e2ee-profile-busy: Fluux is already open on this profile'
   withdrawIdentity.mockRejectedValueOnce(busy)
   invoke.mockImplementation(async (command, args) => {
     if (command === 'e2ee_store_account_key') return args.account
@@ -229,7 +231,7 @@ it('keeps OMEMO on and says Fluux is already open when another process holds the
   const [, confirm] = screen.getAllByRole('button', { name: `${label}.eraseAction` })
   fireEvent.click(confirm)
   await waitFor(() => expect(useToastStore.getState().toasts).toEqual([
-    expect.objectContaining({ type: 'error', message: 'settings.encryption.profileBusy' }),
+    expect.objectContaining({ type: 'error', message: `settings.encryption.${message}` }),
   ]))
   expect(unregister).not.toHaveBeenCalled()
   expect(invoke).not.toHaveBeenCalledWith('e2ee_store_erase_account', expect.anything())
@@ -282,11 +284,13 @@ it('withdraws without publishing when canonical identity first resolves during c
   }
 })
 
-it('says Fluux is already open when another process holds the profile', async () => {
+it.each([
+  ['e2ee-profile-busy', 'profileBusy'], ['e2ee-keys-unconfirmed', 'keysUnconfirmed'],
+])('explains %s', async (code, message) => {
   useEncryptionSettingsStore.getState().setOmemoEnabled(true)
-  useEncryptionSettingsStore.getState().setOmemoRegistration(false, { kind: 'transient', code: 'e2ee-profile-busy' })
+  useEncryptionSettingsStore.getState().setOmemoRegistration(false, { kind: 'transient', code })
   render(<OmemoSettings />)
-  expect(await screen.findByText(/settings\.encryption\.profileBusy/)).toBeInTheDocument()
+  expect(await screen.findByText(new RegExp(`settings\\.encryption\\.${message}`))).toBeInTheDocument()
 })
 
 it('retries held macOS access only on an explicit OMEMO retry', async () => {

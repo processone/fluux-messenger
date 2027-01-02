@@ -1383,6 +1383,7 @@
             "recoveryFailed": "Não foi possível restaurar a cópia de segurança.",
             "storeMissing": "Faltam os dados de confiança locais. Restaure-os e tente novamente.",
             "profileBusy": "O Fluux já está aberto neste perfil, por isso a encriptação está desativada aqui. Use o Fluux que já está aberto, ou feche-o e reinicie este.",
+            "keysUnconfirmed": "O Fluux não conseguiu confirmar que as chaves de encriptação carregadas continuam atuais, por isso a encriptação está desativada aqui. Tente novamente; se continuar a acontecer, feche e volte a abrir o Fluux.",
             "resetTrust": "Repor a confiança local",
             "resetTrustWarning": "As chaves recusadas poderão voltar a receber as suas mensagens. A sua chave privada não será alterada.",
             "keychainRetry": {

@@ -121,6 +121,12 @@ pub trait Backend: SecretStore {
     fn verify_bundle_revision(&self) -> StoreResult<()> {
         Err("Combined secrets revision cannot be verified".into())
     }
+    /// `verify_bundle_revision`, refusing instead of waiting while another
+    /// process writes the combined item.
+    #[cfg(target_os = "macos")]
+    fn verify_bundle_revision_now(&self) -> StoreResult<()> {
+        self.verify_bundle_revision()
+    }
     /// Accounts whose secret the user restored from a backup instead of
     /// migrating. Their secrets live only in the fresh item.
     /// An unreadable record is an error, never an empty list: silently
@@ -507,7 +513,7 @@ impl<S: Backend> Secrets<S> {
             .lock()
             .map_err(|_| "macOS secrets lock poisoned".to_string())?;
         match cache.as_ref() {
-            Some(Ok(_)) => self.store.verify_bundle_revision().map_err(|error| error.to_string()),
+            Some(Ok(_)) => self.store.verify_bundle_revision_now().map_err(|error| error.to_string()),
             _ => Ok(()),
         }
     }
@@ -704,6 +710,13 @@ mod native {
             &self,
             exclusive: bool,
         ) -> Result<(std::fs::File, std::path::PathBuf, u64), String> {
+            self.revision_with(exclusive, true)
+        }
+        fn revision_with(
+            &self,
+            exclusive: bool,
+            wait: bool,
+        ) -> Result<(std::fs::File, std::path::PathBuf, u64), String> {
             use std::{fs::OpenOptions, os::unix::fs::OpenOptionsExt};
             let path = self.revision_path()?;
             std::fs::create_dir_all(path.parent().ok_or("Missing revision directory")?)
@@ -721,8 +734,15 @@ mod native {
             // waiting for keychain authorization. Writes stay exclusive through mutation.
             if exclusive {
                 file.lock().map_err(|e| e.to_string())?;
-            } else {
+            } else if wait {
                 file.lock_shared().map_err(|e| e.to_string())?;
+            } else {
+                file.try_lock_shared().map_err(|e| match e {
+                    std::fs::TryLockError::WouldBlock => {
+                        "Another app is saving secrets; try again".to_string()
+                    }
+                    std::fs::TryLockError::Error(e) => e.to_string(),
+                })?;
             }
             let revision = match std::fs::read_to_string(&path) {
                 Ok(value) => value
@@ -733,6 +753,17 @@ mod native {
                 Err(e) => return Err(e.to_string()),
             };
             Ok((file, path, revision))
+        }
+        fn check_bundle_revision(&self, wait: bool) -> StoreResult<()> {
+            let (_lock, _, revision) = self.revision_with(false, wait)?;
+            let observed = self
+                .observed_revision
+                .lock()
+                .map_err(|_| "Revision lock poisoned")?;
+            if observed.get(ACCOUNT) != Some(&revision) {
+                return Err("Secrets changed or revision tracking was unavailable; quit and reopen this app before erasing".into());
+            }
+            Ok(())
         }
         fn begin_write(&self, account: &str) -> Result<std::fs::File, String> {
             self.bump_revision(Some(account))
@@ -866,15 +897,10 @@ mod native {
             }
         }
         fn verify_bundle_revision(&self) -> StoreResult<()> {
-            let (_lock, _, revision) = self.revision(false)?;
-            let observed = self
-                .observed_revision
-                .lock()
-                .map_err(|_| "Revision lock poisoned")?;
-            if observed.get(ACCOUNT) != Some(&revision) {
-                return Err("Secrets changed or revision tracking was unavailable; quit and reopen this app before erasing".into());
-            }
-            Ok(())
+            self.check_bundle_revision(true)
+        }
+        fn verify_bundle_revision_now(&self) -> StoreResult<()> {
+            self.check_bundle_revision(false)
         }
 
         fn fresh_accounts(&self) -> StoreResult<Vec<String>> {
@@ -1095,6 +1121,9 @@ mod native {
             fn verify_bundle_revision(&self) -> StoreResult<()> {
                 self.keychain.verify_bundle_revision()
             }
+            fn verify_bundle_revision_now(&self) -> StoreResult<()> {
+                self.keychain.verify_bundle_revision_now()
+            }
             fn fresh_accounts(&self) -> StoreResult<Vec<String>> {
                 panic!("a new logical slot has no restore routing")
             }
@@ -1122,6 +1151,11 @@ mod native {
         assert!(stale.verify_cached_bundle().unwrap_err().contains("quit and reopen"));
         writer.verify_cached_bundle().unwrap();
         open().verify_cached_bundle().unwrap();
+        // While another process writes the item, the check refuses instead of waiting.
+        let saving = writer.store.keychain.revision(true).unwrap();
+        assert!(writer.verify_cached_bundle().unwrap_err().contains("try again"));
+        drop(saving);
+        writer.verify_cached_bundle().unwrap();
         std::fs::remove_dir_all(dir).unwrap();
         println!("stale bundled erase returned: {refused}; current erase removed only the bundled slot");
     }

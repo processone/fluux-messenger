@@ -74,11 +74,13 @@ it('bounds retries and leaves trust decisions to the user', async () => {
   expect(ready).not.toHaveBeenCalledWith(true)
 })
 
-it('says Fluux is already open when another process holds the profile', async () => {
-  settings.state = { omemoEnabled: true, omemoRegistered: false, omemoRegistrationError: { code: 'e2ee-profile-busy' } }
+it.each([
+  ['e2ee-profile-busy', 'profileBusy'], ['e2ee-keys-unconfirmed', 'keysUnconfirmed'],
+])('explains %s in the room', async (code, message) => {
+  settings.state = { omemoEnabled: true, omemoRegistered: false, omemoRegistrationError: { code } }
   render(<RoomOmemoControl account={account} room={room} policy="required" connected revision={0} onReady={ready} />)
   fireEvent.click(screen.getByRole('button', { name: /OMEMO/ }))
-  expect((await screen.findByRole('status')).textContent).toBe('settings.encryption.profileBusy')
+  expect((await screen.findByRole('status')).textContent).toBe(`settings.encryption.${message}`)
   expect(ready).not.toHaveBeenCalledWith(true)
 })
 
