@@ -1,8 +1,8 @@
 import { useEffect } from 'react'
 import { useTranslation } from 'react-i18next'
-import { useXMPP, getLocalPart, getStorageScopeJid } from '@fluux/sdk'
+import { useXMPP, getLocalPart, getStorageScopeJid, roomStore } from '@fluux/sdk'
 import { useToastStore } from '@/stores/toastStore'
-import { useRoomRetryStore } from '@/stores/roomRetryStore'
+import { useRoomRetryStore, roomRetriesShown } from '@/stores/roomRetryStore'
 import { getRoomJoinReasonMessage } from '@/utils/roomJoinError'
 
 /**
@@ -17,7 +17,8 @@ import { getRoomJoinReasonMessage } from '@/utils/roomJoinError'
  * An encrypted room message an interrupted connection left unconfirmed is kept
  * apart from the room's draft, to be sent again only encrypted. That send runs
  * the room's membership and device checks afresh; the stanza prepared before
- * the interruption is never replayed.
+ * the interruption is never replayed. While that room's notice of kept text is
+ * on screen, the notice alone reports it.
  *
  * Should be called once in ChatLayout alongside other global effect hooks.
  */
@@ -41,7 +42,9 @@ export function useSDKErrorToasts(): void {
         const account = getStorageScopeJid()
         const kept = !!body && !!account
         if (kept) useRoomRetryStore.getState().add(account, roomJid, { id, body })
-        addToast('error', roomJid + ' · ' + t(kept ? 'rooms.omemoRetryKept' : 'chat.deliveryUnconfirmed'))
+        if (kept && roomRetriesShown(account, roomJid)) return
+        const room = roomStore.getState().getRoom(roomJid)?.name || getLocalPart(roomJid) || roomJid
+        addToast('error', t(kept ? 'rooms.omemoRetryKept' : 'rooms.deliveryUnconfirmed', { room }))
       }),
     ]
 

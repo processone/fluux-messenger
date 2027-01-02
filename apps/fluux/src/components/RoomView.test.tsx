@@ -15,7 +15,7 @@ vi.mock('@/utils/featureFlags', () => ({ isFeatureEnabled: () => false }))
 import { render, screen, fireEvent, waitFor, act, within } from '@testing-library/react'
 import { RoomView } from './RoomView'
 import { setRoomOmemo } from '@/e2ee/roomOmemoPolicy'
-import { useRoomRetryStore } from '@/stores/roomRetryStore'
+import { useRoomRetryStore, roomRetriesShown } from '@/stores/roomRetryStore'
 import { setPlatformForTesting } from '@/platform'
 import { DRAFT_SAVE_DELAY_MS } from '@/constants/ui'
 import { useConversationDraft } from '@/hooks/useConversationDraft'
@@ -844,20 +844,28 @@ describe('RoomView', () => {
   })
 
   // Like a public reply, a retry goes to the whole room, so the whisper composer does not offer it.
-  it('offers kept room text only after whispering ends', () => {
+  // While the notice can show kept text, it alone reports newly kept text (review of the retry toast).
+  it('offers kept room text, and reports its notice on screen, only while not whispering', () => {
     mockAccount = 'me@example.com'
     mockActiveRoom = createRoom({ omemoEligible: true, occupantsList: [createOccupant({ nick: 'Alice' })] })
     useRoomRetryStore.getState().add(mockAccount, mockActiveRoom.jid, { id: 'lost-1', body: 'private words' })
     const { unmount } = render(<RoomView showOccupants />)
+    let mounted = true
     try {
+      expect(roomRetriesShown(mockAccount, mockActiveRoom.jid)).toBe(true)
       fireEvent.click(screen.getByRole('button', { name: 'Whisper to Alice' }))
       expect(screen.queryByText('private words')).toBeNull()
       expect(screen.queryByRole('button', { name: 'chat.retry' })).toBeNull()
+      expect(roomRetriesShown(mockAccount, mockActiveRoom.jid)).toBe(false)
       fireEvent.keyDown(screen.getByTestId('message-input'), { key: 'Escape' })
       expect(screen.getByText('private words')).toBeTruthy()
       expect(screen.getByRole('button', { name: 'chat.retry' })).toBeTruthy()
-    } finally {
+      expect(roomRetriesShown(mockAccount, mockActiveRoom.jid)).toBe(true)
       unmount()
+      mounted = false
+      expect(roomRetriesShown(mockAccount, mockActiveRoom.jid)).toBe(false)
+    } finally {
+      if (mounted) unmount()
       useRoomRetryStore.setState({ retries: {} })
       mockAccount = null
     }

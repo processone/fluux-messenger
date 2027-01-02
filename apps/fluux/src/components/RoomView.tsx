@@ -49,7 +49,7 @@ import { PollCreator } from './PollCreator'
 import { MenuButton, MenuDivider } from './sidebar-components/SidebarListMenu'
 import { Tooltip } from './Tooltip'
 import { useToastStore } from '@/stores/toastStore'
-import { useRoomRetryStore, selectRoomRetries, type RoomRetry } from '@/stores/roomRetryStore'
+import { useRoomRetryStore, selectRoomRetries, showRoomRetries, type RoomRetry } from '@/stores/roomRetryStore'
 import { RoomRetryNotice } from './RoomRetryNotice'
 import { ConfirmDialog } from './ConfirmDialog'
 import { ModalOverlay } from './ModalOverlay'
@@ -1893,6 +1893,8 @@ const RoomMessageInputContent = memo(function RoomMessageInputContent({
   const removeRetry = useRoomRetryStore((s) => s.remove)
   const beginRetry = useRoomRetryStore((s) => s.begin)
   const settleRetry = useRoomRetryStore((s) => s.settle)
+  const showsRetries = !!retryAccount && !whisperTarget
+  useEffect(() => showsRetries ? showRoomRetries(retryAccount, roomJid) : undefined, [showsRetries, retryAccount, roomJid])
   // Narrow, reference-stable subscriptions: the composer re-renders on entity
   // changes (name/nickname) and occupant COUNT changes (join/leave), but NOT on
   // message churn nor on occupant metadata churn (show/avatar/presence flapping).
@@ -2515,7 +2517,7 @@ const RoomMessageInputContent = memo(function RoomMessageInputContent({
         room={roomJid} policy={protection} connected={isConnected} revision={revision}
         onReady={setRoomReady} onShowProfile={onShowProfile} />}
       {/* Like a public reply, a retry goes to the whole room, so it waits until whispering ends. */}
-      {retryAccount && !whisperTarget && <RoomRetryNotice retries={retries} blocked={protectedRoom && !roomReady} onRetry={handleRetry}
+      {showsRetries && <RoomRetryNotice retries={retries} blocked={protectedRoom && !roomReady} onRetry={handleRetry}
         onDismiss={retry => removeRetry(retryAccount, roomJid, retry.id)} />}
       {!protectedRoom && showPollCreator && (
         <PollCreator

@@ -71,6 +71,27 @@ export const useRoomRetryStore = create<RoomRetryState>((set, get) => ({
   })),
 }))
 
+// Not in the store's state: nothing renders from it, and the failure handler reads it only when the text arrives.
+const shownNotices = new Map<string, number>()
+
+/** Marks a room's notice of kept text as on screen, until the returned release runs. */
+export function showRoomRetries(account: string, room: string): () => void {
+  const key = roomRetryKey(account, room)
+  shownNotices.set(key, (shownNotices.get(key) ?? 0) + 1)
+  let released = false
+  return () => {
+    if (released) return
+    released = true
+    const left = (shownNotices.get(key) ?? 1) - 1
+    if (left > 0) shownNotices.set(key, left)
+    else shownNotices.delete(key)
+  }
+}
+
+export function roomRetriesShown(account: string, room: string): boolean {
+  return shownNotices.has(roomRetryKey(account, room))
+}
+
 export function selectRoomRetries(account: string | null, room: string) {
   return (state: RoomRetryState): RoomRetry[] => account ? state.retries[roomRetryKey(account, room)] ?? NONE : NONE
 }

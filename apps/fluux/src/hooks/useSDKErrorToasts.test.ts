@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { renderHook } from '@testing-library/react'
 import { roomStore } from '@fluux/sdk'
-import { useRoomRetryStore, roomRetryKey } from '@/stores/roomRetryStore'
+import { useRoomRetryStore, roomRetryKey, showRoomRetries } from '@/stores/roomRetryStore'
 import { useSDKErrorToasts } from './useSDKErrorToasts'
 
 const mockSubscribe = vi.fn()
@@ -28,6 +28,8 @@ vi.mock('react-i18next', () => ({
         return `Could not rejoin ${params?.room ?? ''}: ${params?.reason ?? ''}`
       }
       if (key === 'rooms.nicknameInUse') return 'Nickname already in use'
+      if (key === 'rooms.omemoRetryKept') return `${params?.room ?? ''}: Delivery unconfirmed. You can retry it from the room.`
+      if (key === 'rooms.deliveryUnconfirmed') return `${params?.room ?? ''}: Delivery unconfirmed`
       return key
     },
   }),
@@ -47,6 +49,7 @@ describe('useSDKErrorToasts', () => {
     mockSubscribe.mockReturnValue(vi.fn())
     mockAccount = 'me@example.com'
     roomStore.getState().clearDraft(room)
+    roomStore.getState().removeRoom(room)
     useRoomRetryStore.setState({ retries: {} })
   })
 
@@ -58,11 +61,14 @@ describe('useSDKErrorToasts', () => {
     expect(mockSubscribe).toHaveBeenCalledWith('room:autojoin-error', expect.any(Function))
   })
 
-  it('reports unconfirmed encrypted room delivery without showing message content', () => {
+  // The toast can appear while another conversation is open, so it names the room as people see it.
+  it('reports unconfirmed encrypted room delivery by the room name, without message content', () => {
+    roomStore.getState().addRoom({ jid: room, name: 'Team planning', nickname: 'me', joined: true, isBookmarked: true,
+      occupants: new Map(), typingUsers: new Set(), unreadCount: 0, mentionsCount: 0 } as never)
     renderHook(() => useSDKErrorToasts())
     const callback = mockSubscribe.mock.calls.find(([name]) => name === 'room:omemo-retry-required')![1]
     callback({ roomJid: room, id: 'm1' })
-    expect(mockAddToast).toHaveBeenCalledWith('error', 'team@conference.example.com · chat.deliveryUnconfirmed')
+    expect(mockAddToast).toHaveBeenCalledExactlyOnceWith('error', 'Team planning: Delivery unconfirmed')
     expect(useRoomRetryStore.getState().retries).toEqual({})
   })
 
@@ -75,8 +81,25 @@ describe('useSDKErrorToasts', () => {
     callback({ roomJid: room, id: 'm1', body: 'private words' })
     expect(useRoomRetryStore.getState().retries).toEqual({ [roomRetryKey('me@example.com', room)]: [{ id: 'm1', body: 'private words' }] })
     expect(roomStore.getState().getDraft(room)).toBe('newer draft')
-    expect(mockAddToast).toHaveBeenCalledWith('error', 'team@conference.example.com · rooms.omemoRetryKept')
+    expect(mockAddToast).toHaveBeenCalledExactlyOnceWith('error', 'team: Delivery unconfirmed. You can retry it from the room.')
     expect(mockAddToast.mock.calls.flat().join(' ')).not.toContain('private words')
+  })
+
+  // Review of the retry toast: the room's notice, with Retry beside the text, is then the only report.
+  it('leaves kept text to the room notice while that notice is on screen', () => {
+    renderHook(() => useSDKErrorToasts())
+    const callback = mockSubscribe.mock.calls.find(([name]) => name === 'room:omemo-retry-required')![1]
+    const release = showRoomRetries('me@example.com', room)
+    try {
+      callback({ roomJid: room, id: 'm1', body: 'private words' })
+      callback({ roomJid: room, id: 'm2' })
+    } finally {
+      release()
+    }
+    expect(useRoomRetryStore.getState().retries).toEqual({ [roomRetryKey('me@example.com', room)]: [{ id: 'm1', body: 'private words' }] })
+    expect(mockAddToast).toHaveBeenCalledExactlyOnceWith('error', 'team: Delivery unconfirmed')
+    callback({ roomJid: room, id: 'm3', body: 'later words' })
+    expect(mockAddToast).toHaveBeenLastCalledWith('error', 'team: Delivery unconfirmed. You can retry it from the room.')
   })
 
   it('says only that delivery is unconfirmed when no account holds the text', () => {
@@ -85,7 +108,7 @@ describe('useSDKErrorToasts', () => {
     const callback = mockSubscribe.mock.calls.find(([name]) => name === 'room:omemo-retry-required')![1]
     callback({ roomJid: room, id: 'm1', body: 'private words' })
     expect(useRoomRetryStore.getState().retries).toEqual({})
-    expect(mockAddToast).toHaveBeenCalledWith('error', 'team@conference.example.com · chat.deliveryUnconfirmed')
+    expect(mockAddToast).toHaveBeenCalledExactlyOnceWith('error', 'team: Delivery unconfirmed')
   })
 
   it('should show error toast when room:invite-error fires', () => {
