@@ -5,11 +5,11 @@ import { iosHaptic } from '@/platform/ios/haptics'
  * Uses composition to handle view-specific rendering while sharing
  * the common bubble structure.
  */
-import { useState, useDeferredValue, useMemo, useCallback, useRef, useEffect, useLayoutEffect, useContext, memo, type CSSProperties, type ReactNode } from 'react'
+import { useState, useDeferredValue, useMemo, useCallback, useRef, useEffect, useLayoutEffect, useContext, createContext, memo, type CSSProperties, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { format } from 'date-fns'
 import { Bookmark, CornerUpRight, AlertCircle, RefreshCw, Shield, ShieldCheck, ShieldX, ShieldAlert, Ear, UserX } from 'lucide-react'
-import { formatXMPPError, forwardFallbackRange, forwardQuoteText, forwardedCopyQuoteRange, isReadableSource, withoutForwardFallback, getBareJid, type BaseMessage, type Message, type RoomMessage, type MentionReference, type Contact, type ContactIdentity, type RoomRole, type RoomAffiliation } from '@fluux/sdk'
+import { formatXMPPError, forwardFallbackRange, forwardQuoteText, forwardedCopyQuoteRange, isReadableSource, withoutForwardFallback, getBareJid, useXMPPContext, type BaseMessage, type Message, type RoomMessage, type MentionReference, type Contact, type ContactIdentity, type RoomRole, type RoomAffiliation } from '@fluux/sdk'
 import { useKeyDecisions } from '@/e2ee/openpgpTrustView'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { Avatar } from '../Avatar'
@@ -36,6 +36,7 @@ import { useWrappedCodeBlocksStore } from '@/stores/wrappedCodeBlocksStore'
 import { messageRowRef, type MessageRowRef } from '@fluux/sdk'
 import { useRequestMessageTarget } from './messageTargetContext'
 import { resolveDisplayTrust } from './messageTrust'
+import { useOmemoDisplayTrust } from './useOmemoDisplayTrust'
 import { trustVisual } from '@/e2ee/trustVisual'
 import { MessageAttachments } from '../MessageAttachments'
 import { LinkPreviewCard } from '../LinkPreviewCard'
@@ -371,7 +372,25 @@ function arePropsEqual(prev: MessageBubbleProps, next: MessageBubbleProps): bool
   return true
 }
 
-export const MessageBubble = memo(function MessageBubble({
+type Trust = NonNullable<BaseMessage['securityContext']>['trust']
+type OmemoTrustValues = { row: Trust | undefined; header: Trust | undefined }
+const OmemoTrustContext = createContext<OmemoTrustValues | null>(null)
+
+function OmemoMessageBubble(props: MessageBubbleProps) {
+  const { client } = useXMPPContext()
+  const row = useOmemoDisplayTrust(client, props.message.securityContext)
+  const header = useOmemoDisplayTrust(client, props.groupSecurityContext)
+  return <OmemoTrustContext.Provider value={{ row, header }}><MessageBubbleBody {...props} /></OmemoTrustContext.Provider>
+}
+
+export const MessageBubble = memo(function MessageBubble(props: MessageBubbleProps) {
+  const row = props.message.securityContext
+  const header = props.groupSecurityContext
+  return (row?.protocolId.startsWith('omemo:') && row.authenticatedDevice) || (header?.protocolId.startsWith('omemo:') && header.authenticatedDevice)
+    ? <OmemoMessageBubble {...props} /> : <MessageBubbleBody {...props} />
+}, arePropsEqual)
+
+const MessageBubbleBody = memo(function MessageBubbleBody({
   message,
   showAvatar,
   isSelected,
@@ -498,13 +517,14 @@ export const MessageBubble = memo(function MessageBubble({
   // sync/typing), and the view keeps the same object until then, so this
   // per-peer subscription is cheap.
   const keyDecisions = useKeyDecisions(message.isOutgoing ? null : getBareJid(message.from))
-  const displayTrust = resolveDisplayTrust(message.securityContext, keyDecisions, message.isOutgoing)
+  const omemo = useContext(OmemoTrustContext)
+  const displayTrust = message.securityContext?.protocolId.startsWith('omemo:')
+    ? (omemo?.row ?? message.securityContext.trust) : resolveDisplayTrust(message.securityContext, keyDecisions, message.isOutgoing)
   // A continuation row joins its group across trust changes within one protocol
-  // (shouldShowAvatar), so it shows its own trust whenever that differs from
-  // the header's. Both sides resolve through the same live key decisions: two
-  // rows with the same stored trust can still differ once one signing key is
-  // verified.
-  const headerDisplayTrust = resolveDisplayTrust(groupSecurityContext, keyDecisions, message.isOutgoing)
+  // (shouldShowAvatar), so resolve both devices before deciding whether the
+  // continuation needs its own trust cue.
+  const headerDisplayTrust = groupSecurityContext?.protocolId.startsWith('omemo:')
+    ? (omemo?.header ?? groupSecurityContext.trust) : resolveDisplayTrust(groupSecurityContext, keyDecisions, message.isOutgoing)
   const showTrustCue = !showAvatar && !isActionMessage(message.body) && !!message.securityContext
     && !!groupSecurityContext
     && (groupSecurityContext.protocolId !== message.securityContext.protocolId || headerDisplayTrust !== displayTrust)

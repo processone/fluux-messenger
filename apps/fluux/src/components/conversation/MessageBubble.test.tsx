@@ -5,9 +5,10 @@ import { messageRowId, findMessageRowElement, messageTargetRowId } from './messa
 import { MessageTargetProvider } from './messageTargetContext'
 import { pickChromeSampleEl, pickWidthSampleEl } from './useRowMetrics'
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen, fireEvent, act, within } from '@testing-library/react'
+import { render, screen, fireEvent, act, within, waitFor } from '@testing-library/react'
 import { MessageBubble, buildReplyContext, type MessageBubbleProps } from './MessageBubble'
 import { RoomToolbarGate } from './RoomToolbarGate'
+import * as sdk from '@fluux/sdk'
 import type { BaseMessage } from '@fluux/sdk'
 import { useExpandedMessagesStore } from '@/stores/expandedMessagesStore'
 import { useWrappedCodeBlocksStore } from '@/stores/wrappedCodeBlocksStore'
@@ -18,6 +19,28 @@ import type { DensityMode } from '@/stores/settingsStore'
 import { Profiler, useRef, type ReactNode } from 'react'
 import { MessageToolbar, type MessageToolbarProps } from './MessageToolbar'
 import { MessageInteractionContext, useMessageInteractionHold } from './useMessageInteractionHold'
+
+const omemoSecurity = vi.hoisted(() => {
+  const state = {
+    trust: 'tofu' as 'tofu' | 'verified' | 'untrusted',
+    listeners: new Set<(peer: string | null) => void>(),
+    decisions: new Map<string, 'tofu' | 'verified' | 'untrusted'>(),
+  }
+  const manager = {
+    getAccountJid: () => 'me@example.com',
+    getOwnFingerprint: async () => 'own-key',
+    getMessageTrust: async (context: { authenticatedDevice: { fingerprint: string } }) => state.decisions.get(context.authenticatedDevice.fingerprint) ?? state.trust,
+    onConversationSecurityChanged: (listener: (peer: string | null) => void) => {
+      state.listeners.add(listener)
+      return () => { state.listeners.delete(listener) }
+    },
+  }
+  return { ...state, manager, client: { e2ee: manager, subscribe: () => () => {} }, state }
+})
+beforeEach(() => {
+  vi.spyOn(sdk, 'useXMPPContext').mockReturnValue({ client: omemoSecurity.client } as unknown as ReturnType<typeof sdk.useXMPPContext>)
+})
+afterEach(() => { vi.mocked(sdk.useXMPPContext).mockRestore() })
 
 const haptic = vi.hoisted(() => vi.fn())
 vi.mock('@/platform/ios/haptics', () => ({ iosHaptic: haptic }))
@@ -860,6 +883,91 @@ describe('MessageBubble', () => {
       expect(within(menu).getByRole('button', { name: 'chat.copyMessage' })).toBeInTheDocument()
       expect(within(menu).queryByRole('button', { name: 'chat.deleteMessage' })).not.toBeInTheDocument()
     })
+  })
+
+  describe.each(['chat', 'groupchat'] as const)('live OMEMO trust in %s', (type) => {
+    afterEach(() => { omemoSecurity.state.trust = 'tofu'; omemoSecurity.state.decisions.clear(); omemoSecurity.listeners.clear() })
+
+    it('updates an earlier message when its authenticated device is verified or refused', async () => {
+      const peer = 'alice@example.com'
+      const message = createTestMessage({
+        type, from: type === 'chat' ? peer : 'room@example.com/Alice',
+        securityContext: { protocolId: 'omemo:2', trust: 'tofu',
+          authenticatedDevice: { jid: peer, deviceId: '1', fingerprint: 'key-1' } },
+      })
+      const { container } = render(<MessageBubble {...createDefaultProps({ message })} />)
+      const trust = (value: string) => container.querySelector(`[aria-label="Encrypted with omemo:2, trust ${value}"]`)
+      await waitFor(() => expect(trust('tofu')).not.toBeNull())
+      for (const decision of ['verified', 'untrusted'] as const) {
+        act(() => {
+          omemoSecurity.state.trust = decision
+          omemoSecurity.listeners.forEach(listener => listener(peer))
+        })
+        await waitFor(() => expect(trust(decision)).not.toBeNull())
+      }
+    })
+  })
+
+  it('does not restore a stale verified result after a refusal', async () => {
+    let resolveOld!: (trust: 'verified') => void
+    const old = new Promise<'verified'>(resolve => { resolveOld = resolve })
+    const lookup = vi.spyOn(omemoSecurity.manager, 'getMessageTrust')
+      .mockResolvedValueOnce('tofu').mockImplementationOnce(() => old).mockResolvedValue('untrusted')
+    const peer = 'alice@example.com'
+    const message = createTestMessage({ securityContext: { protocolId: 'omemo:2', trust: 'tofu',
+      authenticatedDevice: { jid: peer, deviceId: '1', fingerprint: 'key-1' } } })
+    const { container } = render(<MessageBubble {...createDefaultProps({ message })} />)
+    const trust = (value: string) => container.querySelector(`[aria-label="Encrypted with omemo:2, trust ${value}"]`)
+    await waitFor(() => expect(trust('tofu')).not.toBeNull())
+    act(() => { omemoSecurity.listeners.forEach(listener => listener(peer)) })
+    act(() => { omemoSecurity.listeners.forEach(listener => listener(peer)) })
+    await waitFor(() => expect(lookup).toHaveBeenCalledTimes(3))
+    await act(async () => { resolveOld('verified'); await old })
+    expect(trust('verified')).toBeNull()
+    expect(trust('untrusted')).not.toBeNull()
+    lookup.mockRestore()
+  })
+
+  it('updates the continuation cue only for its authenticated OMEMO device', async () => {
+    const peer = 'alice@example.com'
+    const context = (fingerprint: string) => ({ protocolId: 'omemo:2', trust: 'tofu' as const,
+      authenticatedDevice: { jid: peer, deviceId: fingerprint, fingerprint } })
+    const { container } = render(<MessageBubble {...createDefaultProps({
+      message: createTestMessage({ securityContext: context('key-2') }),
+      showAvatar: false, groupSecurityContext: context('key-1'),
+    })} />)
+    await waitFor(() => expect(container.querySelector('[data-msg-trust-cue]')).toBeNull())
+    act(() => {
+      omemoSecurity.state.decisions.set('key-2', 'verified')
+      omemoSecurity.listeners.forEach(listener => listener(peer))
+    })
+    await waitFor(() => expect(container.querySelector('[data-msg-trust-cue] [aria-label="Encrypted with omemo:2, trust verified"]')).not.toBeNull())
+    omemoSecurity.state.decisions.clear()
+  })
+
+  it('follows decisions about an outgoing message from another own device', async () => {
+    const peer = 'me@example.com'
+    const message = createTestMessage({ type: 'groupchat', isOutgoing: true,
+      securityContext: { protocolId: 'omemo:2', trust: 'tofu',
+        authenticatedDevice: { jid: peer, deviceId: 'other', fingerprint: 'other-key' } } })
+    const { container } = render(<MessageBubble {...createDefaultProps({ message })} />)
+    await waitFor(() => expect(container.querySelector('[aria-label="Encrypted with omemo:2, trust tofu"]')).not.toBeNull())
+    act(() => {
+      omemoSecurity.state.decisions.set('other-key', 'verified')
+      omemoSecurity.listeners.forEach(listener => listener(peer))
+    })
+    await waitFor(() => expect(container.querySelector('[aria-label="Encrypted with omemo:2, trust verified"]')).not.toBeNull())
+    omemoSecurity.state.decisions.clear()
+  })
+
+  it('keeps the local room sender device at its original trust', async () => {
+    omemoSecurity.state.trust = 'untrusted'
+    const message = createTestMessage({ type: 'groupchat', isOutgoing: true,
+      securityContext: { protocolId: 'omemo:2', trust: 'tofu',
+        authenticatedDevice: { jid: 'me@example.com', deviceId: 'local', fingerprint: 'own-key' } } })
+    const { container } = render(<MessageBubble {...createDefaultProps({ message })} />)
+    await waitFor(() => expect(container.querySelector('[aria-label="Encrypted with omemo:2, trust tofu"]')).not.toBeNull())
+    omemoSecurity.state.trust = 'tofu'
   })
 
   describe('Security Context', () => {
