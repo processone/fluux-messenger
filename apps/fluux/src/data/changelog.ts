@@ -31,6 +31,7 @@ export const changelog: ChangelogEntry[] = [
         'A contact’s security details show their keys and trust controls even when encryption is off for their chat, so you can decide on devices needed by a private room.',
         'In chats and private rooms, shields on earlier OMEMO messages now reflect your current decision to verify or refuse the sender’s device when the message identifies it.',
         'The contact list that opens in Imported shares no longer hides your rooms, and in New message it no longer hides Add Contact and Manage contacts. The list now takes its own space in the dialog.',
+        'In Invite to Room, Create Quick Chat, Forward, Manage Membership and Manage Hats, pressing a contact slowly now picks them. The list no longer closes while you hold the mouse button.',
         'In Admin, the Add User focus outline now surrounds both the name you type and the server domain beside it.',
         'In the browser and on Android, Settings → Encryption → OpenPGP now shows that your key is ready as soon as you unlock it, without reopening the page. The unlock and setup dialogs now ask for your passphrase instead of a backup passphrase.',
         'When you unlock, set up or restore your OpenPGP key, screen readers now announce the label of each passphrase field, and clicking a label moves to its field.',
