@@ -151,6 +151,13 @@ describe('i18n', () => {
       expect(passphraseKeys.length).toBeGreaterThan(0)
       expect(passphraseKeys.filter(key => String(resolveKey(locales['ko'], key)).includes('암호문'))).toEqual([])
     })
+
+    // vienpusis means one-way; ištisinis means end-to-end.
+    it('names end-to-end, not one-way, encryption in Lithuanian', () => {
+      const endToEndKeys = enKeys.filter(key => /end-to-end/i.test(String(resolveKey(locales['en'], key))))
+      expect(endToEndKeys.length).toBeGreaterThan(0)
+      expect(endToEndKeys.filter(key => /vienpus/i.test(String(resolveKey(locales['lt'], key))))).toEqual([])
+    })
   })
 
   // A locale is only really shipped once three lists agree: the JSON file exists,
