@@ -3606,15 +3606,15 @@ describe('XMPPClient MAM', () => {
       }))
     })
 
-    // The in-page resolver used to be a hand-rolled `id || stanzaId` find with no
-    // origin-id rung, so a retraction naming the sender's origin-id fell through
-    // to pending resolution instead of landing on the message sitting next to it.
-    it('resolves an in-page retraction that names the origin-id', async () => {
+    // The in-page resolver reads the origin-id rung, but a room retraction is applied
+    // only at the archive ID the room gave its target: a row on another page may
+    // carry the same origin-id, and the message with that archive ID may be on a later page.
+    it.each(['Alice', 'Bob'] as const)('leaves an in-page room retraction that names the origin-id of a message by %s unapplied, for the store', async (nick) => {
       const result = await runRoomMAMPage([
         {
           archiveId: 'archive-1',
           stamp: '2024-01-15T10:00:00Z',
-          attrs: { from: `${roomJid}/Alice`, type: 'groupchat', id: 'client-1' },
+          attrs: { from: `${roomJid}/${nick}`, type: 'groupchat', id: 'client-1' },
           children: [
             { name: 'body', text: 'I will retract this' },
             { name: 'origin-id', attrs: { xmlns: 'urn:xmpp:sid:0', id: 'ORIGIN-1' } },
@@ -3632,7 +3632,10 @@ describe('XMPPClient MAM', () => {
       ])
 
       expect(result.messages.length).toBe(1)
-      expect(result.messages[0].isRetracted).toBe(true)
+      expect(result.messages[0].isRetracted).toBeFalsy()
+      expect(result.messages[0].body).toBe('I will retract this')
+      expect(emitSDKSpy).toHaveBeenCalledWith('room:retraction-pending', expect.objectContaining({ roomJid, targetId: 'ORIGIN-1' }))
+      expect(emitSDKSpy).not.toHaveBeenCalledWith('room:message-updated', expect.anything())
     })
 
     // The authorship half. The callback used to carry only a sender string, so a
@@ -3654,7 +3657,7 @@ describe('XMPPClient MAM', () => {
           stamp: '2024-01-15T10:05:00Z',
           attrs: { from: `${roomJid}/Alice`, type: 'groupchat', id: 'retraction-stanza' },
           children: [
-            { name: 'retract', attrs: { xmlns: 'urn:xmpp:message-retract:1', id: 'client-1' } },
+            { name: 'retract', attrs: { xmlns: 'urn:xmpp:message-retract:1', id: 'archive-1' } },
             { name: 'occupant-id', attrs: { xmlns: 'urn:xmpp:occupant-id:0', id: 'occupant-newcomer' } },
             { name: 'fallback', attrs: { xmlns: 'urn:xmpp:fallback:0', for: 'urn:xmpp:message-retract:1' } },
           ],
@@ -3683,7 +3686,7 @@ describe('XMPPClient MAM', () => {
           stamp: '2024-01-15T10:05:00Z',
           attrs: { from: `${roomJid}/Alice`, type: 'groupchat', id: 'retraction-stanza' },
           children: [
-            { name: 'retract', attrs: { xmlns: 'urn:xmpp:message-retract:1', id: 'client-1' } },
+            { name: 'retract', attrs: { xmlns: 'urn:xmpp:message-retract:1', id: 'archive-1' } },
             { name: 'occupant-id', attrs: { xmlns: 'urn:xmpp:occupant-id:0', id: 'occupant-alice' } },
             { name: 'fallback', attrs: { xmlns: 'urn:xmpp:fallback:0', for: 'urn:xmpp:message-retract:1' } },
           ],
@@ -3760,6 +3763,79 @@ describe('XMPPClient MAM', () => {
       expect(originOwner?.linkPreview).toBeUndefined()
       expect(clientOwner?.reactions?.['👍']).toEqual(['Carol'])
       expect(clientOwner?.linkPreview?.title).toBe('Client target preview')
+    })
+
+    const reactionTo = (reference: string) => ({
+      archiveId: 'archive-reaction',
+      stamp: '2024-01-15T10:02:00Z',
+      attrs: { from: `${roomJid}/Alice`, type: 'groupchat', id: 'reaction-stanza' },
+      children: [{ name: 'reactions', attrs: { xmlns: 'urn:xmpp:reactions:0', id: reference }, children: [{ name: 'reaction', text: '👍' }] }],
+    })
+    const carolSays = (id: string, text: string) => ({
+      archiveId: 'archive-carol', stamp: '2024-01-15T10:00:00Z', attrs: { from: `${roomJid}/Carol`, type: 'groupchat', id }, children: [{ name: 'body', text }],
+    })
+
+    it('keeps a reaction on the room message its archive id names over one whose client id is that id', async () => {
+      const result = await runRoomMAMPage([
+        carolSays('archive-named', 'client-id owner'),
+        {
+          archiveId: 'archive-named',
+          stamp: '2024-01-15T10:01:00Z',
+          attrs: { from: `${roomJid}/Bob`, type: 'groupchat', id: 'bob-1' },
+          children: [{ name: 'body', text: 'archive-id owner' }],
+        },
+        reactionTo('archive-named'),
+      ])
+
+      expect(result.messages.find((message) => message.stanzaId === 'archive-named')?.reactions).toEqual({ '👍': ['Alice'] })
+      expect(result.messages.find((message) => message.id === 'archive-named')?.reactions).toBeUndefined()
+    })
+
+    it('routes a replayed reaction to the saved row its archive id names, not a page row whose client id is that id', async () => {
+      const archived = { type: 'groupchat', roomJid, id: 'bob-1', from: `${roomJid}/Bob`, nick: 'Bob', body: 'archive-id owner',
+        stanzaId: 'archive-named', timestamp: new Date('2024-01-14T10:00:00Z'), isOutgoing: false } as RoomMessage
+      vi.mocked(mockStores.room.getReferenceCandidates!).mockResolvedValue([{ row: archived, tiers: ['stanzaId'] }])
+      const result = await runRoomMAMPage([carolSays('archive-named', 'client-id owner'), reactionTo('archive-named')])
+
+      expect(result.messages.find((message) => message.id === 'archive-named')?.reactions).toBeUndefined()
+      expect(emitSDKSpy).toHaveBeenCalledWith('room:reactions', expect.objectContaining({
+        roomJid, messageId: 'archive-named', target: archived, reactorNick: 'Alice', emojis: ['👍'],
+      }))
+    })
+
+    it.each(['saved', 'resident'] as const)('applies no replayed reaction whose client id names a page row and another %s message', async (where) => {
+      const other = { type: 'groupchat', roomJid, id: 'shared-id', from: `${roomJid}/Dave`, nick: 'Dave', body: 'another with that client id',
+        stanzaId: 'archive-dave', timestamp: new Date('2024-01-14T10:00:00Z'), isOutgoing: false } as RoomMessage
+      if (where === 'saved') vi.mocked(mockStores.room.getReferenceCandidates!).mockResolvedValue([{ row: other, tiers: ['fallback'] }])
+      else vi.mocked(mockStores.room.getAllRoomMessages).mockReturnValue([{ jid: roomJid, messages: [other] }])
+      const result = await runRoomMAMPage([carolSays('shared-id', 'page row with that client id'), reactionTo('shared-id')])
+
+      expect(result.messages.map((message) => [message.body, message.reactions])).toEqual([['page row with that client id', undefined]])
+      expect(emitSDKSpy).not.toHaveBeenCalledWith('room:reactions', expect.anything())
+    })
+
+    it.each(['on the page', 'saved'] as const)('retracts neither of two messages by its author, the other %s, that a replayed retraction names by client id, and leaves it to the store', async (where) => {
+      const bobSays = (archiveId: string, stamp: string, text: string) => ({
+        archiveId, stamp, attrs: { from: `${roomJid}/Bob`, type: 'groupchat', id: 'shared-id' }, children: [{ name: 'body', text }],
+      })
+      const saved = { type: 'groupchat', roomJid, id: 'shared-id', from: `${roomJid}/Bob`, nick: 'Bob', body: 'second with that client id',
+        stanzaId: 'archive-2', timestamp: new Date('2024-01-14T10:00:00Z'), isOutgoing: false } as RoomMessage
+      if (where === 'saved') vi.mocked(mockStores.room.getReferenceCandidates!).mockResolvedValue([{ row: saved, tiers: ['fallback'] }])
+      const result = await runRoomMAMPage([
+        bobSays('archive-1', '2024-01-15T10:00:00Z', 'first with that client id'),
+        ...where === 'on the page' ? [bobSays('archive-2', '2024-01-15T10:01:00Z', 'second with that client id')] : [],
+        {
+          archiveId: 'archive-retraction',
+          stamp: '2024-01-15T10:02:00Z',
+          attrs: { from: `${roomJid}/Bob`, type: 'groupchat', id: 'retraction-stanza' },
+          children: [{ name: 'retract', attrs: { xmlns: 'urn:xmpp:message-retract:1', id: 'shared-id' } }],
+        },
+      ])
+
+      expect(result.messages.filter((message) => message.id === 'shared-id').map((message) => !!message.isRetracted)).toEqual(where === 'saved' ? [false] : [false, false])
+      // Pending, the store applies it only to a message whose archive ID it names.
+      expect(emitSDKSpy).toHaveBeenCalledWith('room:retraction-pending', expect.objectContaining({ roomJid, targetId: 'shared-id' }))
+      expect(emitSDKSpy).not.toHaveBeenCalledWith('room:message-updated', expect.anything())
     })
 
     it('should collect room messages and detect outgoing by nickname', async () => {

@@ -444,7 +444,8 @@ function isRoomRetracted(msg: RoomMessage, roomJid: string, resident?: RoomMessa
   return applyPendingRetractions(
     [current],
     pending,
-    roomRetractionAuthorized
+    roomRetractionAuthorized,
+    true,
   ).applied.length > 0
 }
 

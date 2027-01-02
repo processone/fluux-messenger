@@ -1508,6 +1508,7 @@ describe('searchStore', () => {
       const mockClient = createMockMAMClient({
         searchRoomArchiveResults: [{
           id: 'deleted-room-result',
+          stanzaId: 'deleted-room-archive',
           roomJid,
           from: `${roomJid}/Alice`,
           nick: 'Alice',
@@ -1521,7 +1522,7 @@ describe('searchStore', () => {
       roomStore.setState({
         rooms: new Map([[roomJid, { jid: roomJid } as any]]),
         pendingRetractions: new Map([[roomJid, [{
-          targetId: 'deleted-room-result',
+          targetId: 'deleted-room-archive',
           actorJid: `${roomJid}/Alice`,
           actorOccupantId: 'occupant-alice',
           retractedAt: timestamp.getTime(),

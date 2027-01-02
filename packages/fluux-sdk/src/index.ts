@@ -333,6 +333,7 @@ export type {
   // Room types (MUC)
   Room,
   RoomMessage,
+  RoomMessageTarget,
   RoomSystemEvent,
   RoomOccupant,
   RoomMember,
@@ -592,6 +593,7 @@ export {
   findMessageById,
   findMessageIndexById,
   findMessageRowIndex,
+  findRoomMessageIndex,
   isMessageRow,
   messageRowRef,
   roomScope,
@@ -643,7 +645,7 @@ export { discoSupportsPep } from './core/modules/Discovery'
 // XMPP URI utilities (RFC 5122)
 export { buildRoomMessageLink, parseRoomMessageLink, findRoomMessageLink, roomMessageLinkReferences } from './utils/roomMessageLink'
 export type { RoomMessageLink } from './utils/roomMessageLink'
-export { applyRoomMessagePreviewUpdate } from './stores/shared/correctionHandoff'
+export { applyRoomMessagePreviewUpdate, namesRoomArchiveId } from './stores/shared/correctionHandoff'
 export { findForwardedOrigin, forwardedCopyRoomLink, forwardedCopyMatchesMessage, forwardedFileName, FORWARD_ORIGIN_WINDOW_MS, type ForwardOrigin } from './utils/forwardOrigin'
 export { subscribeMessageCacheUpdates } from './utils/messageCacheUpdates'
 export { parseXmppUri, isMucJid } from './utils/xmppUri'
@@ -729,7 +731,7 @@ export { ConnectionError, classifyConnectionError, extractTransportErrorClass, h
 export type { ConnectionErrorKind } from './core/modules/transportErrors'
 
 // The failures a caller distinguishes by type rather than by message.
-export { FastTokenLogoutError, ConnectionCancelledError, RoomJoinError, WhisperCounterpartGoneError, HatCommandError, RequestTimeoutError } from './core/errors'
+export { FastTokenLogoutError, ConnectionCancelledError, RoomJoinError, WhisperCounterpartGoneError, AmbiguousMessageTargetError, HatCommandError, RequestTimeoutError } from './core/errors'
 // The reason a join failed, stated in the application's terms. Exported with
 // its resolver so a consumer can classify a condition it obtained elsewhere.
 export { roomJoinReasonFor } from './core/errors'

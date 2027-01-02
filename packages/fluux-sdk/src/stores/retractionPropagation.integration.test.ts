@@ -998,8 +998,8 @@ describe('retraction propagates to the cache and the search index', () => {
       await searchIndex.indexMessage(departed)
 
       // The nick's new owner cannot retract what the previous owner wrote, even
-      // though room, nick and client id all match.
-      roomStore.getState().recordPendingRetraction(ROOM, 'shared-id', departed.from, 'occ-alice-2')
+      // though room, nick and the message's archive id all match.
+      roomStore.getState().recordPendingRetraction(ROOM, 'archive-old', departed.from, 'occ-alice-2')
       await settle()
 
       expect((await messageCache.getMessage('room', ROOM, 'shared-id'))?.body).toContain(SECRET)
@@ -1015,7 +1015,7 @@ describe('retraction propagates to the cache and the search index', () => {
       await messageCache.saveMessage('room', departed)
       await searchIndex.indexMessage(departed)
 
-      roomStore.getState().recordPendingRetraction(ROOM, 'shared-id', departed.from, 'occ-alice-1')
+      roomStore.getState().recordPendingRetraction(ROOM, 'archive-old', departed.from, 'occ-alice-1')
       await settle()
 
       await expectNoTraceOf(SECRET)
@@ -1357,10 +1357,10 @@ describe('retraction propagates to the cache and the search index', () => {
     })
 
     it('keeps competing pending actors until an authorized room occupant matches', async () => {
-      const message = roomMessage({ id: 'competing-room-actors', occupantId: 'occ-alice' })
-      roomStore.getState().recordPendingRetraction(ROOM, message.id, message.from, 'occ-mallory')
+      const message = roomMessage({ id: 'competing-room-actors', stanzaId: 'competing-room-archive', occupantId: 'occ-alice' })
+      roomStore.getState().recordPendingRetraction(ROOM, message.stanzaId!, message.from, 'occ-mallory')
       await settle()
-      roomStore.getState().recordPendingRetraction(ROOM, message.id, message.from, message.occupantId)
+      roomStore.getState().recordPendingRetraction(ROOM, message.stanzaId!, message.from, message.occupantId)
       await settle()
 
       await messageCache.saveMessage('room', message)
@@ -1494,13 +1494,12 @@ describe('retraction propagates to the cache and the search index', () => {
       roomStore.getState().recordPendingRetraction(ROOM, bob.id, bob.from, bob.occupantId)
       await settle()
 
+      // A write cannot see whether another saved message answers the same client id.
       await messageCache.saveMessage('room', alice)
-      expect((await messageCache.getMessage('room', ROOM, alice.id, alice.from))?.isRetracted).toBe(true)
-
       await messageCache.saveMessage('room', bob)
-      expect((await messageCache.getMessage('room', ROOM, bob.id, bob.from))?.isRetracted).toBe(true)
-      expect((await messageCache.getMessage('room', ROOM, alice.id, alice.from))?.body).toBe('')
-      expect((await messageCache.getMessage('room', ROOM, bob.id, bob.from))?.body).toBe('')
+      expect((await messageCache.getMessage('room', ROOM, alice.id, alice.from))?.isRetracted).toBeFalsy()
+      expect((await messageCache.getMessage('room', ROOM, bob.id, bob.from))?.isRetracted).toBeFalsy()
+      expect(roomStore.getState().pendingRetractions.get(ROOM)).toHaveLength(2)
     })
   })
 

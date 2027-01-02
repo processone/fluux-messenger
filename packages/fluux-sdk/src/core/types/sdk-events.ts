@@ -17,7 +17,7 @@ import type { NotifyLevel } from '../notifyLevel'
 import type { Message, Conversation } from './chat'
 import type { StoredMessage, StoredRoomMessage } from './message-internal'
 import type { Contact, PresenceShow, ProfileDetails } from './roster'
-import type { Room, RoomOccupant, RoomMember, OmemoRoomBlockReason, RoomMessage, RoomAffiliation, RoomRole } from './room'
+import type { Room, RoomOccupant, RoomMember, OmemoRoomBlockReason, RoomMessage, RoomMessageTarget, RoomAffiliation, RoomRole } from './room'
 import type { RoomJoinReason } from '../errors'
 import type { ServerInfo } from './discovery'
 import type { SavedMessage } from './saved'
@@ -213,6 +213,8 @@ export interface ChatEvents {
     actorJid: string
     /** XEP-0421 occupant-id, when the sender advertises one — the stable author identity. */
     actorOccupantId?: string
+    /** The retraction came as a whisper (XEP-0045 §7.5), so it names one of the author's whispers. */
+    isPrivate?: true
   }
 
   /** XEP-0490: a device synced its last-displayed (read) position for a conversation (1:1 or room) */
@@ -491,8 +493,12 @@ export interface RoomEvents {
   'room:message-updated': {
     roomJid: string
     messageId: string
-    /** The row the sender already resolved; the store then updates that row instead of resolving messageId. */
-    target?: RoomMessage
+    /**
+     * The row the update applies to, as the sender resolved it; the store then updates that row
+     * instead of resolving messageId. For our own correction it is the whole original row; for a
+     * reaction or deletion, the selected row (see {@link RoomMessageTarget}).
+     */
+    target?: RoomMessage | Exclude<RoomMessageTarget, string>
     correctionActor?: MessageActor
     onCorrectionMissing?: (reason?: 'refused') => void
     onCorrectionResolved?: (message: StoredRoomMessage, isCurrent: () => boolean) => void
@@ -503,6 +509,10 @@ export interface RoomEvents {
   'room:reactions': {
     roomJid: string
     messageId: string
+    /** The selected row the reactions apply to; see {@link RoomMessageTarget}. */
+    target?: Exclude<RoomMessageTarget, string>
+    /** The reaction came as a whisper from this counterpart, so it names a whisper shared with them. */
+    whisper?: { whisperWith: string; whisperWithOccupantId?: string }
     reactorNick: string
     emojis: string[]
     /** true = live delivery or own-echo; false = MAM history replay */

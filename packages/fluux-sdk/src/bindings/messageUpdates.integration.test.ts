@@ -130,15 +130,16 @@ for (const kind of ['chat', 'room'] as const) {
     if (kind === 'room') it.each([false, true])('keeps a synchronous poll tally ahead of an older reaction completion (edited: %s)', async edited => {
       await cache.saveMessages('room', [{ ...message as RoomMessage, ...(edited && { isEdited: true, correctionRevision: { ids: ['stanza:edited'], supersedes: [] }, correctionStanzaIds: ['edited'] }) }])
       await hydrate()
-      const actual = forward(cache.updateMessage)
+      const actual = forward(cache.updateMessageReactions)
       let release!: () => void
       let persisted!: () => void
       const durable = new Promise<void>(resolve => { persisted = resolve })
       const gate = new Promise<void>(resolve => { release = resolve })
-      vi.spyOn(cache, 'updateMessage').mockImplementationOnce(async (...args) => {
-        await actual(...args)
+      vi.spyOn(cache, 'updateMessageReactions').mockImplementationOnce(async (...args) => {
+        const written = await actual(...args)
         persisted()
         await gate
+        return written
       })
       const oldReactions = { '1': ['First'] }
       const tally = { '2': ['Second', 'Third'] }

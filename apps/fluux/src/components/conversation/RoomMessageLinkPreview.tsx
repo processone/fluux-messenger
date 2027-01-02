@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { CornerUpRight } from 'lucide-react'
-import { applyRoomMessagePreviewUpdate, buildRoomMessageLink, findRoomMessageLink, getBareJid, getLocalPart, subscribeMessageCacheUpdates, useXMPPContext, type BaseMessage, type RoomMessage, type RoomMessageLink } from '@fluux/sdk'
+import { applyRoomMessagePreviewUpdate, buildRoomMessageLink, findRoomMessageIndex, findRoomMessageLink, getBareJid, getLocalPart, namesRoomArchiveId, subscribeMessageCacheUpdates, useXMPPContext, type BaseMessage, type RoomMessage, type RoomMessageLink } from '@fluux/sdk'
 import { useConnectionStore, useRoomStore } from '@fluux/sdk/react'
 import { getConsistentTextColor } from '../Avatar'
 import { NickText } from '../NickText'
@@ -51,7 +51,13 @@ export function useRoomMessagePreview(target: RoomMessageLink) {
   }, [account])
 
   const project = useCallback(async (message: RoomMessage, event: QuoteUpdate, signal: AbortSignal): Promise<PreviewResult> => {
+    // A retraction naming the quote below its archive ID, or its edit's, may name another message too: it leaves the quote as it is.
+    if (!('updates' in event) && !namesRoomArchiveId(message, event.targetId)) return { kind: 'found', message }
+    // An update that names its row applies only to that row, whatever other message shares its reference.
+    const selected = 'updates' in event ? event.target : undefined
+    if (selected && !event.canonicalTarget && findRoomMessageIndex([message], selected) === -1) return { kind: 'found', message }
     const target = event.canonicalTarget ? { kind: 'found' as const, message: event.canonicalTarget }
+      : selected ? { kind: 'found' as const, message }
       : await client.messages.resolveRoomMessagePreviewTarget(message, 'updates' in event ? event.messageId : event.targetId, signal)
     if (target.kind === 'unknown') return target
     return { kind: 'found', message: target.kind === 'found'

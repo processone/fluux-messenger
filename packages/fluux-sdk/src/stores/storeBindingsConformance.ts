@@ -64,6 +64,7 @@ type ComputedBindingKey =
   | 'getRoomCoverageUnproven'
   | 'getRoomPendingStanzaId'
   | 'getAllRoomMessages'
+  | 'getReferenceCandidates'
   | 'getCommands'
   | 'getCurrentSession'
   | 'getMucServiceJid'

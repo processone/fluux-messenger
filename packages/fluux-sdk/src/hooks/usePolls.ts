@@ -1,6 +1,6 @@
 import { useCallback, useMemo } from 'react'
 import { useXMPPContext } from '../provider'
-import type { PollData, PollSettings } from '../core/types'
+import type { PollData, PollSettings, RoomMessageTarget } from '../core/types'
 
 /**
  * Focused hook for reaction-based polls in a MUC room (send / vote / close).
@@ -23,8 +23,8 @@ export function usePolls() {
   )
 
   const votePoll = useCallback(
-    async (roomJid: string, messageId: string, optionEmoji: string, currentMyReactions: string[], poll: PollData, isClosed?: boolean) => {
-      await client.poll.vote(roomJid, messageId, optionEmoji, currentMyReactions, poll, isClosed)
+    async (roomJid: string, target: RoomMessageTarget, optionEmoji: string, currentMyReactions: string[], poll: PollData, isClosed?: boolean) => {
+      await client.poll.vote(roomJid, target, optionEmoji, currentMyReactions, poll, isClosed)
     },
     [client]
   )

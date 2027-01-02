@@ -154,12 +154,44 @@ describe('room link reader previews', () => {
     act(() => {
       if (kind === 'correction') events.emit('room:message-updated', { roomJid: jid, messageId: target.id,
         updates: { body: 'Revised while loading', isEdited: true } })
-      else events.emit('room:retraction-pending', { roomJid: jid, targetId: target.id,
+      else events.emit('room:retraction-pending', { roomJid: jid, targetId: target.stanzaId,
         actorJid: target.from, actorOccupantId: target.occupantId })
     })
     await act(async () => finish({ kind: 'found', message: target }))
     expect(screen.queryByText(target.body)).toBeNull()
     expect(screen.getByText(kind === 'correction' ? 'Revised while loading' : 'Message deleted')).toBeTruthy()
+  })
+
+  it.each(['client', 'origin'])('keeps a quote a retraction names by %s ID, which may name another message too', async kind => {
+    roomStore.getState().addRoom(room)
+    const quote = { ...target, originId: 'team-update-origin' }
+    read.mockResolvedValue({ kind: 'found', message: quote })
+    show()
+    await screen.findByText(target.body)
+
+    await act(async () => events.emit('room:retraction-pending', { roomJid: jid, targetId: kind === 'client' ? quote.id : quote.originId,
+      actorJid: target.from, actorOccupantId: target.occupantId }))
+
+    expect(screen.getByText(target.body)).toBeTruthy()
+    expect(screen.queryByText('Message deleted')).toBeNull()
+    expect(resolveTarget).not.toHaveBeenCalled()
+  })
+
+  it.each([['its author', 'bob', true], ['another occupant', 'carol', false]])('deletes a quote a retraction names by an edit\'s archive ID only when %s sent it', async (_who, occupantId, deletes) => {
+    roomStore.getState().addRoom(room)
+    const quote = { ...target, isEdited: true, correctionStanzaIds: ['1731490000123999'] } as RoomMessage
+    read.mockResolvedValue({ kind: 'found', message: quote })
+    resolveTarget.mockImplementation(async (message: RoomMessage, reference: string) => (message as { correctionStanzaIds?: string[] }).correctionStanzaIds?.includes(reference)
+      ? { kind: 'found', message } : { kind: 'absent' })
+    show()
+    await screen.findByText(target.body)
+
+    await act(async () => events.emit('room:retraction-pending', { roomJid: jid, targetId: '1731490000123999',
+      actorJid: `${jid}/${occupantId === 'bob' ? 'Bob' : 'Carol'}`, actorOccupantId: occupantId }))
+
+    if (deletes) expect(await screen.findByText('Message deleted')).toBeTruthy()
+    else expect(screen.getByText(target.body)).toBeTruthy()
+    expect(resolveTarget).toHaveBeenCalledWith(expect.objectContaining({ correctionStanzaIds: ['1731490000123999'] }), '1731490000123999', expect.anything())
   })
 
   it('preserves newer quote content when the resident row is evicted during an older cache read', async () => {
@@ -191,6 +223,20 @@ describe('room link reader previews', () => {
       actorJid: other.from, actorOccupantId: other.occupantId }))
     expect(screen.getByText(quote.body)).toBeTruthy()
     expect(screen.queryByText('Message deleted')).toBeNull()
+  })
+
+  it('keeps a detached quote when the deleted row it names is another message whose client ID is the quote\'s archive ID', async () => {
+    roomStore.getState().addRoom(room)
+    const other = { ...target, id: target.stanzaId!, stanzaId: '1731490000123500', body: 'Another room update' }
+    show()
+    await screen.findByText(target.body)
+    await act(async () => events.emit('room:message-updated', { roomJid: jid, messageId: other.id, target: other,
+      updates: { isRetracted: true, retractedAt: new Date(), body: '' } }))
+    expect(screen.getByText(target.body)).toBeTruthy()
+    expect(screen.queryByText('Message deleted')).toBeNull()
+    await act(async () => events.emit('room:message-updated', { roomJid: jid, messageId: target.id, target,
+      updates: { isRetracted: true, retractedAt: new Date(), body: '' } }))
+    expect(await screen.findByText('Message deleted')).toBeTruthy()
   })
 
   it('aborts the reader request when its quote is unmounted', async () => {

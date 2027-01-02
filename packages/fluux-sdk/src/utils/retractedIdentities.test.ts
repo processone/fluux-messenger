@@ -26,6 +26,7 @@ import {
   type VerifiedRetraction,
 } from './retractedIdentities'
 import { archiveIdentityConflict, CHAT_SCOPE, tierKey, type IdentityFields, type RoomIdentityFields } from './messageIdentity'
+import { roomRetractionRecordApplies } from './moderation'
 import {
   resetDiagnosticsForTesting,
   subscribeDiagnostics,
@@ -290,6 +291,67 @@ describe('verified retraction ledger rotation', () => {
     expect(records.filter((record) => record.kind === 'chat')).toHaveLength(2)
     const onlyAlice = (record: { actorOccupantId?: string }) => record.actorOccupantId === 'occ-alice'
     expect(retractedAtForIdentity(roomScope, roomRetractionAliases(alice), onlyAlice)).toBe(BASE)
+  })
+
+  it('applies a room retraction only to a row of its audience that carries its archive or origin ID', () => {
+    const retracted = { roomJid: ROOM, from: `${ROOM}/alice`, id: 'reused', stanzaId: 'archive-a', originId: 'origin-a' }
+    noteRetractedIdentity(roomScope, roomRetractionAliases(retracted), retracted, BASE)
+    const applies = (row: RoomIdentityFields & { isPrivate?: boolean }) => retractedAtForIdentity(
+      roomScope, roomRetractionAliases(row), record => roomRetractionRecordApplies(row, record, SCOPE)) !== undefined
+
+    expect(applies(retracted)).toBe(true)
+    expect(applies({ roomJid: ROOM, from: `${ROOM}/alice`, id: 'reused' })).toBe(false)
+    expect(applies({ roomJid: ROOM, from: `${ROOM}/alice`, id: 'reused', originId: 'origin-a', isPrivate: true })).toBe(false)
+  })
+
+  it('keeps a whisper deletion apart from a record kept without an audience, through hydration and another note', async () => {
+    const legacy = { roomJid: ROOM, from: `${ROOM}/bob`, id: 'client-7' }
+    noteRetractedIdentity(roomScope, roomRetractionAliases(legacy), legacy, BASE)
+    await settle()
+    for (const [key, record] of [...fake.stored(SCOPE)]) {
+      const { isPrivate: _audience, ...kept } = record
+      fake.stored(SCOPE).delete(key)
+      const legacyKey = key.slice(0, key.lastIndexOf('public') - 1)
+      fake.stored(SCOPE).set(legacyKey, { ...kept, key: legacyKey })
+    }
+    _clearRetractedIdentitiesForTesting()
+    await ensureRetractionLedger(SCOPE)
+    const whisper = { ...legacy, originId: 'whisper-origin', isPrivate: true }
+    noteRetractedIdentity(roomScope, roomRetractionAliases(whisper), whisper, BASE + 1)
+    await settle()
+    _clearRetractedIdentitiesForTesting()
+    await ensureRetractionLedger(SCOPE)
+    noteRetractedIdentity(roomScope, roomRetractionAliases(whisper), whisper, BASE + 1)
+    await settle()
+
+    const records = _retractionLedgerForTesting(SCOPE).records.filter(record => record.kind === 'room')
+    expect(records.map(({ isPrivate, originId }) => ({ isPrivate, originId }))).toEqual(expect.arrayContaining([
+      { isPrivate: undefined, originId: undefined }, { isPrivate: true, originId: 'whisper-origin' },
+    ]))
+    expect(records).toHaveLength(2)
+    const applies = (row: RoomIdentityFields & { isPrivate?: boolean }) => retractedAtForIdentity(
+      roomScope, roomRetractionAliases(row), record => roomRetractionRecordApplies(row, record, SCOPE)) !== undefined
+    expect(applies(whisper)).toBe(true)
+    expect(applies({ roomJid: ROOM, from: `${ROOM}/bob`, id: 'client-8', originId: 'whisper-origin' })).toBe(false)
+  })
+
+  it('applies a whisper deletion only to a whisper with the counterpart it named, through hydration and another note', async () => {
+    const toBob = { roomJid: ROOM, from: `${ROOM}/alice`, id: 'client-7', isPrivate: true, whisperWith: 'bob' }
+    const toCarol = { ...toBob, whisperWith: 'carol' }
+    noteRetractedIdentity(roomScope, roomRetractionAliases(toBob), toBob, BASE)
+    await settle()
+    _clearRetractedIdentitiesForTesting()
+    await ensureRetractionLedger(SCOPE)
+    noteRetractedIdentity(roomScope, roomRetractionAliases(toBob), toBob, BASE)
+    await settle()
+
+    const applies = (row: RoomIdentityFields & { isPrivate?: boolean; whisperWith?: string }) => retractedAtForIdentity(
+      roomScope, roomRetractionAliases(row), record => roomRetractionRecordApplies(row, record, SCOPE)) !== undefined
+    expect(applies(toBob)).toBe(true)
+    expect(applies(toCarol)).toBe(false)
+    expect(_retractionLedgerForTesting(SCOPE).records.filter(record => record.kind === 'room')).toEqual([
+      expect.objectContaining({ isPrivate: true, whisperWith: 'bob' }),
+    ])
   })
 
   it.each(['stanzaId', 'originId'] as const)('preserves conflicting %s records through weaker live and stored notes', async (tier) => {

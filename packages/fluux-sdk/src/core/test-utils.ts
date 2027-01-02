@@ -785,6 +785,7 @@ export const createMockStores = (): MockStoreBindings => ({
     discardPurgedRemoteDisplayed: vi.fn(),
     getAllRoomMessages: vi.fn().mockReturnValue([]),
     getMessagesBySenderId: vi.fn().mockResolvedValue([]),
+    getReferenceCandidates: vi.fn().mockResolvedValue([]),
   },
   admin: {
     ...mockMethods(adminBindingMethodKeys),

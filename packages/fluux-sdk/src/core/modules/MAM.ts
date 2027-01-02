@@ -153,8 +153,13 @@ import {
   archiveIdentityConflict,
   chatArchivePair,
   occupantConflict,
+  isRoomArchiveRung,
   type CorrectionReferences,
   resolveMessageReference,
+  resolveRoomReference,
+  roomReferenceCandidates,
+  type RoomReferenceResolution,
+  type RoomReferenceUse,
   roomMessageAuthor,
   type MessageActor,
   type ResolutionPolicy,
@@ -284,10 +289,10 @@ interface MAMModifications {
  * a resident or cached copy instead.
  */
 interface UnresolvedModifications {
-  retractions: { targetId: string; from: string; unauthenticated?: true; occupantId?: string; moderation?: ModerationMetadata; retractedAt?: Date }[]
+  retractions: { targetId: string; from: string; unauthenticated?: true; occupantId?: string; moderation?: ModerationMetadata; retractedAt?: Date; roomTarget?: RoomMessage }[]
   corrections: { targetId: string; from: string; occupantId?: string; body: string; messageEl: Element; correctionStanzaId?: string; revisionStanzaId?: string; delayEl?: Element; authoredAt?: Date; archivePredecessor?: CorrectionRevision }[]
   fastenings: { targetId: string; applyToEl: Element; unauthenticated?: true }[]
-  reactions: { targetId: string; from: string; unauthenticated?: true; emojis: string[]; timestamp?: Date; conversationId?: string; target?: Message }[]
+  reactions: { targetId: string; from: string; unauthenticated?: true; emojis: string[]; timestamp?: Date; conversationId?: string; target?: Message; roomTarget?: RoomMessage }[]
 }
 
 
@@ -3305,6 +3310,27 @@ export class MAM extends BaseModule {
     return matches.length === 1 ? matches[0] : undefined
   }
 
+  /**
+   * What a room page's reference names among the page, the room's resident window and its saved history
+   * together ({@link resolveRoomReference}), or null when the saved history cannot be read. A page with
+   * no match reads nothing, leaving the reference to the store; a page match at the archive ID names
+   * one message by itself.
+   */
+  private async roomReference<T extends Message | RoomMessage>(
+    messages: T[], reference: string, use: RoomReferenceUse, isAuthor?: (row: RoomMessage) => boolean,
+  ): Promise<RoomReferenceResolution<RoomMessage> | null> {
+    const page = roomReferenceCandidates(messages.filter(message => message.type === 'groupchat') as RoomMessage[], reference, use)
+    const settled = resolveRoomReference(page, { isAuthor })
+    if (page.length === 0 || settled.rung === 0) return settled
+    const roomJid = page[0].row.roomJid
+    const saved = await this.deps.stores?.room.getReferenceCandidates?.(roomJid, reference)
+    if (saved === null) return null
+    const resident = this.deps.stores?.room.getAllRoomMessages().find(entry => entry.jid === roomJid)?.messages ?? []
+    const tiers = new Map(saved?.map(entry => [entry.row, entry.tiers]))
+    return resolveRoomReference([...page, ...roomReferenceCandidates(resident, reference, use),
+      ...roomReferenceCandidates(saved?.map(entry => entry.row) ?? [], reference, use, row => tiers.get(row) ?? [])], { isAuthor })
+  }
+
   private async applyModifications<T extends Message | RoomMessage>(
     messages: T[],
     modifications: MAMModifications,
@@ -3388,6 +3414,23 @@ export class MAM extends BaseModule {
         continue
       }
       const actor: MessageActor = { actorJid: retraction.from, actorOccupantId: retraction.occupantId, unauthenticated: retraction.unauthenticated }
+      if (messages.some(message => message.type === 'groupchat')) {
+        // A room retraction deletes a page, resident or saved row only when the page, the window and the
+        // saved history together name it by the archive ID the room gave it or one of its edits: a row on
+        // another page may answer to a client or origin ID too, and the message whose archive ID it names
+        // may be on a later page. One decided only below the archive ID goes to the store, which takes it
+        // only at the archive ID; one that names no single message at the archive ID is applied to nothing.
+        const resolution = await this.roomReference(messages, retraction.targetId, 'retraction', row => isAuthor(row as T, actor))
+        session.assertCurrent()
+        const archived = resolution?.rung !== undefined && isRoomArchiveRung('retraction', resolution.rung)
+        if (resolution?.status === 'unique' && archived) {
+          if (messages.includes(resolution.row as T)) Object.assign(resolution.row, applyRetraction(true))
+          unresolved.retractions.push({ ...retraction, roomTarget: resolution.row })
+        } else if (!archived) {
+          unresolved.retractions.push(retraction)
+        }
+        continue
+      }
       // Retractions accept explicit XEP-0359 identity claims, with authorship gating the destructive match.
       const target = this.resolveModificationTarget(messages, retraction.targetId, 'archive-first', (m) => isAuthor(m, actor))
       if (target) {
@@ -3424,9 +3467,17 @@ export class MAM extends BaseModule {
       const canonical = reaction.conversationId
         ? await this.deps.stores?.chat.resolveReactionTarget?.(reaction.conversationId, reaction.targetId) : undefined
       session.assertCurrent()
+      const room = canonical || reaction.conversationId ? undefined : await this.roomReference(messages, reaction.targetId, 'reaction')
       const target = canonical
         ? messages.find(message => message.type === 'chat' && !chatArchiveConflict(message, canonical) && sameChatMessage(message, canonical))
-        : this.resolveModificationTarget(messages, reaction.targetId, 'client-id-first')
+        : reaction.conversationId ? this.resolveModificationTarget(messages, reaction.targetId, 'client-id-first')
+          : room?.status === 'unique' ? room.row as unknown as T : room?.status === 'none' ? undefined : null
+      session.assertCurrent()
+      if (target === null) continue
+      if (target && !messages.includes(target)) {
+        unresolved.reactions.push({ ...reaction, roomTarget: target as RoomMessage })
+        continue
+      }
       const named = canonical ?? (target?.type === 'chat' ? target : undefined)
       if (named && refusesUnauthenticatedSignal(named, { actorJid: reaction.from, unauthenticated: reaction.unauthenticated })) continue
       if (reaction.conversationId) {
@@ -3568,6 +3619,13 @@ export class MAM extends BaseModule {
         })
         continue
       }
+      if (retraction.roomTarget) {
+        this.deps.emitSDK('room:message-updated', {
+          roomJid, messageId: retraction.targetId, target: retraction.roomTarget,
+          updates: { isRetracted: true, retractedAt: retraction.roomTarget.retractedAt ?? new Date() },
+        })
+        continue
+      }
       this.deps.emitSDK('room:retraction-pending', {
         roomJid,
         targetId: retraction.targetId,
@@ -3596,6 +3654,7 @@ export class MAM extends BaseModule {
       this.deps.emitSDK('room:reactions', {
         roomJid,
         messageId: reaction.targetId,
+        ...(reaction.roomTarget && { target: reaction.roomTarget }),
         reactorNick: getResource(reaction.from) || reaction.from,
         emojis: reaction.emojis,
         isLive: false,

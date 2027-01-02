@@ -190,6 +190,31 @@ export interface RoomMessage extends Omit<BaseMessage, 'type'> {
 }
 
 /**
+ * A room reference string or the identity of a selected room message.
+ *
+ * Pass the held {@link RoomMessage} when acting on a row someone chose: one client ID can name
+ * several rows, for example after a sender reuses an ID or a nick passes to another occupant. The
+ * object form keeps that row, its author and its private audience through routing, the outgoing
+ * reference and the local update. A string keeps the operation's existing reference resolution,
+ * and a reaction or retraction is refused when another resident or saved row answers to it as given:
+ * for a retraction, a row of the same author or one answering to it at a better rung than the named
+ * row, such as another occupant's message with that archive ID.
+ *
+ * @category MUC
+ */
+export type RoomMessageTarget = string | Pick<RoomMessage,
+  'id' | 'from' | 'stanzaId' | 'originId' | 'occupantId' | 'isPrivate' | 'whisperWith' | 'whisperWithOccupantId'>
+
+/** Who a room message is shared with: the room, or one whisper counterpart (XEP-0045 §7.5). */
+export type RoomAudience = Partial<Pick<RoomMessage, 'isPrivate' | 'whisperWith' | 'whisperWithOccupantId'>>
+
+/** A saved room row a reference reaches, and each identity tier the cache's indexes matched it at. */
+export interface SavedRoomReference {
+  row: RoomMessage
+  tiers: Array<'stanzaId' | 'correctionStanzaId' | 'originId' | 'fallback'>
+}
+
+/**
  * Stable room identity - changes on bookmark/join operations.
  *
  * Entity data is separated from metadata to enable fine-grained subscriptions.

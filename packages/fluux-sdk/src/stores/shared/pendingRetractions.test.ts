@@ -241,6 +241,28 @@ describe('applyPendingRetractions', () => {
     expect(second.remaining).toEqual([])
   })
 
+  it.each([
+    ['client ID', 'm1', false],
+    ['origin ID', 'o1', false],
+    ['archive ID', 'archive-1', true],
+  ])('applies a room record to the one message a slice holds only at its archive ID (%s)', (_tier, reference, applies) => {
+    const messages = [message('m1', { stanzaId: 'archive-1', originId: 'o1' })]
+
+    const result = applyPendingRetractions(messages, [entry(reference)], isAuthor, true)
+
+    expect(result.messages).toEqual(applies ? [expect.objectContaining({ isRetracted: true })] : messages)
+    expect(result.remaining).toEqual(applies ? [] : [entry(reference)])
+  })
+
+  it('still retracts every 1:1 message by its author that a record names', () => {
+    const messages = [message('m1', { body: 'first' }), message('m1', { body: 'second' })]
+
+    const result = applyPendingRetractions(messages, [entry('m1')], isAuthor)
+
+    expect(result.messages).toEqual(messages.map(row => expect.objectContaining({ ...row, isRetracted: true })))
+    expect(result.remaining).toEqual([])
+  })
+
   it('resolves an already-retracted target without rewriting the array', () => {
     const messages = [message('m1', { isRetracted: true })]
 

@@ -15,7 +15,10 @@
  * data, not implied by a single fixture. Where occupant ids or archive ids
  * disagree, that disagreement separates the two. Where neither exists, the
  * delivery channel does: Bob's message is a first delivery, and a tombstone
- * cannot absorb one (docs/MESSAGE_IDENTIFIERS.md §3).
+ * cannot absorb one (docs/MESSAGE_IDENTIFIERS.md §3). Without an archive id,
+ * Alice's retraction names her message only by its client id, which another
+ * message may share, so her row keeps its body; the retraction left waiting
+ * must not take Bob's message either.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import 'fake-indexeddb/auto'
@@ -89,7 +92,10 @@ function groupchat(body: string, evidence: { occupantId?: string; stanzaId?: str
   return createMockElement('message', { from: FROM, to: ME, type: 'groupchat', id: SHARED_ID }, children)
 }
 
-/** XEP-0424: the sender names the message by its archive id when it has one, else by client id. */
+/**
+ * A retraction naming the message by its archive id when it has one, else by client id: the client
+ * id is a legacy input another client may still send, which a room message no longer answers to.
+ */
 function retraction(reference: string, occupantId: string | undefined) {
   const children: MockChild[] = [
     { name: 'retract', attrs: { xmlns: NS_RETRACT, id: reference } },
@@ -144,6 +150,10 @@ const cases: Array<{ name: string } & Evidence> = [
   {
     name: 'no occupant ids and no archive ids on either message',
     alice: undefined, bob: undefined, aliceArchive: undefined, bobArchive: undefined,
+  },
+  {
+    name: 'archive id on Alice only, no occupant ids',
+    alice: undefined, bob: undefined, aliceArchive: 'archive-alice', bobArchive: undefined,
   },
   {
     name: 'occupant id on Bob only, no archive ids',
@@ -217,7 +227,12 @@ describe('a reused nick after a retraction, through the live room path', () => {
 
     const resident = roomWindow(ROOM)
     const alice = resident.find((message) => message.occupantId === evidence.alice && message.body !== BOB_BODY)
-    expect(alice, 'Alice\'s row stays as the tombstone').toMatchObject({ id: SHARED_ID, isRetracted: true })
+    if (evidence.aliceArchive) {
+      expect(alice, 'Alice\'s row stays as the tombstone').toMatchObject({ id: SHARED_ID, isRetracted: true })
+    } else {
+      expect(alice, 'Alice\'s row, named only by its client id, keeps its body').toMatchObject({ id: SHARED_ID, body: ALICE_BODY })
+      expect(alice?.isRetracted).toBeFalsy()
+    }
 
     const bob = resident.find((message) => message.body === BOB_BODY)
     expect(bob, 'Bob\'s message is a resident row').toBeDefined()
@@ -228,30 +243,33 @@ describe('a reused nick after a retraction, through the live room path', () => {
     const cachedBob = cached.find((message) => message.body === BOB_BODY)
     expect(cachedBob, 'Bob\'s message survives in the cache with its body').toBeDefined()
     expect(cachedBob?.isRetracted).toBeFalsy()
-    expect(cached.filter((message) => message.isRetracted)).toHaveLength(1)
+    expect(cached.filter((message) => message.isRetracted)).toHaveLength(evidence.aliceArchive ? 1 : 0)
   })
 
   // Neither occupant ids nor archive ids on the live messages: only the delivery
   // channel keeps the two rows apart. Bob's archive copy then reaches both rows
   // through `from+id` and must attach to Bob's alone — the one closest in time.
+  // Alice's retraction names her message only by its client id, so it stays unapplied.
   describe('when Bob\'s archive copy arrives afterwards', () => {
     const T0 = Date.UTC(2026, 8, 24, 12)
 
     beforeEach(() => { vi.useFakeTimers({ toFake: ['Date'] }) })
     afterEach(() => { vi.useRealTimers() })
 
-    async function playWithArchiveCopy(): Promise<void> {
+    async function playWithArchiveCopy(aliceArchive?: string): Promise<void> {
       vi.setSystemTime(T0)
-      receive(groupchat(ALICE_BODY, {}))
+      receive(groupchat(ALICE_BODY, { stanzaId: aliceArchive }))
       await settle()
       vi.setSystemTime(T0 + 1_000)
-      receive(retraction(SHARED_ID, undefined))
+      receive(retraction(aliceArchive ?? SHARED_ID, undefined))
       await settle()
       receive(occupantPresence('unavailable', undefined))
       receive(occupantPresence('available', undefined))
       vi.setSystemTime(T0 + 60_000)
       receive(groupchat(BOB_BODY, {}))
       await settle()
+      // Bob's live message is a row of its own, beside Alice's, before his archive copy arrives.
+      expect(roomWindow(ROOM).map((message) => [message.body === BOB_BODY, !!message.isRetracted])).toEqual([[false, !!aliceArchive], [true, false]])
 
       roomStore.getState().mergeRoomMAMMessages(ROOM, [{
         type: 'groupchat', roomJid: ROOM, from: FROM, nick: NICK, id: SHARED_ID, body: BOB_BODY,
@@ -260,28 +278,35 @@ describe('a reused nick after a retraction, through the live room path', () => {
       await settle()
     }
 
-    function expectBobIntact(messages: readonly { body?: string; isRetracted?: boolean; stanzaId?: string }[]): void {
+    function expectBobIntact(messages: readonly { id: string; body?: string; isRetracted?: boolean; stanzaId?: string }[], aliceArchive?: string): void {
       expect(messages.filter((message) => message.body === BOB_BODY)).toEqual([
         expect.objectContaining({ stanzaId: 'archive-bob' }),
       ])
       expect(messages.find((message) => message.body === BOB_BODY)?.isRetracted).toBeFalsy()
-      expect(messages.filter((message) => message.isRetracted)).toEqual([
-        expect.objectContaining({ id: SHARED_ID, stanzaId: undefined }),
+      // Alice's row: a tombstone when her retraction named her archive id, else her message as it was.
+      expect(messages.filter((message) => message.body !== BOB_BODY)).toEqual([
+        expect.objectContaining(aliceArchive
+          ? { id: SHARED_ID, stanzaId: aliceArchive, isRetracted: true }
+          : { id: SHARED_ID, stanzaId: undefined, body: ALICE_BODY }),
       ])
+      expect(messages.filter((message) => message.isRetracted)).toHaveLength(aliceArchive ? 1 : 0)
       expect(messages).toHaveLength(2)
     }
 
-    it('Bob\'s message still displays normally, and after a reload', async () => {
-      await playWithArchiveCopy()
+    it.each([
+      ['named only by her client id', undefined],
+      ['named by her archive id, with no ids on Bob\'s live message', 'archive-alice'],
+    ] as const)('Bob\'s message still displays normally, and after a reload, with Alice\'s retraction %s', async (_case, aliceArchive) => {
+      await playWithArchiveCopy(aliceArchive)
 
-      expectBobIntact(roomWindow(ROOM))
-      expectBobIntact(await messageCache.getMessages('room', ROOM))
+      expectBobIntact(roomWindow(ROOM), aliceArchive)
+      expectBobIntact(await messageCache.getMessages('room', ROOM), aliceArchive)
 
       _clearRetractedIdentitiesForTesting()
       seedRoomWindow(ROOM, [])
       await roomStore.getState().loadMessagesFromCache(ROOM)
 
-      expectBobIntact(roomWindow(ROOM))
+      expectBobIntact(roomWindow(ROOM), aliceArchive)
     })
   })
 })
