@@ -100,12 +100,6 @@ type BackupConfirmVariant = keyof typeof BACKUP_CONFIRM_KEYS
  */
 type BackupProbeState = 'checking' | BackupProbeResult
 
-/** This device's key fingerprint once the key is open, else null. */
-function readOwnFingerprint(manager: E2EEManager | null): string | null {
-  const plugin = manager?.getPlugin('openpgp') as { getOwnFingerprint?: () => string | null } | null | undefined
-  return plugin?.getOwnFingerprint?.() ?? null
-}
-
 /**
  * Settings → Encryption panel.
  *
@@ -186,12 +180,10 @@ export function OpenPgpSettings() {
   const [pendingImportFileArmored, setPendingImportFileArmored] = useState<string | null>(null)
   const openWebUnlockDialog = useWebUnlockDialogStore((s) => s.openWebUnlockDialog)
   const keyLocked = useWebKeyLocked()
-  // The plugin holds a passphrase, typed or saved, before trying it, so the key
-  // stays locked until it opens. Turning OpenPGP on with a passphrase already
-  // held waits for no unlock: that key may be a new one being generated.
-  const [awaitingUnlock, setAwaitingUnlock] = useState(
-    () => openpgpEnabled && platform().keyNeedsSessionPassphrase && !readOwnFingerprint(client.e2ee),
-  )
+  // An unlock sets the passphrase before trying it, so a registered plugin is
+  // locked until its key opens. A plugin that already holds the passphrase opens
+  // or generates its key before it registers: that is no unlock.
+  const [awaitingUnlock, setAwaitingUnlock] = useState(false)
   // The plugin announces a key that opened, whichever screen or startup path opened it.
   const [unlockCount, setUnlockCount] = useState(0)
   useEffect(() => client.subscribe('e2ee:key-unlocked', () => setUnlockCount((n) => n + 1)), [client])
@@ -206,8 +198,7 @@ export function OpenPgpSettings() {
   // A typed registration failure means no plugin got registered at all —
   // it outranks the web "locked" state, whose unlock flow needs a
   // registered plugin to act on.
-  const webLocked =
-    openpgpEnabled && !registrationError && (keyLocked || (awaitingUnlock && !fingerprint))
+  const webLocked = openpgpEnabled && !registrationError && (keyLocked || awaitingUnlock)
   const pluginStatus: PluginStatus = !openpgpEnabled
     ? 'disabled'
     : !online
@@ -263,6 +254,7 @@ export function OpenPgpSettings() {
   useEffect(() => {
     if (!openpgpEnabled || !online) {
       setFingerprint(null)
+      setAwaitingUnlock(false)
       setGenerationFailed(false)
       setRecoveryNeeded(false)
       return
@@ -282,12 +274,12 @@ export function OpenPgpSettings() {
       // polling early (edge case — UI rendered before handler ran), wait
       // one more tick rather than racing to a false-negative.
       const plugin = client.e2ee?.getPlugin('openpgp') as
-        | { isKeyRecoveryNeeded?: () => boolean }
+        | { getOwnFingerprint?: () => string | null; isKeyRecoveryNeeded?: () => boolean }
         | null
-      const fp = readOwnFingerprint(client.e2ee)
+      const fp = plugin?.getOwnFingerprint?.() ?? null
+      setAwaitingUnlock(platform().keyNeedsSessionPassphrase && !!plugin && !fp)
       if (fp) {
         setFingerprint(fp)
-        setAwaitingUnlock(false)
         setGenerationFailed(false)
         return
       }
@@ -299,7 +291,6 @@ export function OpenPgpSettings() {
       // A locked key has no fingerprint until its passphrase arrives, however
       // long that takes; the unlock runs this effect again.
       if (keyLocked) {
-        setAwaitingUnlock(true)
         setGenerationFailed(false)
         return
       }

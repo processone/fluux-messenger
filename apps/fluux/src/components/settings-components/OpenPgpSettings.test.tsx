@@ -1211,6 +1211,21 @@ describe('web key unlocked while the panel is open', () => {
     expectLocked()
     openTheKey()
   })
+
+  // A plugin that already holds the passphrase registers only once its key is open or generated.
+  it('reads Generating, and offers no unlock, when opened while the plugin is still registering', () => {
+    setSessionPassphrase('held')
+    const registered = mockPlugin
+    mockPlugin = null
+    render(<OpenPgpSettings />)
+    expect(screen.getByText('settings.encryption.statusGenerating')).toBeInTheDocument()
+    expect(screen.queryByText('settings.encryption.lockedBannerBody')).not.toBeInTheDocument()
+
+    mockPlugin = registered
+    openKey = ALICE_FP
+    act(() => useEncryptionSettingsStore.getState().notifyPluginRegistered())
+    expect(screen.getByText('settings.encryption.statusReady')).toBeInTheDocument()
+  })
 })
 
 // FLM-411: the backup status follows the identity of the file this device confirmed.
