@@ -7,7 +7,7 @@ import { useWrapIdentityAliases } from '@/hooks/useWrapIdentityAliases'
 import { useConnectionStatus, useXMPPContext } from '@fluux/sdk'
 import type { E2EEManager } from '@fluux/sdk'
 import { useE2EEPluginRegistration } from './hooks/useE2EEPluginRegistration'
-import { isKeyLocked, parseArmorPassphraseFormat } from '@fluux/openpgp-plugin'
+import { isKeyLocked } from '@fluux/openpgp-plugin'
 import { attemptCachedUnlockOrPrompt } from '@/e2ee/silentRestore'
 import { probeRemoteIdentityState, identityChoiceFromProbe, pepReaderFor, type BackupProbeResult, type RestoreResult } from '@fluux/openpgp-plugin'
 import type { OpenPGPPluginBase } from '@fluux/openpgp-plugin'
@@ -19,7 +19,7 @@ import { IncomingSasCheck } from './components/IncomingSasCheck'
 import { BackupRecoveryDialog } from './components/BackupRecoveryDialog'
 import { KeyPickerDialog } from './components/KeyPickerDialog'
 import { IdentityChoiceDialog } from './components/IdentityChoiceDialog'
-import { RestorePassphraseDialog } from './components/RestorePassphraseDialog'
+import { KeyFilePassphraseDialog } from './components/KeyFilePassphraseDialog'
 import { useWebUnlockDialogStore } from './stores/webUnlockDialogStore'
 import { detectRenderLoop } from '@/utils/renderLoopDetector'
 import { LoginScreen } from './components/LoginScreen'
@@ -590,15 +590,8 @@ function App() {
         />
       )}
       {pendingImportFile && client.e2ee === pendingImportFile.manager && (
-        <RestorePassphraseDialog
-          title={t('settings.encryption.importFileDialogTitle')}
-          body={t('settings.encryption.importFileDialogBody')}
-          confirmLabel={t('settings.encryption.importFileAction')}
-          // Foreign keys (GnuPG / OpenKeychain) carry an arbitrary passphrase:
-          // free-text entry with a reveal toggle, no autofill, trimming. A Fluux
-          // backup file (Passphrase-Format: xep0373) gets the masked dashed input.
-          mode="import"
-          isBackupCode={parseArmorPassphraseFormat(pendingImportFile.content) === 'xep0373'}
+        <KeyFilePassphraseDialog
+          file={pendingImportFile.content}
           onConfirm={handleImportFilePassphrase}
           onCancel={() => setPendingImportFile(null)}
         />

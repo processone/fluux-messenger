@@ -11,6 +11,7 @@ const ready: OpenPgpOverviewInputs = {
   online: true,
   registrationError: false,
   locked: false,
+  checking: false,
   fingerprint: FP,
   warning: false,
   backupStatus: 'confirmed',
@@ -32,6 +33,12 @@ describe('openPgpOverviewState', () => {
 
   it('is locked when the key waits for the session passphrase', () => {
     expect(state({ fingerprint: null, locked: true, backupStatus: null })).toBe('locked')
+  })
+
+  it('claims nothing until the browser says whether it stores a key, then goes on', () => {
+    const unopened = { fingerprint: null, checking: true, backupStatus: null }
+    expect(state(unopened)).toBe('checking')
+    expect(state({ ...unopened, warning: true })).toBe('needs-attention')
   })
 
   it('needs attention for a warning, with or without a ready key', () => {
