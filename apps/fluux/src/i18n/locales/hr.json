@@ -1536,6 +1536,7 @@
             "unlockConfirmPassphraseLabel": "Lozinka (potvrda)",
             "unlockPassphraseMismatch": "Lozinke se ne podudaraju",
             "unlockPassphraseTooShort": "Lozinka mora imati najmanje 8 znakova",
+            "wrongPassphrase": "Ta lozinka nije ispravna. Provjerite je i pokušajte ponovno.",
             "lockedBannerBody": "Tvoj ključ za enkripciju je zaključan. Unesi lozinku za aktivaciju enkripcije za ovu sesiju.",
             "rotateNotSupportedWeb": "Rotacija ključa nije dostupna na webu. Koristi aplikaciju za stolna računala."
         },

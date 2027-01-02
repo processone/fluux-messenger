@@ -1539,6 +1539,7 @@
             "unlockConfirmPassphraseLabel": "Heslo (potvrdenie)",
             "unlockPassphraseMismatch": "Heslá sa nezhodujú",
             "unlockPassphraseTooShort": "Heslo musí mať aspoň 8 znakov",
+            "wrongPassphrase": "Toto heslo nefungovalo. Skontrolujte ho a skúste to znova.",
             "lockedBannerBody": "Šifrovací kľúč je uzamknutý. Zadaj heslo na aktiváciu šifrovania pre toto sedenie.",
             "rotateNotSupportedWeb": "Rotácia kľúča nie je na webe k dispozícii. Použi desktopovú aplikáciu."
         },

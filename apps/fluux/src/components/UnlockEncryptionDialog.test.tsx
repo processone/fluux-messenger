@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { render, screen, fireEvent, waitFor } from '@testing-library/react'
+import { E2EEPluginError } from '@fluux/sdk'
 import { NoRecoveryAvailableError } from '@fluux/openpgp-plugin'
 import { UnlockEncryptionDialog } from './UnlockEncryptionDialog'
 
@@ -36,6 +37,30 @@ function makeClient(unlock: ReturnType<typeof vi.fn>) {
 beforeEach(() => {
   cachePassphrase.mockReset()
   clearCachedPassphrase.mockReset()
+})
+
+describe('a wrong passphrase', () => {
+  const wrongPassphrase = () => new E2EEPluginError('permanent', 'wrong-passphrase', 'WebOpenPGPPlugin: wrong passphrase')
+  const submit = async (passphrase: string) => {
+    fireEvent.change(await screen.findByPlaceholderText('settings.encryption.unlockPassphrasePlaceholder'), {
+      target: { value: passphrase },
+    })
+    fireEvent.click(screen.getByText('settings.encryption.unlockAction'))
+  }
+
+  it('says it did not work, without the plugin detail, and allows a retry', async () => {
+    const unlock = vi.fn().mockRejectedValueOnce(wrongPassphrase()).mockResolvedValue({ recovered: false })
+    const onClose = vi.fn()
+    render(<UnlockEncryptionDialog client={makeClient(unlock)} onClose={onClose} />)
+
+    await submit('not-the-passphrase')
+    expect(await screen.findByText('settings.encryption.wrongPassphrase')).toBeInTheDocument()
+    expect(document.body).not.toHaveTextContent('WebOpenPGPPlugin')
+
+    await submit('my-passphrase')
+    await waitFor(() => expect(onClose).toHaveBeenCalledWith(true))
+    expect(unlock).toHaveBeenLastCalledWith('my-passphrase')
+  })
 })
 
 describe('UnlockEncryptionDialog remember checkbox', () => {

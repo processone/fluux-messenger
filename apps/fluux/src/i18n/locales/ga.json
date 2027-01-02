@@ -1540,6 +1540,7 @@
             "unlockConfirmPassphraseLabel": "Pasfhrása (deimhniú)",
             "unlockPassphraseMismatch": "Ní hionann na pasfhrásaí",
             "unlockPassphraseTooShort": "Caithfidh an pasfhrása a bheith ar a laghad 8 gcarachtar",
+            "wrongPassphrase": "Níor oibrigh an pasfhrása sin. Seiceáil é agus bain triail eile as.",
             "lockedBannerBody": "Tá d'eochair criptiúcháin glasáilte. Cuir isteach do phasfhrása chun criptiú a chumasú don seisiún seo.",
             "rotateNotSupportedWeb": "Níl rothlú eochrach ar fáil ar an ngréasán. Úsáid an aip deisce."
         },

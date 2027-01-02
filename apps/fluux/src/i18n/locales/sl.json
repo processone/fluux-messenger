@@ -1540,6 +1540,7 @@
             "unlockConfirmPassphraseLabel": "Geslo (potrditev)",
             "unlockPassphraseMismatch": "Gesli se ne ujemata",
             "unlockPassphraseTooShort": "Geslo mora imeti vsaj 8 znakov",
+            "wrongPassphrase": "To geslo ni delovalo. Preverite ga in poskusite znova.",
             "lockedBannerBody": "Šifrirni ključ je zaklenjen. Vnesite geslo za aktivacijo šifriranja za to sejo.",
             "rotateNotSupportedWeb": "Rotacija ključev v spletu ni na voljo. Uporabite namizno aplikacijo."
         },

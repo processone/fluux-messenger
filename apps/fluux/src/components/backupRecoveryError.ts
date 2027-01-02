@@ -6,6 +6,8 @@ export function backupRecoveryError(error: unknown, t: TFunction, recovery = fal
   const detail = error instanceof Error ? error.message : String(error)
   if (error instanceof E2EEPluginError) {
     switch (error.code) {
+      case 'wrong-passphrase':
+        return { message: t('settings.encryption.wrongPassphrase'), uncertain: false }
       case 'recovery-account-changed':
         return { message: t('settings.encryption.recoveryAccountChanged'), uncertain: false }
       case 'identity-change-pending':

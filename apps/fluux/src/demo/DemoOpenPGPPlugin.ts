@@ -243,7 +243,7 @@ export class DemoOpenPGPPlugin implements E2EEPlugin {
   async checkBackupWithCode(passphrase: string): Promise<{ outcome: 'confirmed' | 'other-key'; status: BackupStatus }> {
     await delay(300)
     if (!this.state.hasBackup) throw new Error('No backup on the server')
-    if (passphrase !== this.state.backupPassphrase) throw new Error('Wrong backup code')
+    if (passphrase !== this.state.backupPassphrase) throw new E2EEPluginError('permanent', 'wrong-passphrase', 'Wrong backup code')
     this.state.backupFingerprint = this.state.fingerprint
     return { outcome: 'confirmed', status: 'confirmed' }
   }
@@ -267,7 +267,7 @@ export class DemoOpenPGPPlugin implements E2EEPlugin {
   > {
     await delay(500)
     if (passphrase !== this.state.backupPassphrase) {
-      throw new Error('Incorrect passphrase')
+      throw new E2EEPluginError('permanent', 'wrong-passphrase', 'Incorrect passphrase')
     }
     const fp = this.state.backupFingerprint ?? DEMO_FINGERPRINT
     this.state.fingerprint = fp

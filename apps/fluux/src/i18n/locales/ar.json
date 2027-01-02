@@ -1545,6 +1545,7 @@
             "unlockConfirmPassphraseLabel": "العبارة السرية (تأكيد)",
             "unlockPassphraseMismatch": "العبارتان السريتان غير متطابقتين",
             "unlockPassphraseTooShort": "يجب أن تتكون العبارة السرية من 8 أحرف على الأقل",
+            "wrongPassphrase": "عبارة المرور هذه غير صحيحة. تحقّق منها وحاول مجددًا.",
             "lockedBannerBody": "مفتاح التشفير مقفل. أدخل العبارة السرية لتفعيل التشفير لهذه الجلسة.",
             "rotateNotSupportedWeb": "دوران المفتاح غير متاح على الويب. استخدم تطبيق سطح المكتب."
         },
