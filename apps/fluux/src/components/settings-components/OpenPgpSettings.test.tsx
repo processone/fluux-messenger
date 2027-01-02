@@ -13,7 +13,7 @@
 import { StrictMode } from 'react'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, waitFor, fireEvent, act } from '@testing-library/react'
 import { E2EEManager, E2EEPluginError, InMemoryStorageBackend } from '@fluux/sdk'
 import type { XMPPClient } from '@fluux/sdk/core'
@@ -23,7 +23,7 @@ import { useEncryptionSettingsStore } from '@/stores/encryptionSettingsStore'
 import { useToastStore } from '@/stores/toastStore'
 import fixtureMeta from '../../../../../packages/openpgp-plugin/src/fixtures/sequoia_meta.json'
 import migrationMeta from '../../../../../packages/openpgp-plugin/src/fixtures/migration_meta.json'
-import { withPassphraseFormatHeader } from '@fluux/openpgp-plugin'
+import { clearSessionPassphrase, setSessionPassphrase, withPassphraseFormatHeader } from '@fluux/openpgp-plugin'
 
 const ALICE_FP = fixtureMeta.aliceFingerprint
 const BOB_FP = fixtureMeta.bobFingerprint
@@ -36,11 +36,16 @@ let mockStatus = 'online'
 // tests (which never reach a registered plugin); a stub for the import tests.
 let mockPlugin: Record<string, unknown> | null = null
 let lifecycleManager: E2EEManager | undefined
+const keyUnlockedListeners = new Set<() => void>()
 const mockE2EE = { getDiagnosticLogger: () => ({ info: vi.fn() }), getAccountJid: () => 'me@example.com', getPlugin: (name: string) => (name === 'openpgp' ? mockPlugin : null) }
 const mockClient = {
   server: { checkPepSupport: mockCheckPepSupport },
   get e2ee() { return lifecycleManager ?? mockE2EE },
   setE2EEStorageBackend: vi.fn(),
+  subscribe: (event: string, listener: () => void) => {
+    if (event === 'e2ee:key-unlocked') keyUnlockedListeners.add(listener)
+    return () => { keyUnlockedListeners.delete(listener) }
+  },
 }
 
 vi.mock('@fluux/sdk', async (importOriginal) => {
@@ -1148,6 +1153,78 @@ describe('macOS keychain retry panel', () => {
     expect(await screen.findByText('settings.encryption.statusRecoveryNeeded')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: panelTitle })).not.toBeInTheDocument()
     expect(mockPlugin!.keychainRetryState).not.toHaveBeenCalled()
+  })
+})
+
+// Settings can be open before, during or long after an unlock that the dialog or a saved passphrase runs.
+describe('web key unlocked while the panel is open', () => {
+  let openKey: string | null
+  const registeredPlugin = (noLocalKey: boolean) => ({
+    getOwnFingerprint: () => openKey,
+    hasNoLocalKey: async () => noLocalKey,
+  })
+
+  beforeEach(() => {
+    vi.useFakeTimers()
+    usePlatform('web')
+    clearSessionPassphrase()
+    mockStatus = 'online'
+    mockCheckPepSupport.mockResolvedValue(true)
+    openKey = null
+    mockPlugin = registeredPlugin(false)
+    useEncryptionSettingsStore.setState({ openpgpEnabled: true, pluginRegisteredAt: 1, registrationError: null })
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
+    act(() => clearSessionPassphrase())
+  })
+
+  const expectLocked = () => {
+    expect(screen.getByText('settings.encryption.statusLocked')).toBeInTheDocument()
+    expect(screen.getByText('settings.encryption.lockedBannerBody')).toBeInTheDocument()
+  }
+  const openTheKey = () => {
+    openKey = ALICE_FP
+    act(() => keyUnlockedListeners.forEach((listener) => listener()))
+    expect(screen.getByText('settings.encryption.statusReady')).toBeInTheDocument()
+    expect(screen.queryByText('settings.encryption.lockedBannerBody')).not.toBeInTheDocument()
+  }
+
+  it('stays Locked until a passphrase opens the key, even long after the panel opened', async () => {
+    render(<OpenPgpSettings />)
+    // Longer than the panel waits for a key that is being generated.
+    await act(() => vi.advanceTimersByTimeAsync(61_000))
+    expectLocked()
+
+    // The plugin sets the passphrase, fails to open the key with it, and clears it.
+    act(() => setSessionPassphrase('wrong'))
+    expectLocked()
+    act(() => clearSessionPassphrase())
+    expectLocked()
+
+    act(() => setSessionPassphrase('right'))
+    await act(() => vi.advanceTimersByTimeAsync(61_000))
+    expectLocked()
+    openTheKey()
+  })
+
+  it('reads Locked, then Ready, when opened while a saved passphrase is being tried', async () => {
+    setSessionPassphrase('saved')
+    await act(async () => { render(<OpenPgpSettings />) })
+    expectLocked()
+    openTheKey()
+  })
+
+  it.each([
+    ['the plugin is still registering', () => null],
+    ['the plugin registered without a key in this browser', () => registeredPlugin(true)],
+  ])('offers no unlock with a passphrase held while %s', async (_case, plugin) => {
+    setSessionPassphrase('held')
+    mockPlugin = plugin()
+    await act(async () => { render(<OpenPgpSettings />) })
+    expect(screen.getByText('settings.encryption.statusGenerating')).toBeInTheDocument()
+    expect(screen.queryByText('settings.encryption.lockedBannerBody')).not.toBeInTheDocument()
   })
 })
 

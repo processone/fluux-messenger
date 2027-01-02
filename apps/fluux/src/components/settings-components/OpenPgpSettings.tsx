@@ -35,6 +35,7 @@ import {
   SecretKeyBackupProbeError,
 } from '@fluux/openpgp-plugin'
 import { platform } from '@/platform'
+import { useWebKeyLocked } from '@/hooks/useWebKeyLocked'
 
 type PluginStatus =
   | 'recovery-needed'
@@ -178,6 +179,15 @@ export function OpenPgpSettings() {
   const [showImportFileDialog, setShowImportFileDialog] = useState(false)
   const [pendingImportFileArmored, setPendingImportFileArmored] = useState<string | null>(null)
   const openWebUnlockDialog = useWebUnlockDialogStore((s) => s.openWebUnlockDialog)
+  const keyLocked = useWebKeyLocked()
+  // An unlock sets the passphrase before trying it, so a key stored in this
+  // browser is locked until it opens. A registered plugin may have no stored key:
+  // it makes none while the server holds an identity, and the identity choice
+  // settles that.
+  const [keyStored, setKeyStored] = useState(false)
+  // The plugin announces a key that opened, whichever screen or startup path opened it.
+  const [unlockCount, setUnlockCount] = useState(0)
+  useEffect(() => client.subscribe('e2ee:key-unlocked', () => setUnlockCount((n) => n + 1)), [client])
   const [pendingKeyPicker, setPendingKeyPicker] = useState<{
     candidates: KeyBundle[]
     backupMessage: string
@@ -189,8 +199,7 @@ export function OpenPgpSettings() {
   // A typed registration failure means no plugin got registered at all —
   // it outranks the web "locked" state, whose unlock flow needs a
   // registered plugin to act on.
-  const webLocked =
-    platform().keyNeedsSessionPassphrase && openpgpEnabled && isKeyLocked() && !registrationError
+  const webLocked = openpgpEnabled && !registrationError && (keyLocked || (keyStored && !fingerprint))
   const pluginStatus: PluginStatus = !openpgpEnabled
     ? 'disabled'
     : !online
@@ -240,6 +249,22 @@ export function OpenPgpSettings() {
   // before a server config change.
   const toggleDisabled = isToggling || (!openpgpEnabled && pepSupported === false)
 
+  useEffect(() => {
+    if (!openpgpEnabled || !online || !platform().keyNeedsSessionPassphrase) return
+    const plugin = client.e2ee?.getPlugin('openpgp') as
+      | { hasNoLocalKey?: () => Promise<boolean> }
+      | null
+    let cancelled = false
+    void plugin?.hasNoLocalKey?.().then(
+      (none) => { if (!cancelled) setKeyStored(!none) },
+      () => {},
+    )
+    return () => {
+      cancelled = true
+      setKeyStored(false)
+    }
+  }, [openpgpEnabled, online, client, jid, pluginRegisteredAt])
+
   // Track fingerprint — poll briefly after enable so the "Generating…"
   // state resolves without needing a manual reload. The plugin exposes
   // its fingerprint synchronously via a direct method on the instance.
@@ -278,6 +303,12 @@ export function OpenPgpSettings() {
         setGenerationFailed(false)
         return
       }
+      // A locked key has no fingerprint until its passphrase arrives, however
+      // long that takes; the unlock runs this effect again.
+      if (keyLocked) {
+        setGenerationFailed(false)
+        return
+      }
       if (Date.now() - startedAt >= GENERATION_TIMEOUT_MS) {
         // Plugin hasn't produced a fingerprint within the generous window.
         // Almost always means registration failed (see console for the
@@ -293,7 +324,7 @@ export function OpenPgpSettings() {
     return () => {
       cancelled = true
     }
-  }, [openpgpEnabled, online, client, registrationError, jid, pluginRegisteredAt])
+  }, [openpgpEnabled, online, client, registrationError, jid, pluginRegisteredAt, keyLocked, unlockCount])
 
   // Other platforms keep their existing Settings recovery prompt. macOS
   // uses the explicit entry below instead. A local key can exist but fail to
@@ -1039,7 +1070,7 @@ export function OpenPgpSettings() {
         {openpgpEnabled && <OwnKeyConflictBanner />}
         {openpgpEnabled && <TrustStateCompromisedBanner />}
 
-        {/* Web locked banner — shown when key exists but no session passphrase */}
+        {/* Web locked banner — shown until this session's passphrase has opened the key */}
         {webLocked && (
           <div className="flex items-center justify-between gap-3 p-3 fluux-card">
             <p className="text-xs text-fluux-text leading-snug flex-1">
