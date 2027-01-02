@@ -179,10 +179,6 @@ export function RestorePassphraseDialog({
       // mounted and spinner-disabled so a successful-but-slow path
       // doesn't let the user mash the button.
     } catch (err) {
-      // Rust surfaces "no SKESK matched the supplied passphrase" for
-      // wrong passphrase; we don't try to parse that specifically —
-      // whatever the message, the UX is the same: show it, let the
-      // user edit the field and retry.
       setError(err)
       setIsRestoring(false)
     }

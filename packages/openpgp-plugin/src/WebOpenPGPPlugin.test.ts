@@ -2943,6 +2943,42 @@ describe('WebOpenPGPPlugin', () => {
       })
     })
 
+    /** What the secret-key node answers when it holds this base64 text. */
+    const backupItem = (encoded: string): PEPItem[] => [
+      { id: 'current', payload: { name: 'secretkey', attrs: { xmlns: 'urn:xmpp:openpgp:0' }, children: [encoded] } },
+    ]
+    /** A backup whose key cannot encrypt, which is found out only once it opens. */
+    async function signOnlyBackup(passphrase: string, length?: number): Promise<PEPItem[]> {
+      const { createMessage, encrypt, generateKey } = await import('openpgp')
+      const { privateKey } = await generateKey({ type: 'ecc', curve: 'curve25519Legacy', userIDs: [{ name: 'Eve' }], format: 'object' })
+      privateKey.subkeys = []
+      const message = await createMessage({ binary: privateKey.write() })
+      const bytes: Uint8Array = await encrypt({ message, passwords: [passphrase], format: 'binary' })
+      return backupItem(btoa(String.fromCharCode(...bytes.slice(0, length))))
+    }
+
+    it.each([
+      ['the backup request times out', 'wrong-passphrase-backup-unchecked', async () => { throw new Error('IQ timed out') }],
+      ['the backup does not decode', 'wrong-passphrase-backup-unreadable', async () => backupItem('%')],
+      ['the backup is cut short', 'wrong-passphrase-backup-unreadable', () => signOnlyBackup('not-the-local-one', 30)],
+      ['the backup opens but its key cannot be used', 'unsupported-key-algorithm', () => signOnlyBackup('not-the-local-one')],
+    ])('tells what failed when the local key refuses the passphrase and %s', async (_case, code, queryPEP) => {
+      const backend = new InMemoryStorageBackend()
+      setSessionPassphrase('local-pp')
+      await new WebOpenPGPPlugin().init(makeCtx('alice@example.com', backend).ctx)
+
+      clearSessionPassphrase()
+      const device = new WebOpenPGPPlugin()
+      const { ctx } = makeCtx('alice@example.com', backend)
+      await device.init(ctx)
+      const answering = ctx.xmpp.queryPEP
+      ctx.xmpp.queryPEP = queryPEP
+      await expect(device.unlock('not-the-local-one')).rejects.toMatchObject({ code })
+
+      ctx.xmpp.queryPEP = answering
+      await expect(device.unlock('local-pp')).resolves.toEqual({ recovered: false })
+    })
+
     it('re-raises needs-identity-decision when the server has a published key but no secret backup', async () => {
       // No local key + server advertises a public key but holds no secret
       // backup → recovery has nothing to restore, so the original

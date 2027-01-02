@@ -9,6 +9,7 @@
  */
 import { describe, it, expect, vi } from 'vitest'
 import { render, screen, waitFor, fireEvent } from '@testing-library/react'
+import { E2EEPluginError } from '@fluux/sdk'
 import { RestorePassphraseDialog } from './RestorePassphraseDialog'
 
 vi.mock('react-i18next', () => ({
@@ -28,6 +29,26 @@ it.each([
 })
 
 describe('RestorePassphraseDialog import mode', () => {
+  it('says a wrong passphrase did not work, without the plugin detail, and allows a retry', async () => {
+    const onConfirm = vi.fn().mockRejectedValueOnce(
+      new E2EEPluginError('permanent', 'wrong-passphrase', 'WebOpenPGPPlugin: private key decryption failed'),
+    ).mockResolvedValue(undefined)
+    const { container } = render(
+      <RestorePassphraseDialog mode="import" isBackupCode={false} confirmLabel="Import" onConfirm={onConfirm} onCancel={noop} />,
+    )
+    const field = screen.getByLabelText('settings.encryption.restorePassphraseLabel')
+    fireEvent.change(field, { target: { value: 'wrong' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Import' }))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(/^settings\.encryption\.wrongPassphrase$/)
+    expect(container.ownerDocument.body).not.toHaveTextContent('WebOpenPGPPlugin')
+
+    fireEvent.change(field, { target: { value: 'right' } })
+    expect(screen.queryByRole('alert')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Import' }))
+    await waitFor(() => expect(onConfirm).toHaveBeenLastCalledWith('right'))
+  })
+
   it('renders a free-text passphrase field with autofill disabled and no hidden username', () => {
     const { container } = render(
       <RestorePassphraseDialog mode="import" isBackupCode={false} onConfirm={async () => {}} onCancel={noop} />,

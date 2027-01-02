@@ -1519,6 +1519,8 @@
             "unlockConfirmPassphraseLabel": "משפט סיסמה (אימות)",
             "unlockPassphraseMismatch": "ביטויי הסיסמה אינם תואמים",
             "unlockPassphraseTooShort": "ביטוי הסיסמה חייב להכיל לפחות 8 תווים",
+            "wrongPassphrase": "משפט הסיסמה הזה לא התאים. בדוק אותו ונסה שוב.",
+            "wrongPassphraseBackupUnchecked": "משפט הסיסמה הזה לא פתח את המפתח שלך, ולא ניתן היה לבדוק את הגיבוי שלך בשרת. בדוק את משפט הסיסמה ואת החיבור ונסה שוב.",
             "lockedBannerBody": "מפתח ההצפנה שלך נעול. הזן את ביטוי הסיסמה כדי לאפשר הצפנה לסשן זה.",
             "rotateNotSupportedWeb": "סיבוב מפתחות אינו זמין באינטרנט. השתמש ביישום שולחן העבודה."
         },

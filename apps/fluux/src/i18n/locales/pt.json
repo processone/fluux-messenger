@@ -1521,6 +1521,8 @@
             "unlockConfirmPassphraseLabel": "Frase-passe (confirmação)",
             "unlockPassphraseMismatch": "As frases-passe não coincidem",
             "unlockPassphraseTooShort": "A frase-passe deve ter pelo menos 8 caracteres",
+            "wrongPassphrase": "Essa frase-passe não funcionou. Verifique-a e tente novamente.",
+            "wrongPassphraseBackupUnchecked": "Essa frase-passe não desbloqueou a sua chave e não foi possível verificar a sua cópia de segurança no servidor. Verifique a frase-passe e a ligação e tente novamente.",
             "lockedBannerBody": "A sua chave de criptografia está bloqueada. Insira a frase-passe para ativar a criptografia para esta sessão.",
             "rotateNotSupportedWeb": "A rotação de chaves não está disponível na web. Use a aplicação de secretária."
         },

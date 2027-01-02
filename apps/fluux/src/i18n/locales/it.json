@@ -1521,6 +1521,8 @@
             "unlockConfirmPassphraseLabel": "Passphrase (conferma)",
             "unlockPassphraseMismatch": "Le passphrase non corrispondono",
             "unlockPassphraseTooShort": "La passphrase deve avere almeno 8 caratteri",
+            "wrongPassphrase": "Questa passphrase non ha funzionato. Controllala e riprova.",
+            "wrongPassphraseBackupUnchecked": "Questa passphrase non ha sbloccato la tua chiave e non è stato possibile verificare il tuo backup sul server. Controlla la passphrase e la connessione, poi riprova.",
             "lockedBannerBody": "La tua chiave di crittografia è bloccata. Inserisci la tua passphrase per attivare la crittografia per questa sessione.",
             "rotateNotSupportedWeb": "La rotazione delle chiavi non è disponibile sul web. Usa l'app desktop."
         },

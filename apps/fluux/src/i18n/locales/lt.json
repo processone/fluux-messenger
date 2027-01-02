@@ -1520,6 +1520,8 @@
             "unlockConfirmPassphraseLabel": "Slaptažodinė frazė (patvirtinimas)",
             "unlockPassphraseMismatch": "Slaptažodžiai nesutampa",
             "unlockPassphraseTooShort": "Slaptažodį turi sudaryti ne mažiau kaip 8 simboliai",
+            "wrongPassphrase": "Ši slaptažodinė frazė netiko. Patikrinkite ją ir bandykite dar kartą.",
+            "wrongPassphraseBackupUnchecked": "Ši slaptažodinė frazė neatrakino jūsų rakto, o atsarginės kopijos serveryje patikrinti nepavyko. Patikrinkite slaptažodinę frazę ir ryšį, tada bandykite dar kartą.",
             "lockedBannerBody": "Šifravimo raktas užrakintas. Įveskite slaptažodį, kad įjungtumėte šifravimą šiai sesijai.",
             "rotateNotSupportedWeb": "Rakto rotacija internete negalima. Naudokite darbalaukio programą."
         },

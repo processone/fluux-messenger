@@ -1516,6 +1516,8 @@
             "unlockConfirmPassphraseLabel": "Jelmondat (megerősítés)",
             "unlockPassphraseMismatch": "A jelszavak nem egyeznek",
             "unlockPassphraseTooShort": "A jelszónak legalább 8 karakterből kell állnia",
+            "wrongPassphrase": "Ez a jelmondat nem működött. Ellenőrizze, és próbálja újra.",
+            "wrongPassphraseBackupUnchecked": "Ez a jelmondat nem oldotta fel a kulcsát, és a kiszolgálón lévő biztonsági mentést nem sikerült ellenőrizni. Ellenőrizze a jelmondatot és a kapcsolatot, majd próbálja újra.",
             "lockedBannerBody": "A titkosítási kulcs zárolva van. Add meg a jelszavad a titkosítás aktiválásához erre a munkamenetre.",
             "rotateNotSupportedWeb": "A kulcsrotáció nem elérhető weben. Használd az asztali alkalmazást."
         },

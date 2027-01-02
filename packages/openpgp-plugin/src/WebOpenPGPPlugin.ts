@@ -24,6 +24,7 @@
 
 import type { PrivateKey } from 'openpgp'
 import { E2EEPluginError, isE2EEPluginError, type PluginContext } from '@fluux/sdk'
+import { BackupNotOpenedError } from './backupNotOpenedError'
 import { OpenPGPPluginBase } from './OpenPGPPluginBase'
 import {
   accountUserId,
@@ -98,7 +99,16 @@ function classifyRecoveryFailure(localErr: unknown, recoverErr: unknown): Error 
       recoverErr,
     )
   }
-  // Transient (server unreachable, etc.) — surface as-is so the user retries.
+  if (localCode === 'wrong-passphrase' && isE2EEPluginError(recoverErr) && recoverErr.cause instanceof BackupNotOpenedError) {
+    return new E2EEPluginError(
+      recoverErr.kind,
+      recoverErr.cause.stage === 'lookup' ? 'wrong-passphrase-backup-unchecked' : 'wrong-passphrase-backup-unreadable',
+      `WebOpenPGPPlugin: wrong passphrase for the local key, and the server backup did not open — ${recoverErr.message}`,
+      recoverErr,
+    )
+  }
+  // Surfaces as-is when no local key refused the passphrase, when the backup
+  // opened and a later step failed, and when the account changed meanwhile.
   return recoverErr instanceof Error ? recoverErr : new Error(String(recoverErr))
 }
 
@@ -418,6 +428,7 @@ export class WebOpenPGPPlugin extends OpenPGPPluginBase {
     const { readMessage, decrypt } = await import('openpgp')
 
     const message = await readMessage({ armoredMessage: backupMessage })
+      .catch((err: unknown) => { throw new BackupNotOpenedError('data', err) })
     let tskBytes: Uint8Array
     try {
       const { data } = await decrypt({

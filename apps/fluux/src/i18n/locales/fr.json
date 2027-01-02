@@ -1552,6 +1552,8 @@
             "unlockConfirmPassphraseLabel": "Phrase secrète (confirmation)",
             "unlockPassphraseMismatch": "Les phrases de passe ne correspondent pas",
             "unlockPassphraseTooShort": "La phrase de passe doit comporter au moins 8 caractères",
+            "wrongPassphrase": "Cette phrase de passe ne fonctionne pas. Vérifiez-la et réessayez.",
+            "wrongPassphraseBackupUnchecked": "Cette phrase de passe n'a pas déverrouillé votre clé, et votre sauvegarde serveur n'a pas pu être vérifiée. Vérifiez la phrase de passe et votre connexion, puis réessayez.",
             "lockedBannerBody": "Votre clé de chiffrement est verrouillée. Saisissez votre phrase de passe pour activer le chiffrement pour cette session.",
             "rotateNotSupportedWeb": "La rotation de clé n'est pas disponible sur le web. Utilisez l'application de bureau."
         },

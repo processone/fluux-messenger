@@ -1518,6 +1518,8 @@
             "unlockConfirmPassphraseLabel": "Paroolifraas (kinnitus)",
             "unlockPassphraseMismatch": "Paroolid ei ühti",
             "unlockPassphraseTooShort": "Parool peab olema vähemalt 8 märki pikk",
+            "wrongPassphrase": "See paroolifraas ei sobinud. Kontrolli seda ja proovi uuesti.",
+            "wrongPassphraseBackupUnchecked": "See paroolifraas ei avanud sinu võtit ja serveris olevat varukoopiat ei õnnestunud kontrollida. Kontrolli paroolifraasi ja ühendust ning proovi uuesti.",
             "lockedBannerBody": "Sinu krüpteerimisvõti on lukustatud. Sisesta parool krüpteerimise aktiveerimiseks selle seansi jaoks.",
             "rotateNotSupportedWeb": "Võtme rotatsioon ei ole veebis saadaval. Kasuta lauaarvutirakendust."
         },
