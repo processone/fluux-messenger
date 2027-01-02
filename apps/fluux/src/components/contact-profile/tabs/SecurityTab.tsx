@@ -1,3 +1,4 @@
+import { useLayoutEffect, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Loader2, Shield, ShieldAlert, ShieldCheck, ShieldOff, ShieldX } from 'lucide-react'
 import type { IdentityTrustDecision, PeerIdentity } from '@fluux/sdk'
@@ -25,9 +26,19 @@ export function SecurityTab({
   onEnableEncryption,
 }: SecurityTabProps) {
   const { t } = useTranslation()
+  const detailsRef = useRef<HTMLDivElement>(null)
+  const lastFocusedRef = useRef<Element | null>(null)
+
+  // A key check replaces the controls, and removing the focused one drops focus to the page behind the dialog.
+  // Keep it in the details, where Tab reaches what replaces it. A confirmation in front keeps focus until it closes.
+  useLayoutEffect(() => {
+    if (lastFocusedRef.current?.isConnected === false && document.activeElement === document.body) {
+      detailsRef.current?.focus({ preventScroll: true })
+    }
+  })
 
   return (
-    <div data-security-details role="group" aria-label={t('contacts.securityDetailsTitle')} tabIndex={-1} className="no-focus-ring px-4 py-4 md:px-6 md:py-5">
+    <div ref={detailsRef} onFocus={(event) => { lastFocusedRef.current = event.target }} role="group" aria-label={t('contacts.securityDetailsTitle')} tabIndex={-1} className="no-focus-ring px-4 py-4 md:px-6 md:py-5">
       <div className="space-y-3 max-w-md mx-auto">
         {state.kind === 'checking' && (
           <>
@@ -207,11 +218,7 @@ function ListError({ retry, reason }: { retry?: () => void; reason?: EncryptionU
       />
       {retry && <button
         type="button"
-        onClick={(event) => {
-          // This button goes away during the new read: keep focus in the details, where Tab reaches what replaces it.
-          event.currentTarget.closest<HTMLElement>('[data-security-details]')?.focus({ preventScroll: true })
-          retry()
-        }}
+        onClick={retry}
         className="w-full flex items-center justify-center gap-2 px-4 py-2.5 bg-fluux-bg hover:bg-fluux-hover text-fluux-text border border-fluux-border rounded-lg transition-colors text-sm min-h-[44px]"
       >
         {t('contacts.encryption.tryAgain')}
